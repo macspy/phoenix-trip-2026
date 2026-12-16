@@ -1609,13 +1609,33 @@ function buildCentralStationVenue(THREE, animHooks, shared) {
     g.add(pil);
   }
 
-  // Subtle emerald architectural crown halo marking the booked garage tower
+  // Subtle emerald architectural crown halo + sleek "THE MAEVE" illuminated crown signage (P1-9!)
   const crownGlowE = new THREE.Mesh(
     new THREE.BoxGeometry(12.0, 0.28, 12.0),
     new THREE.MeshBasicMaterial({ color: ARCH_PALETTE.csSafeGreen })
   );
   crownGlowE.position.set(-7.6, 35.46, -1.2);
   g.add(crownGlowE);
+
+  const maeveCrownTex = makeSignTexture(THREE, {
+    width: 768,
+    height: 160,
+    bg: '#10181f',
+    bg2: '#0b1116',
+    border: '#1ee68a',
+    borderWidth: 6,
+    lines: [
+      { text: 'T H E   M A E V E', size: 54, color: '#f8faf8', glow: '#1ee68a', glowBlur: 14 },
+      { text: 'CENTRAL STATION · EAST TOWER', size: 22, color: '#9effcf' }
+    ]
+  });
+  const maeveCrownN = createSignMesh(THREE, 9.6, 1.85, maeveCrownTex, {
+    frameColor: 0x162228,
+    emissiveIntensity: 0.94,
+    doubleSided: true
+  });
+  maeveCrownN.position.set(-7.6, 36.65, 4.35);
+  g.add(maeveCrownN);
 
   // WEST TOWER: 22-Story "ANOVA" (local +X -> World WEST!)
   const anovaH = 20.4;
@@ -1635,6 +1655,27 @@ function buildCentralStationVenue(THREE, animHooks, shared) {
     pil.position.set(cx, 6.16 + anovaH * 0.5, cz);
     g.add(pil);
   }
+
+  // Sleek illuminated "ANOVA" crown badge on West Tower (P1-9!)
+  const anovaCrownTex = makeSignTexture(THREE, {
+    width: 768,
+    height: 160,
+    bg: '#10181f',
+    bg2: '#0b1116',
+    border: '#d6e4ee',
+    borderWidth: 6,
+    lines: [
+      { text: 'A N O V A', size: 60, color: '#ffffff', glow: '#9bd8ff', glowBlur: 14 },
+      { text: 'CENTRAL STATION · WEST TOWER', size: 22, color: '#cde8ff' }
+    ]
+  });
+  const anovaCrownN = createSignMesh(THREE, 9.2, 1.80, anovaCrownTex, {
+    frameColor: 0x162228,
+    emissiveIntensity: 0.92,
+    doubleSided: true
+  });
+  anovaCrownN.position.set(7.6, 27.75, 4.15);
+  g.add(anovaCrownN);
 
   // Podium Signage facing South/Central Ave Civic Plaza (local -Z, clear >= 0.14 off slab!)
   const csSouthSignTex = makeSignTexture(THREE, {
@@ -1990,11 +2031,20 @@ function buildSonestaVenue(THREE, animHooks, shared) {
   parapetN.position.set(-0.6, 12.55, -9.0);
   g.add(parapetN);
 
-  // 2. Ground-Floor North-West Solid Wing (strictly west of lobby + 3.6m courtyard breezeway: localX in [-16.6, -2.4])
-  const groundNW = new THREE.Mesh(new THREE.BoxGeometry(14.2, 4.36, 8.6), wingWinMat);
-  groundNW.position.set(-9.5, 2.42, -9.5);
+  // 2. Ground-Floor Recessed NW Structural Corner Pier ONLY (P0-17: clears entire west courtyard sightline from lobby doors!)
+  // Leaves localX in [-12.6, +1.2], localZ in [-13.4, -3.8] 100% OPEN sunlit resort pool courtyard!
+  const groundNW = new THREE.Mesh(new THREE.BoxGeometry(4.0, 4.36, 4.6), warmStuccoMat);
+  groundNW.position.set(-14.6, 2.42, -11.5);
   groundNW.castShadow = true;
   g.add(groundNW);
+
+  // Slim architectural stucco portico columns along rear edge supporting North Wing upper floors (zero obstruction!)
+  for (const [cx, cz] of [[-7.6, -13.1], [-2.4, -13.1]]) {
+    const pCol = new THREE.Mesh(new THREE.BoxGeometry(0.62, 4.36, 0.62), stuccoMat);
+    pCol.position.set(cx, 2.42, cz);
+    pCol.castShadow = true;
+    g.add(pCol);
+  }
 
   // 3. Exterior Shell Walls framing the Hollow Walk-In Lobby Cavity (localX in [+1.2, +14.8], localZ in [-13.4, -3.8])
   const lobbyRearWall = new THREE.Mesh(new THREE.BoxGeometry(14.5, 4.36, 0.45), warmStuccoMat);
@@ -2004,14 +2054,14 @@ function buildSonestaVenue(THREE, animHooks, shared) {
   lobbyEastWall.position.set(15.15, 2.42, -8.8);
   g.add(lobbyEastWall);
 
-  // 4. Full 4-Story West Wing enclosing the U-shaped resort courtyard
-  const westWing = new THREE.Mesh(new THREE.BoxGeometry(8.4, 11.16, 12.4), wingWinMat);
-  westWing.position.set(-12.4, 5.82, 0.6);
+  // 4. Full 4-Story West Wing cleanly south of the pool courtyard vista (localZ in [-3.4, +6.8] -> open sunset vista west of pool!)
+  const westWing = new THREE.Mesh(new THREE.BoxGeometry(7.6, 11.16, 10.2), wingWinMat);
+  westWing.position.set(-12.8, 5.82, 1.7);
   westWing.castShadow = true;
   westWing.receiveShadow = true;
   g.add(westWing);
-  const roofW = new THREE.Mesh(new THREE.BoxGeometry(9.4, 0.90, 13.4), terraMat);
-  roofW.position.set(-12.4, 11.85, 0.6);
+  const roofW = new THREE.Mesh(new THREE.BoxGeometry(8.6, 0.90, 11.2), terraMat);
+  roofW.position.set(-12.8, 11.85, 1.7);
   roofW.castShadow = true;
   g.add(roofW);
 
@@ -2059,20 +2109,22 @@ function buildSonestaVenue(THREE, animHooks, shared) {
   sonestaSign.position.set(0.5, 13.9, -4.0);
   g.add(sonestaSign);
 
-  // WALKABLE Courtyard Deck + Shimmering Animated Turquoise Pool + Hot Tub + Umbrellas + Fire Pit
+  // WALKABLE Sunlit Travertine Pool Courtyard extending seamlessly directly outside the -X lobby sliding glass doors!
   const poolDeck = new THREE.Mesh(
-    new THREE.BoxGeometry(16.0, 0.12, 11.4),
+    new THREE.BoxGeometry(15.2, 0.12, 19.4),
     new THREE.MeshStandardMaterial({ color: 0xe8d9c3, roughness: 0.76 })
   );
-  poolDeck.position.set(0.8, 0.30, 1.2);
+  poolDeck.position.set(-4.6, 0.30, -3.0);
   poolDeck.receiveShadow = true;
   g.add(poolDeck);
 
+  // Shimmering Turquoise Pool aligned DIRECTLY outside the lobby's West Courtyard Glass Doors (localZ = -8.6)!
+  // Leaves wide 4.5m open travertine poolside walkway at localX in [-3.3, +1.2] right outside the sliding doors!
   const coping = new THREE.Mesh(
-    new THREE.BoxGeometry(9.4, 0.20, 5.6),
+    new THREE.BoxGeometry(6.2, 0.20, 6.8),
     new THREE.MeshStandardMaterial({ color: 0xf5ede0, roughness: 0.62 })
   );
-  coping.position.set(-0.4, 0.37, 0.8);
+  coping.position.set(-6.4, 0.37, -7.2);
   g.add(coping);
 
   const poolTex = makePoolWaterTexture(THREE);
@@ -2080,37 +2132,37 @@ function buildSonestaVenue(THREE, animHooks, shared) {
     map: poolTex,
     emissiveMap: poolTex,
     emissive: new THREE.Color(0x1ee5eb),
-    emissiveIntensity: 0.66,
+    emissiveIntensity: 0.72,
     roughness: 0.10,
     metalness: 0.30
   });
-  const poolWater = new THREE.Mesh(new THREE.PlaneGeometry(8.4, 4.6), poolWaterMat);
+  const poolWater = new THREE.Mesh(new THREE.PlaneGeometry(5.2, 5.8), poolWaterMat);
   poolWater.rotation.x = -Math.PI / 2;
-  poolWater.position.set(-0.4, 0.53, 0.8);
+  poolWater.position.set(-6.4, 0.53, -7.2);
   g.add(poolWater);
   animHooks.poolWater = { tex: poolTex, mat: poolWaterMat };
 
-  // Circular Bubbling Courtyard Hot Tub
+  // Circular Bubbling Courtyard Hot Tub right in the sunny south-central courtyard!
   const tubRim = new THREE.Mesh(
     new THREE.CylinderGeometry(1.75, 1.85, 0.42, 18),
     new THREE.MeshStandardMaterial({ color: 0xf5ede0, roughness: 0.62 })
   );
-  tubRim.position.set(6.4, 0.48, 2.2);
+  tubRim.position.set(-1.6, 0.48, -0.4);
   g.add(tubRim);
   const tubWater = new THREE.Mesh(new THREE.CircleGeometry(1.42, 18), poolWaterMat);
   tubWater.rotation.x = -Math.PI / 2;
-  tubWater.position.set(6.4, 0.75, 2.2);
+  tubWater.position.set(-1.6, 0.75, -0.4);
   g.add(tubWater);
 
-  const poolLight = new THREE.PointLight(0x28e8ee, 18, 24, 2);
-  poolLight.position.set(0.6, 2.8, 0.8);
+  const poolLight = new THREE.PointLight(0x28e8ee, 22, 26, 2);
+  poolLight.position.set(-5.8, 3.0, -7.0);
   g.add(poolLight);
 
-  // 4 Resort Lounge Umbrellas + Loungers
+  // 4 Resort Lounge Umbrellas + Loungers framing the turquoise pool & sunny courtyard
   const umbrellaColors = [0xd44d2e, 0xe8a83c, 0xd44d2e, 0x2e8b6e];
   const uPoleMat = new THREE.MeshStandardMaterial({ color: 0xf0ebe1 });
   const loungerMat = new THREE.MeshStandardMaterial({ color: 0xf5efe6, roughness: 0.78 });
-  [[-5.2, -2.4], [-5.2, 4.8], [2.6, 5.2], [6.4, 5.4]].forEach(([ux, uz], idx) => {
+  [[-10.4, -8.2], [-10.4, -4.8], [-5.2, 3.8], [2.4, 3.6]].forEach(([ux, uz], idx) => {
     const uGroup = new THREE.Group();
     uGroup.position.set(ux, 0.36, uz);
     const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.3, 6), uPoleMat);
@@ -2129,19 +2181,19 @@ function buildSonestaVenue(THREE, animHooks, shared) {
     g.add(uGroup);
   });
 
-  // Glowing Courtyard Fire-Pit Bowl
+  // Glowing Courtyard Fire-Pit Bowl beside the pool & hot tub
   const firePit = new THREE.Mesh(
     new THREE.CylinderGeometry(0.75, 0.85, 0.55, 10),
     new THREE.MeshStandardMaterial({ color: 0x5c4638, roughness: 0.85 })
   );
-  firePit.position.set(-6.4, 0.64, 1.0);
+  firePit.position.set(-6.4, 0.64, 0.4);
   g.add(firePit);
   const ember = new THREE.Mesh(
     new THREE.SphereGeometry(0.42, 8, 6),
     new THREE.MeshBasicMaterial({ color: 0xff8030 })
   );
   ember.scale.set(1, 0.45, 1);
-  ember.position.set(-6.4, 0.95, 1.0);
+  ember.position.set(-6.4, 0.95, 0.4);
   g.add(ember);
   animHooks.pulseMeshes.push({ mesh: ember, base: 0.45, amp: 0.14, speed: 6.2, type: 'scaleY' });
 
@@ -2181,7 +2233,7 @@ function buildSonestaVenue(THREE, animHooks, shared) {
   }
 
   [
-    [-7.2, -3.6, 0.96], [10.4, 6.2, 0.94],
+    [-12.2, -7.2, 0.96], [10.4, 6.2, 0.94],
     [-16.8, 8.6, 1.04], [17.0, 4.4, 0.96]
   ].forEach(([px, pz, s], i) => {
     const palm = createPalmTree(THREE, shared, { height: 8.6, scale: s, lean: i % 2 === 0 ? 0.09 : -0.08, seed: 610 + i * 17 });
@@ -2309,12 +2361,12 @@ function buildHIEVenue(THREE, animHooks, shared) {
   hieSign.position.set(2.4, 14.1, -1.2);
   g.add(hieSign);
 
-  // DRIVABLE COVERED PORTE-COCHÈRE (4.55m clearance, wide drive-through lane, flush asphalt y = 0.020!)
+  // DRIVABLE COVERED PORTE-COCHÈRE (4.55m clearance, wide drive-through lane, matched textured asphalt y = 0.020 — P1-9!)
   const porteApron = new THREE.Mesh(
     new THREE.PlaneGeometry(18.0, 11.0),
     new THREE.MeshStandardMaterial({
-      color: ARCH_PALETTE.asphalt,
-      roughness: 0.9,
+      map: shared.lotApronTex,
+      roughness: 0.90,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1
@@ -2637,9 +2689,9 @@ function buildFuentesRallyVenue(THREE, animHooks, shared) {
   canopy.position.set(0, 5.25, 6.8);
   g.add(canopy);
 
-  // Sleek Crimson VIP / GA Entry Carpet + Chrome Stanchions leading cleanly to the 3 monoliths
+  // Sleek Crimson VIP / GA Entry Carpet + Chrome Stanchions cleanly framing BOTH 3.3m monolith walk aisles (P0-15!)
   const carpet = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.6, 10.6),
+    new THREE.PlaneGeometry(7.6, 11.2),
     new THREE.MeshStandardMaterial({
       color: 0x8d0d16,
       emissive: new THREE.Color(0x3a0408),
@@ -2648,7 +2700,7 @@ function buildFuentesRallyVenue(THREE, animHooks, shared) {
     })
   );
   carpet.rotation.x = -Math.PI / 2;
-  carpet.position.set(0, 0.30, 12.2);
+  carpet.position.set(0, 0.30, 11.8);
   g.add(carpet);
 
   const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe0e4ec, roughness: 0.16, metalness: 0.96 });
@@ -2658,7 +2710,7 @@ function buildFuentesRallyVenue(THREE, animHooks, shared) {
     emissiveIntensity: 0.55,
     roughness: 0.62
   });
-  for (const sx of [-3.1, 3.1]) {
+  for (const sx of [-4.0, 4.0]) {
     for (let z = 8.0; z <= 16.6; z += 4.3) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 1.15, 7), chromeMat);
       post.position.set(sx, 0.82, z);
@@ -3212,11 +3264,11 @@ function buildPhoenixStreetGrid(THREE, animHooks, shared) {
     polygonOffsetUnits: -1
   });
 
-  // 1. Non-overlapping Intersection Boxes (y = 0.020)
+  // 1. Non-overlapping Intersection Boxes (y = 0.026 — cleanly covers road ends including SE Rally III connector!)
   function addIntersection(x, z, w, d, isCompass = false) {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, d), isCompass ? compassIxMat : ixMat);
     m.rotation.x = -Math.PI / 2;
-    m.position.set(x, 0.020, z);
+    m.position.set(x, 0.026, z);
     m.receiveShadow = true;
     g.add(m);
   }
@@ -3230,8 +3282,8 @@ function buildPhoenixStreetGrid(THREE, animHooks, shared) {
   addIntersection(-47, -52, 10.4, 11.0, false);   // N 1st Ave & W Polk St
   addIntersection(-47, 30, 10.4, 11.0, false);    // N 1st Ave & W Jefferson St
 
-  // 2. Non-overlapping Drivable Road Segments (y = 0.016)
-  function addRoadSegment(x1, z1, x2, z2, width = 10.4, { stealth = false, lightRail = false } = {}) {
+  // 2. Non-overlapping Drivable Road Segments (y = 0.016, customizable yOffset for seamless diagonal tucks!)
+  function addRoadSegment(x1, z1, x2, z2, width = 10.4, { stealth = false, lightRail = false, yOffset = 0.016 } = {}) {
     const dx = x2 - x1;
     const dz = z2 - z1;
     const len = Math.hypot(dx, dz);
@@ -3255,7 +3307,7 @@ function buildPhoenixStreetGrid(THREE, animHooks, shared) {
     );
     road.rotation.x = -Math.PI / 2;
     const holder = new THREE.Group();
-    holder.position.set((x1 + x2) * 0.5, 0.016, (z1 + z2) * 0.5);
+    holder.position.set((x1 + x2) * 0.5, yOffset, (z1 + z2) * 0.5);
     holder.rotation.y = angle;
     holder.add(road);
     road.receiveShadow = true;
@@ -3292,22 +3344,22 @@ function buildPhoenixStreetGrid(THREE, animHooks, shared) {
   // SR-51 NORTH -> BILTMORE (6.3 MI) Boulevard (x = +52, runs straight North to Sonesta F-150 lot!)
   addRoadSegment(52, -57.5, 52, -112.0, 11.2);
 
-  // Southeast Classified Desert Access Road (N 3rd & Jefferson -> curve cleanly into Fuentes Rally III North Court!)
-  addRoadSegment(57.5, 37.1, 106.0, 84.5, 10.4, { stealth: true });
+  // Southeast Classified Desert Access Road (P0-16: tucks cleanly into N 3rd & E Jefferson intersection at (52, 30)!)
+  addRoadSegment(52.0, 30.0, 110.0, 87.5, 10.4, { stealth: true, yOffset: 0.012 });
   const rallyTurnPad = new THREE.Mesh(
-    new THREE.CircleGeometry(6.8, 24),
+    new THREE.CircleGeometry(7.2, 24),
     new THREE.MeshStandardMaterial({
       color: ARCH_PALETTE.asphaltDark,
       roughness: 0.9,
       polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -1
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2
     })
   );
   rallyTurnPad.rotation.x = -Math.PI / 2;
-  rallyTurnPad.position.set(108.0, 0.018, 86.2);
+  rallyTurnPad.position.set(110.0, 0.022, 87.5);
   g.add(rallyTurnPad);
-  addRoadSegment(110.0, 86.8, 110.0, 99.2, 11.2, { stealth: true });
+  addRoadSegment(110.0, 87.5, 110.0, 100.2, 11.2, { stealth: true, yOffset: 0.016 });
 
   // Sleek Valley Metro Light Rail Station Canopy beside Central Station on N Central Ave (x = -6.2, z = -28)
   const railCanopyMat = new THREE.MeshStandardMaterial({ color: 0xdce4ee, roughness: 0.32, metalness: 0.72 });
@@ -3354,7 +3406,8 @@ function buildPhoenixStreetGrid(THREE, animHooks, shared) {
     g.add(holder);
   }
 
-  addPaintedLabel(-23.5, -52, 15.0, 3.4, 0, 'W POLK ST');
+  // P1-4: W POLK ST rotated Math.PI so it reads right-side-up when approaching Central Station Garage Southbound!
+  addPaintedLabel(-23.5, -52, 15.0, 3.4, Math.PI, 'W POLK ST');
   addPaintedLabel(26.0, -52, 14.5, 3.4, 0, 'E POLK ST');
   addPaintedLabel(26.0, 0, 18.0, 3.6, 0, 'E WASHINGTON ST');
   addPaintedLabel(26.0, 30, 17.5, 3.4, 0, 'E JEFFERSON ST');
@@ -3578,6 +3631,21 @@ export function createVenues(THREE, hubOrigin) {
 
   const shared = {
     concreteWhiteTex: makeArchitecturalConcreteTexture(THREE),
+    lotApronTex: (() => {
+      const c = createCanvas(512, 512);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#28272b';
+      ctx.fillRect(0, 0, 512, 512);
+      const rng = createRng(779);
+      for (let i = 0; i < 1800; i++) {
+        ctx.fillStyle = rng() > 0.5 ? 'rgba(255,245,230,0.036)' : 'rgba(0,0,0,0.075)';
+        ctx.fillRect(rng() * 512, rng() * 512, 4, 4);
+      }
+      ctx.strokeStyle = 'rgba(238, 228, 208, 0.35)';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(18, 18, 476, 476);
+      return finalizeTexture(THREE, c, { repeatX: 2, repeatY: 1 });
+    })(),
     palmTrunkMat: new THREE.MeshStandardMaterial({ color: ARCH_PALETTE.palmTrunk, roughness: 0.92, metalness: 0.02 }),
     palmFrondMat: new THREE.MeshStandardMaterial({ color: ARCH_PALETTE.palmFrondLight, roughness: 0.68, side: THREE.DoubleSide }),
     palmCrownGeo: buildMergedPalmCrownGeometry(THREE, 1.0),
@@ -3600,6 +3668,38 @@ export function createVenues(THREE, hubOrigin) {
   };
 
   rootGroup.add(buildPhoenixStreetGrid(THREE, animHooks, shared));
+
+  // P1-10: Iconic Sculpted Camelback Mountain Sandstone Ridge Silhouette rising NNE behind Sonesta Select Camelback!
+  // Grounded deep (-12m below plateau) safely OUTSIDE the 420x420 plateau edge (z = -246) — unmistakable Praying Monk / Camel Head + Saddle + Hump!
+  {
+    const camelGroup = new THREE.Group();
+    camelGroup.name = 'CamelbackMountainVista';
+    camelGroup.position.set(48, -10.0, -246);
+
+    const rockTex = makeSandstoneStrataTexture(THREE);
+    rockTex.repeat.set(4, 3);
+    const rockMatDeep = new THREE.MeshStandardMaterial({ map: rockTex, color: 0xa64e32, roughness: 0.90, flatShading: true });
+    const rockMatWarm = new THREE.MeshStandardMaterial({ map: rockTex, color: 0xc2653d, roughness: 0.88, flatShading: true });
+    const rockMatCap = new THREE.MeshStandardMaterial({ map: rockTex, color: 0xd6804d, roughness: 0.86, flatShading: true });
+
+    // Sculpted asymmetric Camelback silhouette: West Camel Head + Praying Monk spire -> Saddle Dip -> Towering Camel Hump Summit -> East Tail!
+    const peaks = [
+      { x: -64, y: 18, z: 6, rx: 28, ry: 34, rz: 20, mat: rockMatDeep, rot: 0.3 },   // West Camel Head snout
+      { x: -42, y: 26, z: 2, rx: 22, ry: 44, rz: 18, mat: rockMatWarm, rot: 0.9 },   // Camel Head crown + Praying Monk
+      { x: -16, y: 15, z: 0, rx: 26, ry: 28, rz: 19, mat: rockMatDeep, rot: 1.4 },   // Iconic Camel Neck Saddle Dip
+      { x: 24,  y: 38, z: -4, rx: 38, ry: 72, rz: 26, mat: rockMatCap, rot: 0.5 },   // Towering Camelback Hump Summit (2,704 ft!)
+      { x: 64,  y: 28, z: 2, rx: 32, ry: 52, rz: 22, mat: rockMatWarm, rot: 1.9 },   // East Echo Canyon shoulder
+      { x: 98,  y: 17, z: 8, rx: 28, ry: 34, rz: 19, mat: rockMatDeep, rot: 2.5 }    // East Arcadia foothill tail
+    ];
+    peaks.forEach((pk) => {
+      const m = new THREE.Mesh(new THREE.ConeGeometry(1.0, 1.0, 7), pk.mat);
+      m.scale.set(pk.rx, pk.ry, pk.rz);
+      m.position.set(pk.x, pk.y, pk.z);
+      m.rotation.y = pk.rot;
+      camelGroup.add(m);
+    });
+    rootGroup.add(camelGroup);
+  }
 
   // Transform helpers (hub-local & venue-local -> WORLD coords)
   const cosC = Math.cos(CAMPUS_YAW);
@@ -3755,12 +3855,12 @@ export function createVenues(THREE, hubOrigin) {
       walkSpawnLocal: [58.0, 0, -134.5],
       walkHeading: Math.PI, // Right under porte-cochère facing North straight into Sonesta automatic lobby doors!
       solidBoxes: [
-        // Split cleanly around HOLLOW Lobby (localX in [+1.2,+14.8], localZ in [-13.4,-3.8]) & 3.6m courtyard breezeway!
-        [-16.8, -2.4, -14.0, -5.2, 'Sonesta North-West Wing'],
-        [-16.8, -8.0, -5.2, 6.8, 'Sonesta West Wing'],
+        // Split cleanly around HOLLOW Lobby (localX in [+1.2,+14.8], localZ in [-13.4,-3.8]) & WIDE-OPEN poolside courtyard vista (P0-17)!
+        [-16.8, -12.4, -14.0, -9.0, 'Sonesta NW Corner Pier'],
+        [-16.8, -8.9, -3.6, 6.8, 'Sonesta West Wing'],
         [0.9, 15.5, -14.0, -13.45, 'Sonesta Lobby Rear Wall'],
         [14.9, 15.5, -13.5, -3.8, 'Sonesta Lobby East Wall'],
-        [-4.7, 3.9, -1.6, 3.2, 'Sonesta Pool Water Basin']
+        [-9.2, -3.6, -10.3, -4.1, 'Sonesta Pool Water Basin']
       ],
       interiorAnchors: [
         {
@@ -3814,8 +3914,8 @@ export function createVenues(THREE, hubOrigin) {
       localCam: [10.0, 20.5, 48.0],
       driveSpawnLocal: [110, 0, 88],
       driveHeading: 0, // Facing South (+Z) dead-on toward the glowing crimson III monoliths!
-      walkSpawnLocal: [110, 0, 102.5],
-      walkHeading: 0, // Standing on crimson carpet facing South straight between the III monoliths into the obsidian hall!
+      walkSpawnLocal: [112.8, 0, 102.5],
+      walkHeading: 0, // P0-15: Centered in the open 3.3m monolith aisle — pressing W glides straight into the Obsidian VIP Hall!
       solidBoxes: [
         // Split cleanly around HOLLOW 22m x 13.6m Obsidian Hall & TWO 3.3m walk aisles between the 3 III monoliths!
         [-14.0, -11.1, -12.8, 3.2, 'Rally III Left Wall'],

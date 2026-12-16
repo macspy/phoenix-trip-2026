@@ -229,7 +229,7 @@ function formatTripClock(mile, totalMiles) {
 }
 
 function getBiomeLabel(mile) {
-  if (mile < 5) return 'Studio City · US-101 Launch';
+  if (mile < 6.4) return 'Studio City · US-101 Launch';
   if (mile < 16) return 'Burbank · Costco #677';
   if (mile < 58) return 'San Gabriel Foothills · I-210 E';
   if (mile < 108) return 'San Gorgonio Pass · Windmills';
@@ -1453,11 +1453,11 @@ export function createDesertGame({
    * Computes crisp GTA-6 Location Title Card strings for current world position.
    */
   function resolveCurrentLocation(px, pz, mile) {
-    // 1. Check proximity to specific photo-accurate gas stations (<= 44m)
+    // 1. Check proximity to specific photo-accurate gas stations (<= 30m — actual station pad only!)
     for (let i = 0; i < stationPads.length; i++) {
       const p = stationPads[i];
       if (!p || !Number.isFinite(p.x)) continue;
-      if (Math.hypot(px - p.x, pz - p.z) <= 44) {
+      if (Math.hypot(px - p.x, pz - p.z) <= 30) {
         if (p.id === 'pilot_e15') {
           return {
             kicker: 'FUEL HAZARD · EXIT 17 NORTH',
@@ -2115,13 +2115,18 @@ export function createDesertGame({
     const checkX = state.mode === 'walk' ? state.walkX : state.truckX;
     const checkZ = state.mode === 'walk' ? state.walkZ : state.truckZ;
 
+    // 1. Strict physical proximity to actual station fuel canopy pad (P0-12 fix: never triggers miles early!)
     let closestZone = null;
     let closestZoneDist = Infinity;
     for (let i = 0; i < pitStopZones.length; i++) {
       const zone = pitStopZones[i];
-      const triggerR = Math.max(Number(zone.radius) || 16, 16);
+      // Free-drive / walk: must actually pull onto the station apron/canopy (<= 25m).
+      // Auto-Cruise: allow passing right alongside the exit off-ramp (<= 32m AND within 1.1 mi of exit).
+      const baseR = clamp(Number(zone.radius) || 20, 18, 25);
+      const triggerR = state.mode === 'cruise' ? Math.max(baseR, 32) : baseR;
       const dist = Math.hypot(checkX - zone.x, checkZ - zone.z);
-      if (dist <= triggerR && dist < closestZoneDist) {
+      const mileOk = !Number.isFinite(zone.mile) || Math.abs(state.mile - zone.mile) <= 1.2;
+      if (dist <= triggerR && mileOk && dist < closestZoneDist) {
         closestZoneDist = dist;
         closestZone = zone;
       }
@@ -2129,15 +2134,17 @@ export function createDesertGame({
 
     if (closestZone) {
       const spaceInTank = state.tankCap - state.fuelGal;
-      if (!refueledStopIds.has(closestZone.id) || spaceInTank >= 3.0) {
-        candidate = computeStopRecommendation(closestZone, state.mile, state.fuelGal, true);
+      const isUnderCanopy = closestZoneDist <= 22;
+      if (!refueledStopIds.has(closestZone.id) || (isUnderCanopy && spaceInTank >= 3.0)) {
+        candidate = computeStopRecommendation(closestZone, state.mile, state.fuelGal, isUnderCanopy);
       }
     }
 
-    if (!candidate && state.mode !== 'walk') {
+    // 2. Fallback milepost proximity ONLY when world provides no physical pitStopZones (legacy v1 compat)
+    if (!candidate && pitStopZones.length === 0 && state.mode !== 'walk') {
       for (let i = 0; i < gasStops.length; i++) {
         const stop = gasStops[i];
-        if (Math.abs(state.mile - stop.mile) <= PIT_STOP_RADIUS_MILES) {
+        if (Math.abs(state.mile - stop.mile) <= 1.0) {
           if (!refueledStopIds.has(stop.id)) {
             candidate = computeStopRecommendation(stop, state.mile, state.fuelGal, false);
           }
@@ -2283,7 +2290,37 @@ export function createDesertGame({
     return out.copy(camera.position).addScaledVector(tmpLookDir, 15);
   }
 
-  function startCameraTransition({ toPos, toTarget, toFov = 54, duration = 1.0, onComplete = null }) {
+  function getCabBaseFov() {
+    const aspect = Number.isFinite(camera.aspect) && camera.aspect > 0 ? camera.aspect : 1.6;
+    if (aspect < 0.75) {
+      // Portrait iPhone/mobile: widen vertical FOV cleanly so steering wheel, gauges & Vent Phone all fit!
+      return clamp(68 + (0.75 - aspect) * 24, 68, 76);
+    }
+    if (aspect < 1.15) {
+      return lerp(68, 56, (aspect - 0.75) / 0.4);
+    }
+    return 56;
+  }
+
+  function getDefaultWindshieldLook() {
+    const base = cabLookPresets.windshield || DEFAULT_CAB_LOOK_PRESETS.windshield;
+    const aspect = Number.isFinite(camera.aspect) && camera.aspect > 0 ? camera.aspect : 1.6;
+    const isPortrait = aspect < 0.75;
+    return {
+      // Slight downward pitch frames the unburied ice-blue Ford gauge cluster + CHK OIL light + road cleanly!
+      yaw: (Number(base.yaw) || 0) + (isPortrait ? -0.07 : 0),
+      pitch: Math.min(Number(base.pitch) || -0.05, isPortrait ? -0.09 : -0.08),
+    };
+  }
+
+  function startCameraTransition({ toPos, toTarget, toFov = 54, duration = 1.0, arcLift = null, fromPosOverride = null, onComplete = null }) {
+    if (fromPosOverride) {
+      camera.up.set(0, 1, 0);
+      camera.position.copy(fromPosOverride);
+      tmpCurrentLook.copy(toTarget);
+      camera.lookAt(tmpCurrentLook);
+    }
+
     const travelDist = camera.position.distanceTo(toPos);
 
     camTransition.active = true;
@@ -2328,7 +2365,8 @@ export function createDesertGame({
     } else {
       camTransition.fromPos.copy(camera.position);
       getCurrentCameraLookTarget(camTransition.fromTarget);
-      camTransition.arcLift = travelDist > 25 ? clamp(travelDist * 0.14, 0, 22) : 0;
+      camTransition.arcLift =
+        Number.isFinite(arcLift) ? arcLift : travelDist > 25 ? clamp(travelDist * 0.14, 0, 22) : 0;
     }
 
     if (controls) {
@@ -2639,6 +2677,7 @@ export function createDesertGame({
         : !(state.hoodOpen && state.cameraView === 'engine');
 
     if (wantOpen) {
+      const wasInCab = state.cameraView === 'cab';
       if (state.cameraView !== 'engine') {
         preEngineMode = state.mode === 'orbit' || state.mode === 'overview' ? 'drive' : state.mode;
         preEngineView = state.cameraView === 'orbit' ? 'chase' : state.cameraView;
@@ -2660,11 +2699,25 @@ export function createDesertGame({
       syncViewVisualState();
 
       const pose = getEngineInspectPose();
+      // P0-10 fix: when entering from inside the cab (or very close behind the windshield),
+      // stage transition start cleanly OUTSIDE & ABOVE the front hood so frame 0 NEVER jams inside the cab/dash!
+      let fromPosOverride = null;
+      if (wasInCab || camera.position.distanceTo(pose.target) < 3.4) {
+        if (truck?.group) {
+          truck.group.updateMatrixWorld(true);
+          fromPosOverride = truck.group.localToWorld(new THREE.Vector3(0.55, 2.75, 4.35));
+        } else {
+          fromPosOverride = pose.camPos.clone().add(new THREE.Vector3(0.4, 0.75, 1.0));
+        }
+      }
+
       startCameraTransition({
         toPos: pose.camPos,
         toTarget: pose.target,
         toFov: 44,
-        duration: 0.72,
+        duration: fromPosOverride ? 0.42 : 0.58,
+        arcLift: fromPosOverride ? 0.28 : 0.65,
+        fromPosOverride,
         onComplete: () => {
           if (state.cameraView === 'engine' && controls) {
             const livePose = getEngineInspectPose();
@@ -2697,7 +2750,7 @@ export function createDesertGame({
       controls.autoRotate = false;
     }
     syncViewVisualState();
-    camera.fov = restoreView === 'walk' ? 66 : restoreView === 'cab' ? 64 : 54;
+    camera.fov = restoreView === 'walk' ? 66 : restoreView === 'cab' ? getCabBaseFov() : 54;
     camera.updateProjectionMatrix();
     snapDrivingCameraToTruck();
     emitHudUpdate();
@@ -3313,8 +3366,9 @@ export function createDesertGame({
       }
 
       if (view === 'cab' && prevView !== 'cab') {
-        cabLook.targetYaw = cabLookPresets.windshield.yaw;
-        cabLook.targetPitch = cabLookPresets.windshield.pitch;
+        const winLook = getDefaultWindshieldLook();
+        cabLook.targetYaw = winLook.yaw;
+        cabLook.targetPitch = winLook.pitch;
         cabLook.yaw = cabLook.targetYaw;
         cabLook.pitch = cabLook.targetPitch;
         cabLook.animating = false;
@@ -3323,7 +3377,7 @@ export function createDesertGame({
       syncViewVisualState();
 
       if (view === 'cab') {
-        camera.fov = 64;
+        camera.fov = getCabBaseFov();
         camera.updateProjectionMatrix();
         updateCabCameraImmediate();
       } else if (prevView === 'cab' || prevView === 'walk' || prevView === 'engine') {
@@ -3337,7 +3391,10 @@ export function createDesertGame({
   }
 
   function lookAtCabItem(presetName = 'windshield') {
-    const preset = cabLookPresets[presetName] || cabLookPresets.windshield;
+    const preset =
+      presetName === 'windshield'
+        ? getDefaultWindshieldLook()
+        : cabLookPresets[presetName] || getDefaultWindshieldLook();
     if (state.cameraView !== 'cab') {
       setCameraView('cab');
     }
@@ -3521,13 +3578,85 @@ export function createDesertGame({
 
     if (enterWalk) {
       toggleWalkMode(true);
-      const storeInteract = worldInteractables.find(
-        (it) => it.stationId === stationId && !String(it.kind || '').includes('pump')
-      );
-      const aimX = storeInteract ? storeInteract.x : (Number.isFinite(pad?.x) ? pad.x : anchorX);
-      const aimZ = storeInteract ? storeInteract.z : (Number.isFinite(pad?.z) ? pad.z : anchorZ);
-      if (Math.hypot(aimX - state.walkX, aimZ - state.walkZ) > 1.2) {
-        state.walkYaw = Math.atan2(aimX - state.walkX, aimZ - state.walkZ);
+
+      // P0-11 fix: spawn Jake on the STORE-FACING side of the F-150 & fuel island
+      // (pad local -X direction: (-cos(padHeading), +sin(padHeading)) == (rx, rz))
+      // so the F-150 is cleanly behind/beside him with a 100% unobstructed walk straight to the sliding doors!
+      const storeDirX = rx;
+      const storeDirZ = rz;
+      const doorAimX = Number.isFinite(pad?.x) ? pad.x + storeDirX * 10.5 : anchorX + storeDirX * 22;
+      const doorAimZ = Number.isFinite(pad?.z) ? pad.z + storeDirZ * 10.5 : anchorZ + storeDirZ * 22;
+
+      const isClearOfTruck = (wx, wz) => {
+        const hullOffsets = [HULL_FRONT_OFFSET, 0, HULL_REAR_OFFSET];
+        for (let k = 0; k < hullOffsets.length; k++) {
+          const cx = state.truckX + fx * hullOffsets[k];
+          const cz = state.truckZ + fz * hullOffsets[k];
+          if (Math.hypot(wx - cx, wz - cz) < 1.62) return false;
+        }
+        return true;
+      };
+
+      const hasClearWalkPath = (wx, wz) => {
+        const dx = doorAimX - wx;
+        const dz = doorAimZ - wz;
+        const len = Math.hypot(dx, dz) || 1;
+        const stepCount = Math.min(8, Math.floor(len));
+        for (let s = 1; s <= stepCount; s++) {
+          const sx = wx + (dx / len) * s;
+          const sz = wz + (dz / len) * s;
+          if (!isClearOfTruck(sx, sz) || testCircleCollision(sx, sz, WALK_RADIUS + 0.08)) {
+            return false;
+          }
+        }
+        return true;
+      };
+
+      // Try clean positions on the store-facing side of the parked F-150 (close to fuel pumps AND crosswalk)
+      const walkCandidates = [
+        [2.6, 0.0],
+        [3.4, 0.0],
+        [3.2, 2.2],
+        [3.2, -2.2],
+        [4.5, 0.0],
+        [4.5, 2.8],
+        [4.5, -2.8],
+        [6.0, 0.0],
+        [7.5, 0.0],
+        [9.0, 0.0],
+      ];
+
+      let placedWalk = false;
+      for (let i = 0; i < walkCandidates.length; i++) {
+        const [dStore, dAlong] = walkCandidates[i];
+        const wx = state.truckX + storeDirX * dStore + fx * dAlong;
+        const wz = state.truckZ + storeDirZ * dStore + fz * dAlong;
+        if (
+          isClearOfTruck(wx, wz) &&
+          !testCircleCollision(wx, wz, WALK_RADIUS + 0.18) &&
+          hasClearWalkPath(wx, wz)
+        ) {
+          state.walkX = wx;
+          state.walkZ = wz;
+          state.walkY = getGroundYSafe(wx, wz, state.truckY);
+          placedWalk = true;
+          break;
+        }
+      }
+
+      if (!placedWalk) {
+        // Fallback: open crosswalk right in front of the store doors (pad center local X=0, Z=0)
+        const wx = Number.isFinite(pad?.x) ? pad.x + storeDirX * 2.0 : state.truckX + storeDirX * 5.0;
+        const wz = Number.isFinite(pad?.z) ? pad.z + storeDirZ * 2.0 : state.truckZ + storeDirZ * 5.0;
+        if (!testCircleCollision(wx, wz, WALK_RADIUS + 0.12)) {
+          state.walkX = wx;
+          state.walkZ = wz;
+          state.walkY = getGroundYSafe(wx, wz, state.truckY);
+        }
+      }
+
+      if (Math.hypot(doorAimX - state.walkX, doorAimZ - state.walkZ) > 1.0) {
+        state.walkYaw = Math.atan2(doorAimX - state.walkX, doorAimZ - state.walkZ);
         state.walkPitch = -0.02;
         updateWalkCameraImmediate();
       }
@@ -3906,6 +4035,44 @@ export function createDesertGame({
     return true;
   }
 
+  /**
+   * Immediately stops an active live 3D gas pump session, retracts the hose, plays shutoff clunk,
+   * and reconciles fuel spend/savings to the exact gallons pumped so far (P0-11 fix).
+   */
+  function stopPumping() {
+    const wasActive = fuelAnim.active;
+    if (wasActive) {
+      const actualAdded = Math.max(0, state.fuelGal - fuelAnim.fromGal);
+      const unpumped = Math.max(0, fuelAnim.addGal - actualAdded);
+      if (unpumped > 0.02) {
+        const refundCost = round2(unpumped * fuelAnim.unitPrice);
+        const refundSaved = round2(unpumped * Math.max(0, LA_METRO_REG87_PRICE - fuelAnim.unitPrice));
+        state.totalSpent = Math.max(0, round2(state.totalSpent - refundCost));
+        state.savedVsLa = Math.max(0, round2(state.savedVsLa - refundSaved));
+      }
+      fuelAnim.active = false;
+      fuelAnim.physicalPump = false;
+      audio.setPumping(false);
+      audio.playPumpShutoff();
+    } else {
+      audio.setPumping(false);
+    }
+
+    if (typeof stations?.stopPumping === 'function') {
+      try {
+        stations.stopPumping();
+      } catch {}
+    }
+    if (typeof onPumpUpdate === 'function') {
+      onPumpUpdate({ active: false });
+    }
+    if (wasActive) {
+      evaluatePitStop(true);
+      emitHudUpdate();
+    }
+    return wasActive;
+  }
+
   function setTouchInput(key, pressed) {
     const isDown = Boolean(pressed);
     const normalized =
@@ -3959,6 +4126,9 @@ export function createDesertGame({
     renderer.setPixelRatio(Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2));
     renderer.setSize(width, height, false);
     camera.aspect = width / height;
+    if (state.cameraView === 'cab') {
+      camera.fov = getCabBaseFov();
+    }
     camera.updateProjectionMatrix();
   }
 
@@ -4848,7 +5018,7 @@ export function createDesertGame({
 
       updateCabCameraImmediate();
 
-      const targetFov = 64 + speedRatio * 4.5;
+      const targetFov = getCabBaseFov() + speedRatio * 4.0;
       if (Math.abs(targetFov - camera.fov) > 0.04) {
         camera.fov = lerp(camera.fov, targetFov, dampFactor(5.5, dt));
         camera.updateProjectionMatrix();
@@ -5223,6 +5393,7 @@ export function createDesertGame({
     inspectEnginePart,
     setFuelConfig,
     refuelNow,
+    stopPumping,
     setTouchInput,
     toggleAudio,
     lookAtCabItem,

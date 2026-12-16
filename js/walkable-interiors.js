@@ -1072,10 +1072,11 @@ function drawPumpDisplayCanvas(
       ctx.fillText(g.price, g.x + g.w * 0.5, 636);
     }
   } else {
+    const fmtBtnPrice = (val) => `$${(Math.floor(val * 100 + 1e-6) / 100).toFixed(2)}⁹`;
     const grades = [
-      { x: 24, w: 148, bg: '#facc15', fg: '#0f172a', oct: '87', name: 'REGULAR', price: `$${effPrice.toFixed(2)}⁹` },
-      { x: 182, w: 148, bg: '#e2e8f0', fg: '#0f172a', oct: '89', name: 'MIDGRADE', price: `$${(effPrice + 0.25).toFixed(2)}⁹` },
-      { x: 340, w: 148, bg: '#dc2626', fg: '#ffffff', oct: '91', name: 'PREMIUM', price: `$${(effPrice + 0.45).toFixed(2)}⁹` },
+      { x: 24, w: 148, bg: '#facc15', fg: '#0f172a', oct: '87', name: 'REGULAR', price: fmtBtnPrice(effPrice) },
+      { x: 182, w: 148, bg: '#e2e8f0', fg: '#0f172a', oct: '89', name: 'MIDGRADE', price: fmtBtnPrice(effPrice + 0.25) },
+      { x: 340, w: 148, bg: '#dc2626', fg: '#ffffff', oct: '91', name: 'PREMIUM', price: fmtBtnPrice(effPrice + 0.45) },
     ];
     for (const g of grades) {
       drawRoundedRect(ctx, g.x, 516, g.w, 148, 10);
@@ -1642,9 +1643,9 @@ function buildAutomaticSlidingDoorAssembly(THREE, { width = 5.6, doorOpenSpan = 
   });
   const decalMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.4 });
   const sensorLedMat = new THREE.MeshStandardMaterial({
-    color: '#22c55e',
-    emissive: new THREE.Color('#22c55e'),
-    emissiveIntensity: 0.9,
+    color: '#7f1d1d',
+    emissive: new THREE.Color('#991b1b'),
+    emissiveIntensity: 0.35,
     roughness: 0.2,
   });
   shared.matsToDispose.push(frameMat, glassMat, decalMat, sensorLedMat);
@@ -1719,7 +1720,7 @@ function buildOutdoorIceAndPropane(THREE, shared, tracker) {
 
   const iceTex = createSmallSignTex(
     THREE,
-    { bg: '#f8fafc', fg: '#0284c7', border: '#0284c7', line1: 'PACKAGED ICE', line2: '7 LB · 20 LB BAGS', w: 384, h: 192 },
+    { bg: '#f8fafc', fg: '#0284c7', border: '#0284c7', line1: 'PACKAGED ICE', line2: '7 LB · 20 LB BAGS', w: 512, h: 224 },
     tracker
   );
   const iceBody = new THREE.Mesh(
@@ -1730,7 +1731,7 @@ function buildOutdoorIceAndPropane(THREE, shared, tracker) {
   iceBody.castShadow = true;
   const iceSignMat = new THREE.MeshStandardMaterial({ map: iceTex, color: iceTex ? '#ffffff' : '#0284c7', roughness: 0.32 });
   shared.matsToDispose.push(iceBody.material, iceSignMat);
-  const iceFace = new THREE.Mesh(new THREE.PlaneGeometry(1.88, 0.92), iceSignMat);
+  const iceFace = new THREE.Mesh(new THREE.PlaneGeometry(1.76, 0.86), iceSignMat);
   iceFace.position.set(0.52, 1.12, -1.35);
   iceFace.rotation.y = Math.PI * 0.5;
   g.add(iceBody, iceFace);
@@ -1750,12 +1751,12 @@ function buildOutdoorIceAndPropane(THREE, shared, tracker) {
 
   const propTex = createSmallSignTex(
     THREE,
-    { bg: '#0c4a6e', fg: '#ffffff', border: '#38bdf8', line1: 'PROPANE EXCHANGE', line2: '20 LB TANKS · ASK CASHIER', w: 384, h: 128 },
+    { bg: '#0c4a6e', fg: '#ffffff', border: '#38bdf8', line1: 'PROPANE EXCHANGE', line2: '20 LB TANKS · CASHIER', w: 512, h: 152 },
     tracker
   );
   const propSignMat = new THREE.MeshStandardMaterial({ map: propTex, color: propTex ? '#ffffff' : '#0c4a6e', roughness: 0.35 });
   shared.matsToDispose.push(propSignMat);
-  const propSign = new THREE.Mesh(new THREE.PlaneGeometry(1.78, 0.42), propSignMat);
+  const propSign = new THREE.Mesh(new THREE.PlaneGeometry(1.72, 0.44), propSignMat);
   propSign.position.set(0.49, 1.56, 1.35);
   propSign.rotation.y = Math.PI * 0.5;
   g.add(propSign);
@@ -1821,14 +1822,24 @@ function buildTruckDieselBay(THREE, profile, shared, tracker) {
 
   const fasciaMat = new THREE.MeshStandardMaterial({ color: isLoves ? '#ffd100' : '#c8102e', roughness: 0.38 });
   const stripeMat = new THREE.MeshStandardMaterial({ color: isLoves ? '#d61a1f' : '#ffcc00', roughness: 0.36 });
-  shared.matsToDispose.push(fasciaMat, stripeMat);
+  const dieselCeilMat = new THREE.MeshStandardMaterial({
+    color: '#fffbf0',
+    emissive: new THREE.Color('#fff1d4'),
+    emissiveIntensity: 0.65,
+    roughness: 0.25,
+  });
+  shared.matsToDispose.push(fasciaMat, stripeMat, dieselCeilMat);
 
-  const roof = new THREE.Mesh(new THREE.BoxGeometry(canW, 0.9, canD), fasciaMat);
-  roof.position.set(0, clearY + 0.45, 0);
-  roof.castShadow = true;
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(canW + 0.1, 0.28, canD + 0.1), stripeMat);
+  // Strict non-overlapping vertical stack (ZERO underside Z-fighting!)
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(canW + 0.06, 0.28, canD + 0.06), stripeMat);
   stripe.position.set(0, clearY + 0.14, 0);
-  g.add(roof, stripe);
+  const roof = new THREE.Mesh(new THREE.BoxGeometry(canW, 0.78, canD), fasciaMat);
+  roof.position.set(0, clearY + 0.28 + 0.39 + 0.008, 0);
+  roof.castShadow = true;
+  const underCeil = new THREE.Mesh(new THREE.PlaneGeometry(canW - 0.8, canD - 0.8), dieselCeilMat);
+  underCeil.rotation.x = Math.PI * 0.5;
+  underCeil.position.set(0, clearY - 0.05, 0);
+  g.add(stripe, roof, underCeil);
 
   const dSignTex = createSmallSignTex(
     THREE,
@@ -1845,8 +1856,8 @@ function buildTruckDieselBay(THREE, profile, shared, tracker) {
   );
   const dSignMat = new THREE.MeshStandardMaterial({ map: dSignTex, color: dSignTex ? '#ffffff' : '#166534', roughness: 0.35 });
   shared.matsToDispose.push(dSignMat);
-  const dSign = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 1.05), dSignMat);
-  dSign.position.set(canW * 0.5 + 0.09, clearY + 0.48, 0);
+  const dSign = new THREE.Mesh(new THREE.PlaneGeometry(10.5, 0.96), dSignMat);
+  dSign.position.set(canW * 0.5 + 0.13, clearY + 0.62, 0);
   dSign.rotation.y = Math.PI * 0.5;
   g.add(dSign);
 
@@ -1910,6 +1921,21 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     roughness: 0.84,
     metalness: 0.03,
   });
+  // Clean pure-stucco upper material (ZERO floating brick strip above glass windows & ZERO stretched corner UVs!)
+  const extUpperTex = createStuccoMasonryTextures(THREE, profile.wallColor, null, 2, tracker);
+  const extUpperMat = new THREE.MeshStandardMaterial({
+    map: extUpperTex.map,
+    bumpMap: extUpperTex.bumpMap,
+    bumpScale: 0.1,
+    color: extUpperTex.map ? '#ffffff' : profile.wallColor,
+    roughness: 0.84,
+    metalness: 0.03,
+  });
+  const extBaseStoneMat = new THREE.MeshStandardMaterial({
+    color: profile.wainscotColor || '#45484e',
+    roughness: 0.88,
+    metalness: 0.05,
+  });
   const intWallTex = createInteriorPanelTexture(THREE, profile.trimColor, tracker);
   const intWallMat = new THREE.MeshStandardMaterial({
     map: intWallTex,
@@ -1940,7 +1966,7 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     opacity: 0.3,
     side: THREE.DoubleSide,
   });
-  shared.matsToDispose.push(extWallMat, intWallMat, floorMat, ceilMat, roofMat, trimMat, accentMat, storefrontGlassMat);
+  shared.matsToDispose.push(extWallMat, extUpperMat, extBaseStoneMat, intWallMat, floorMat, ceilMat, roofMat, trimMat, accentMat, storefrontGlassMat);
 
   // 1. Flush Interior Tile Floor (strict y >= 0.00!) + Exterior Concrete Sidewalk + Entry Mat
   const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(W - 0.1, 0.05, D - 0.1), floorMat);
@@ -1966,29 +1992,38 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
   const doorAsmW = 5.6;
   const frontWingD = Math.max(2.0, (D - doorAsmW) * 0.5);
 
+  // Full-height back & side walls wear stucco+brick wainscot; front upper headers, raised tower & corner pilasters wear clean unstretched stucco + stone plinth!
   const extWallBoxes = [
     { x: -halfW + wallT * 0.5, y: totalWallH * 0.5, z: 0, sx: wallT, sy: totalWallH, sz: D },
     { x: 0, y: totalWallH * 0.5, z: -(halfD - wallT * 0.5), sx: W, sy: totalWallH, sz: wallT },
     { x: 0, y: totalWallH * 0.5, z: halfD - wallT * 0.5, sx: W, sy: totalWallH, sz: wallT },
+  ];
+  const extUpperBoxes = [
     { x: halfW - wallT * 0.5, y: doorH + (totalWallH - doorH) * 0.5, z: 0, sx: wallT, sy: totalWallH - doorH, sz: doorAsmW },
   ];
+  const extStoneBoxes = [];
   const glassBoxes = [];
   const mullionBoxes = [];
 
   for (const s of [-1, 1]) {
     const wingCenterZ = s * (doorAsmW * 0.5 + frontWingD * 0.5);
-    extWallBoxes.push(
+    extStoneBoxes.push(
       { x: halfW - wallT * 0.5, y: 0.48, z: wingCenterZ, sx: wallT, sy: 0.96, sz: frontWingD },
+      { x: halfW - wallT * 0.5, y: 0.58, z: s * (halfD - 0.28), sx: wallT + 0.14, sy: 1.16, sz: 0.58 }
+    );
+    extUpperBoxes.push(
       { x: halfW - wallT * 0.5, y: doorH + (totalWallH - doorH) * 0.5, z: wingCenterZ, sx: wallT, sy: totalWallH - doorH, sz: frontWingD },
-      { x: halfW - wallT * 0.5, y: totalWallH * 0.5, z: s * (halfD - 0.28), sx: wallT + 0.14, sy: totalWallH, sz: 0.58 }
+      { x: halfW - wallT * 0.5, y: 1.16 + (totalWallH - 1.16) * 0.5, z: s * (halfD - 0.28), sx: wallT + 0.12, sy: totalWallH - 1.16, sz: 0.56 }
     );
     glassBoxes.push({ x: halfW - wallT * 0.5, y: 1.82, z: wingCenterZ, sx: 0.05, sy: 1.72, sz: frontWingD - 0.4 });
     mullionBoxes.push({ x: halfW - wallT * 0.5, y: 1.82, z: wingCenterZ, sx: 0.16, sy: 1.72, sz: 0.1 });
   }
   if (profile.brand === 'loves') {
-    extWallBoxes.push({ x: halfW - 1.15, y: totalWallH + 1.15, z: 0, sx: 2.6, sy: 2.35, sz: 7.6 });
+    extUpperBoxes.push({ x: halfW - 1.15, y: totalWallH + 1.15, z: 0, sx: 2.6, sy: 2.35, sz: 7.6 });
   }
   addInstancedBatch(THREE, g, shared.unitBoxGeo, extWallMat, extWallBoxes, true, true);
+  addInstancedBatch(THREE, g, shared.unitBoxGeo, extUpperMat, extUpperBoxes, true, true);
+  addInstancedBatch(THREE, g, shared.unitBoxGeo, extBaseStoneMat, extStoneBoxes, true, true);
   addInstancedBatch(THREE, g, shared.unitBoxGeo, storefrontGlassMat, glassBoxes);
   addInstancedBatch(THREE, g, shared.unitBoxGeo, shared.darkSteelMat, mullionBoxes);
 
@@ -2446,15 +2481,40 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     kind: 'side_wall',
   });
 
-  const doorClearHalf = doorOpenSpan * 0.5 + 0.06;
-  addLocalCollider(THREE, colliders, stationWorldMatrix, storeCenterX + halfW - wallT, storeCenterX + halfW, -halfD, -doorClearHalf, {
-    stationId: profile.id,
-    kind: 'front_wall_north',
-  });
-  addLocalCollider(THREE, colliders, stationWorldMatrix, storeCenterX + halfW - wallT, storeCenterX + halfW, doorClearHalf, halfD, {
-    stationId: profile.id,
-    kind: 'front_wall_south',
-  });
+  // Rock-solid front storefront glass window colliders (0.74m thick — impossible to clip through glass!),
+  // leaving ONLY the 3.0m automatic sliding doorway (z in [-1.52, +1.52]) cleanly open!
+  const doorClearHalf = doorOpenSpan * 0.5 + 0.02;
+  addLocalCollider(
+    THREE,
+    colliders,
+    stationWorldMatrix,
+    storeCenterX + halfW - 0.58,
+    storeCenterX + halfW + 0.16,
+    -halfD,
+    -doorClearHalf,
+    { stationId: profile.id, kind: 'front_wall_north' }
+  );
+  addLocalCollider(
+    THREE,
+    colliders,
+    stationWorldMatrix,
+    storeCenterX + halfW - 0.58,
+    storeCenterX + halfW + 0.16,
+    doorClearHalf,
+    halfD,
+    { stationId: profile.id, kind: 'front_wall_south' }
+  );
+  // Solid collider for outdoor Packaged Ice Merchandiser & Propane Exchange Cage along north sidewalk!
+  addLocalCollider(
+    THREE,
+    colliders,
+    stationWorldMatrix,
+    storeCenterX + halfW + 0.05,
+    storeCenterX + halfW + 1.12,
+    -halfD * 0.55 - 2.45,
+    -halfD * 0.55 + 2.38,
+    { stationId: profile.id, kind: 'outdoor_ice_propane' }
+  );
 
   addLocalCollider(THREE, colliders, stationWorldMatrix, storeCenterX + checkX - 2.5, storeCenterX + checkX + 2.5, -halfD + 0.3, checkZ + 0.6, {
     stationId: profile.id,
@@ -2697,10 +2757,14 @@ function buildCostcoWarehouseBuilding(THREE, profile, storeCenterX, stationGroup
     emissiveIntensity: 0.36,
   });
   shared.matsToDispose.push(fcMat);
-  const fcPanel = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 2.3), fcMat);
+  const fcPanel = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 2.2), fcMat);
   fcPanel.position.set(halfW + 0.09, 1.55, 0);
   fcPanel.rotation.y = Math.PI * 0.5;
-  g.add(fcPanel);
+  // Unobstructed exterior Food Court banner mounted cleanly on front face of vestibule awning (+0.10m clear of awning edge!)
+  const fcAwningSign = new THREE.Mesh(new THREE.PlaneGeometry(11.6, 1.05), fcMat);
+  fcAwningSign.position.set(halfW + vestW + 0.1, vestH + 0.08, 0);
+  fcAwningSign.rotation.y = Math.PI * 0.5;
+  g.add(fcPanel, fcAwningSign);
 
   addInstancedBatch(
     THREE,
@@ -2863,10 +2927,10 @@ function buildCompleteStation(THREE, pad, ctx) {
   bandBot.position.set(canopyX, clearY + lowerH * 0.5, 0);
   bandBot.castShadow = true;
   const bandMid = new THREE.Mesh(new THREE.BoxGeometry(canW, midH, canD), fasciaMat);
-  bandMid.position.set(canopyX, clearY + lowerH + midH * 0.5 + 0.006, 0);
+  bandMid.position.set(canopyX, clearY + lowerH + midH * 0.5 + 0.008, 0);
   bandMid.castShadow = true;
-  const bandTop = new THREE.Mesh(new THREE.BoxGeometry(canW + 0.18, topH, canD + 0.18), topBandMat);
-  bandTop.position.set(canopyX, clearY + lowerH + midH + topH * 0.5 + 0.012, 0);
+  const bandTop = new THREE.Mesh(new THREE.BoxGeometry(canW + 0.08, topH, canD + 0.08), topBandMat);
+  bandTop.position.set(canopyX, clearY + lowerH + midH + topH * 0.5 + 0.016, 0);
   const canopyCeil = new THREE.Mesh(new THREE.PlaneGeometry(canW - 1.2, canD - 1.2), underCeilingMat);
   canopyCeil.rotation.x = Math.PI * 0.5;
   canopyCeil.position.set(canopyX, clearY - 0.06, 0);
@@ -2884,13 +2948,16 @@ function buildCompleteStation(THREE, pad, ctx) {
   shared.matsToDispose.push(fasciaSignMat);
   emissiveMats.push({ mat: fasciaSignMat, day: 0.24, night: 0.96 });
 
+  // Strict +0.14m stand-off (+0.10m clear of bandTop overhang!) & 1.14m height framed cleanly -> ZERO diagonal Z-fighting!
   const sideSignW = Math.min(canD - 3.0, 23.0);
   const endSignW = Math.min(canW - 2.0, 16.0);
+  const signH = 1.14;
+  const signY = clearY + lowerH + midH * 0.5 - 0.02;
   addInstancedBatch(THREE, stationGroup, shared.unitPlaneGeo, fasciaSignMat, [
-    { x: canopyX + canW * 0.5 + 0.09, y: fasciaMidY, z: 0, ry: Math.PI * 0.5, sx: sideSignW, sy: 1.4, sz: 1 },
-    { x: canopyX - canW * 0.5 - 0.09, y: fasciaMidY, z: 0, ry: -Math.PI * 0.5, sx: sideSignW, sy: 1.4, sz: 1 },
-    { x: canopyX, y: fasciaMidY, z: -canD * 0.5 - 0.09, ry: Math.PI, sx: endSignW, sy: 1.4, sz: 1 },
-    { x: canopyX, y: fasciaMidY, z: canD * 0.5 + 0.09, ry: 0, sx: endSignW, sy: 1.4, sz: 1 },
+    { x: canopyX + canW * 0.5 + 0.14, y: signY, z: 0, ry: Math.PI * 0.5, sx: sideSignW, sy: signH, sz: 1 },
+    { x: canopyX - canW * 0.5 - 0.14, y: signY, z: 0, ry: -Math.PI * 0.5, sx: sideSignW, sy: signH, sz: 1 },
+    { x: canopyX, y: signY, z: -canD * 0.5 - 0.14, ry: Math.PI, sx: endSignW, sy: signH, sz: 1 },
+    { x: canopyX, y: signY, z: canD * 0.5 + 0.14, ry: 0, sx: endSignW, sy: signH, sz: 1 },
   ]);
 
   // --- B. INSTANCED FUEL ISLANDS, COLUMNS, BOLLARDS & LIVE-ANIMATED DISPENSERS ---
@@ -2942,7 +3009,10 @@ function buildCompleteStation(THREE, pad, ctx) {
   const colTs = [];
   const sleeveTs = [];
   const bollardTs = [];
-  const trashTs = [];
+  const trashBodyTs = [];
+  const trashHoodTs = [];
+  const trashSlotTs = [];
+  const squeegeeTs = [];
   const pumpBaseTs = [];
   const pumpUpperTs = [];
   const pumpHoodTs = [];
@@ -2967,11 +3037,31 @@ function buildCompleteStation(THREE, pad, ctx) {
     for (const cz of [-islandLen * 0.34, islandLen * 0.34]) {
       colTs.push({ x: ix, y: clearY * 0.5, z: cz, sx: 0.62, sy: clearY, sz: 0.62 });
       sleeveTs.push({ x: ix, y: 0.58 + islandH, z: cz, sx: 0.72, sy: 1.15, sz: 0.72 });
+      // Tight individual steel canopy column collider (leaves wide walkable paths between pumps & columns!)
+      addLocalCollider(THREE, colliders, stationWorldMatrix, ix - 0.42, ix + 0.42, cz - 0.42, cz + 0.42, {
+        stationId: profile.id,
+        kind: 'canopy_column',
+      });
     }
     for (const bz of [-islandLen * 0.5 - 0.45, islandLen * 0.5 + 0.45]) {
       bollardTs.push({ x: ix - 0.34, y: 0.58, z: bz }, { x: ix + 0.34, y: 0.58, z: bz });
+      addLocalCollider(THREE, colliders, stationWorldMatrix, ix - 0.52, ix + 0.52, bz - 0.2, bz + 0.2, {
+        stationId: profile.id,
+        kind: 'island_bollards',
+      });
     }
-    trashTs.push({ x: ix, y: islandH + 0.46, z: 0, sx: 0.56, sy: 0.92, sz: 0.56 });
+    // Detailed commercial fuel-island trash valet w/ stainless dome hood, recessed waste slots & blue squeegee bucket!
+    trashBodyTs.push({ x: ix, y: islandH + 0.36, z: 0, sx: 0.52, sy: 0.72, sz: 0.52 });
+    trashHoodTs.push({ x: ix, y: islandH + 0.84, z: 0, sx: 0.58, sy: 0.22, sz: 0.58 });
+    trashSlotTs.push(
+      { x: ix + 0.275, y: islandH + 0.76, z: 0, sx: 0.06, sy: 0.16, sz: 0.36 },
+      { x: ix - 0.275, y: islandH + 0.76, z: 0, sx: 0.06, sy: 0.16, sz: 0.36 }
+    );
+    squeegeeTs.push({ x: ix, y: islandH + 0.44, z: 0.38, sx: 0.26, sy: 0.38, sz: 0.2 });
+    addLocalCollider(THREE, colliders, stationWorldMatrix, ix - 0.36, ix + 0.36, -0.34, 0.52, {
+      stationId: profile.id,
+      kind: 'trash_valet',
+    });
 
     const pumpZs = [-islandLen * 0.41, -islandLen * 0.14, islandLen * 0.14, islandLen * 0.41];
     for (let pi = 0; pi < pumpZs.length; pi++) {
@@ -3014,11 +3104,13 @@ function buildCompleteStation(THREE, pad, ctx) {
         faceL.rotation.y = -Math.PI * 0.5;
 
         const activeNozzle = new THREE.Group();
-        const handleMesh = new THREE.Mesh(shared.nozzleGeo, nozzleMat);
+        const handleMesh = new THREE.Mesh(shared.nozzleGeo, shared.blackRubberMat);
+        const accentBand = new THREE.Mesh(shared.nozzleAccentGeo, nozzleMat);
+        accentBand.position.set(0, 0.02, -0.01);
         const spoutMesh = new THREE.Mesh(shared.nozzleSpoutGeo, shared.stainlessMat);
         spoutMesh.rotation.x = Math.PI * 0.35;
         spoutMesh.position.set(0, 0.14, 0.08);
-        activeNozzle.add(handleMesh, spoutMesh);
+        activeNozzle.add(handleMesh, accentBand, spoutMesh);
 
         const holsterLocalPos = new THREE.Vector3(0, 1.36, 0.6);
         const hoseAnchorLocal = new THREE.Vector3(0, 2.48, 0.2);
@@ -3121,13 +3213,14 @@ function buildCompleteStation(THREE, pad, ctx) {
         else stallOccTs.push(pos);
       }
 
+      // Tight individual per-pump collider (leaves ~4.2m wide walkable gaps between pumps straight to C-store doors!)
+      addLocalCollider(THREE, colliders, stationWorldMatrix, ix - 0.56, ix + 0.56, pzLocal - 0.68, pzLocal + 0.68, {
+        stationId: profile.id,
+        kind: 'fuel_dispenser',
+      });
+
       pumpCounter++;
     }
-
-    addLocalCollider(THREE, colliders, stationWorldMatrix, ix - islandW * 0.5, ix + islandW * 0.5, -islandLen * 0.5 - 0.5, islandLen * 0.5 + 0.5, {
-      stationId: profile.id,
-      kind: 'fuel_island',
-    });
   }
 
   // Emit ultra-clean InstancedMesh batches for the entire fuel canopy & island complex!
@@ -3135,7 +3228,10 @@ function buildCompleteStation(THREE, pad, ctx) {
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.canopyColMat, colTs, true);
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, stripeMat, sleeveTs);
   addInstancedBatch(THREE, stationGroup, shared.bollardGeo, bollardMat, bollardTs, true);
-  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.darkSteelMat, trashTs);
+  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.darkSteelMat, trashBodyTs, true);
+  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.stainlessMat, trashHoodTs, true);
+  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.blackRubberMat, trashSlotTs);
+  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.costcoBlueMat, squeegeeTs);
   addInstancedBatch(THREE, stationGroup, shared.pumpBaseGeo, shared.stainlessMat, pumpBaseTs, true, true);
   addInstancedBatch(THREE, stationGroup, shared.pumpUpperGeo, pumpUpperMat, pumpUpperTs, true);
   addInstancedBatch(THREE, stationGroup, shared.pumpHoodGeo, pumpHoodMat, pumpHoodTs, true);
@@ -3344,7 +3440,8 @@ function createSharedResources(THREE) {
     pumpFaceGeo: trackGeo(new THREE.PlaneGeometry(0.86, 1.34)),
     hoseMastGeo: trackGeo(new THREE.CylinderGeometry(0.035, 0.045, 0.52, 8)),
     holsterGeo: trackGeo(new THREE.BoxGeometry(0.18, 0.32, 0.1)),
-    nozzleGeo: trackGeo(new THREE.BoxGeometry(0.08, 0.24, 0.15)),
+    nozzleGeo: trackGeo(new THREE.BoxGeometry(0.07, 0.22, 0.14)),
+    nozzleAccentGeo: trackGeo(new THREE.BoxGeometry(0.078, 0.08, 0.11)),
     nozzleSpoutGeo: trackGeo(new THREE.CylinderGeometry(0.014, 0.018, 0.22, 8)),
     hoseGeoPos: trackGeo(new THREE.TubeGeometry(curvePos, 10, 0.022, 6, false)),
     hoseGeoNeg: trackGeo(new THREE.TubeGeometry(curveNeg, 10, 0.022, 6, false)),
@@ -3656,7 +3753,7 @@ export function createWalkableStations(THREE, stationPads = []) {
     const step = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.1) : 0.016;
     elapsed += step;
 
-    // 1. Automatic Sliding Glass Double Doors
+    // 1. Automatic Sliding Glass Double Doors (generous 6.2m approach sensor + vivid green LED only when open!)
     const px = playerPos && Number.isFinite(playerPos.x) ? playerPos.x : null;
     const pz = playerPos && Number.isFinite(playerPos.z) ? playerPos.z : null;
 
@@ -3665,17 +3762,25 @@ export function createWalkableStations(THREE, stationPads = []) {
       let targetOpen = 0;
       if (px !== null && pz !== null) {
         const dist = Math.hypot(px - d.worldPos.x, pz - d.worldPos.z);
-        if (dist < 3.95) targetOpen = 1;
-        else if (dist < 4.75 && d.openAmount > 0.35) targetOpen = 1;
+        if (dist < 6.2) targetOpen = 1;
+        else if (dist < 7.2 && d.openAmount > 0.35) targetOpen = 1;
       }
-      const speed = targetOpen > d.openAmount ? 3.2 : 2.1;
+      const speed = targetOpen > d.openAmount ? 4.2 : 2.2;
       if (d.openAmount < targetOpen) d.openAmount = Math.min(targetOpen, d.openAmount + step * speed);
       else if (d.openAmount > targetOpen) d.openAmount = Math.max(targetOpen, d.openAmount - step * speed);
 
       const ease = d.openAmount * d.openAmount * (3 - 2 * d.openAmount);
       d.leftDoor.position.z = d.closedLeftZ - ease * d.slideTravel;
       d.rightDoor.position.z = d.closedRightZ + ease * d.slideTravel;
-      d.sensorLedMat.emissiveIntensity = targetOpen > 0.5 ? 2.0 : 0.6;
+      if (targetOpen > 0.5) {
+        d.sensorLedMat.color.set('#22c55e');
+        d.sensorLedMat.emissive.set('#22c55e');
+        d.sensorLedMat.emissiveIntensity = 2.2;
+      } else {
+        d.sensorLedMat.color.set('#7f1d1d');
+        d.sensorLedMat.emissive.set('#991b1b');
+        d.sensorLedMat.emissiveIntensity = 0.35;
+      }
     }
 
     // 2. Live Animated 3D Nozzles, Dynamic Stretchy Rubber Hoses & Live LCDs

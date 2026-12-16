@@ -986,7 +986,7 @@ function makeGarageKioskScreenTexture(THREE, tracker, { verified = false } = {})
   ctx.font = '800 26px "JetBrains Mono", monospace';
   ctx.fillStyle = '#091410';
   ctx.fillText(
-    verified ? 'GATE LIFTING +82° · PROCEED' : '8\'2" CLEAR · TAP [E] TO SCAN',
+    verified ? 'GATE OPEN · PROCEED ✓' : '8\'2" CLEAR · TAP [E] TO SCAN',
     w * 0.5,
     304
   );
@@ -1985,14 +1985,13 @@ function buildSonestaInterior(THREE, kit, ctx) {
   ).visible = false;
 
   // --- ZONE D: Walkable Courtyard Pool Threshold & Interactable ---
-  // When courtyardDoorWest is true, venues-3d.js already builds the real turquoise pool & hot tub outside -X!
-  // We place a seamless travertine breezeway bridge + poolside stone fire-pit accent & interactable right there!
-  let poolInteractLX = -hw - 3.4;
-  let poolInteractLZ = 2.6;
+  // When courtyardDoorWest is true, venues-3d.js builds the sunlit travertine poolDeck + turquoise pool & hot tub
+  // directly outside the -X sliding glass doors (4.5m open poolside apron, unobstructed sightline!).
+  let poolInteractLX = -hw - 3.2;
+  let poolInteractLZ = 0.5;
   if (useWestCourtyard) {
-    kit.box(g, 3.6, 0.04, 3.4, kit.mat.travertineFloor, -hw - 1.75, 0.02, 0.0);
-    // Subtle poolside accent beacon right by the courtyard pool edge
-    const poolBeacon = kit.box(g, 1.8, 0.8, 1.8, kit.mat.travertineFloor, poolInteractLX, 0.4, poolInteractLZ);
+    // Invisible raycast target centered on the open travertine poolside apron directly outside the West glass doors
+    const poolBeacon = kit.box(g, 2.2, 0.9, 2.4, kit.mat.travertineFloor, poolInteractLX, 0.5, poolInteractLZ);
     poolBeacon.visible = false;
     tagInteractive(ctx, poolBeacon, 'sonesta_pool_courtyard', 'sonesta_pool_courtyard', '🏊 Sonesta Pool Courtyard');
   } else {
@@ -2408,10 +2407,11 @@ function buildPCCInterior(THREE, kit, ctx) {
   ctx.actionHooks.pccMagLedMat = magMatLed;
 
   const buildMagPortal = (px) => {
-    kit.box(g, 0.22, 2.32, 0.72, kit.mat.brushedSteel, px - 0.72, 1.20, secZ);
-    kit.box(g, 0.22, 2.32, 0.72, kit.mat.brushedSteel, px + 0.72, 1.20, secZ);
-    kit.box(g, 1.66, 0.26, 0.76, kit.mat.gunmetal, px, 2.44, secZ);
-    kit.box(g, 1.12, 0.07, 0.06, magMatLed, px, 2.44, secZ + 0.42);
+    // Non-overlapping upright columns (y = 0.04..2.30) + cleanly overhanging top cap (y = 2.318..2.578) — ZERO coplanar Z-fighting!
+    kit.box(g, 0.22, 2.26, 0.72, kit.mat.brushedSteel, px - 0.72, 1.17, secZ);
+    kit.box(g, 0.22, 2.26, 0.72, kit.mat.brushedSteel, px + 0.72, 1.17, secZ);
+    kit.box(g, 1.74, 0.26, 0.78, kit.mat.gunmetal, px, 2.448, secZ);
+    kit.box(g, 1.12, 0.07, 0.06, magMatLed, px, 2.448, secZ + 0.43);
   };
   buildMagPortal(-2.25);
   buildMagPortal(2.25);
@@ -2693,19 +2693,20 @@ function buildCentralStationInterior(THREE, kit, ctx) {
   });
 
   // --- ANIMATED 3D RED/WHITE STRIPED ENTRY GATE ARM + PARKWHIZ QR SCANNER KIOSK ---
-  const gateZ = hd - 3.6;
+  // Positioned 3.45m deeper behind the hanging 8'2" clearance beam so lifted arm NEVER clips bar or ceiling!
+  const gateZ = hd - 4.8;
   const kioskX = deckCenterX - barSpan * 0.42;
 
   // Motorized Gate Operator Pedestal
-  kit.box(g, 0.52, 1.18, 0.52, kit.mat.gunmetal, kioskX, 0.63, gateZ);
-  kit.box(g, 0.56, 0.12, 0.56, kit.mat.brushedSteel, kioskX, 1.24, gateZ);
+  kit.box(g, 0.52, 1.12, 0.52, kit.mat.gunmetal, kioskX, 0.60, gateZ);
+  kit.box(g, 0.56, 0.12, 0.56, kit.mat.brushedSteel, kioskX, 1.18, gateZ);
   kit.box(g, 0.54, 0.24, 0.54, kit.mat.yellowBlackStripe, kioskX, 0.16, gateZ);
 
-  // Hinged 3D Red/White Striped Barrier Arm Pivot (pivots cleanly from 0° -> +82° around local Z!)
-  const armLen = Math.min(5.6, barSpan * 0.72);
+  // Hinged 3D Red/White Striped Barrier Arm Pivot (pivots cleanly from 0° -> +68° around local Z; tip max Y = 3.81m << 4.16m ceiling!)
+  const armLen = Math.min(3.05, Math.max(2.65, (H - 1.35) / Math.sin((68 * Math.PI) / 180)));
   const gatePivot = new THREE.Group();
   gatePivot.name = 'CentralStationGateArmPivot';
-  gatePivot.position.set(kioskX + 0.24, 1.06, gateZ);
+  gatePivot.position.set(kioskX + 0.24, 0.96, gateZ);
   g.add(gatePivot);
 
   // Metal pivot clamp hub
@@ -2761,12 +2762,14 @@ function buildCentralStationInterior(THREE, kit, ctx) {
   kioskScreen.position.set(kioskX, 1.24, scanZ + 0.275); // >= 0.045m proud of kiosk face!
   g.add(kioskScreen);
 
-  // Wire animated gate arm controller
+  // Wire animated gate arm controller (max +68° guarantees >= 0.35m clearance below ceiling slab & zero overlap with 8'2" bar!)
   ctx.garageGate = {
     pivot: gatePivot,
     angle: 0,
     targetAngle: 0,
-    maxAngleRad: (82 * Math.PI) / 180, // Exact +82° lift!
+    maxAngleRad: (68 * Math.PI) / 180,
+    armLen,
+    pivotY: 0.96,
     open: false,
     armLedMat: gateArmLedMat,
     kioskLedMat,
@@ -2911,10 +2914,10 @@ function buildCentralStationInterior(THREE, kit, ctx) {
     'ParkWhiz QR Gate Scanner',
     '📱 Scan ParkWhiz QR Pass — Lift Central Station 8\'2" Gate Arm',
     'scan_garage_qr',
-    kioskX + 1.1,
+    deckCenterX - 0.65,
     1.25,
-    scanZ + 0.5,
-    4.6
+    scanZ + 0.95,
+    5.4
   );
   regInteract(
     'central_station_lobby',
@@ -2998,9 +3001,9 @@ function buildCornishPastyInterior(THREE, kit, ctx) {
     kit.cyl(g, 0.040, 0.17, kit.mat.amberLed, tx, 1.70, barZ + 0.02, 0.22, 0, 0);
   }
 
-  // Backlit Wood Pub Spirits Mirror & Chalkboard Menu on Rear Brick Wall
-  kit.box(g, barW - 0.3, 1.72, 0.26, kit.mat.darkPubWood, 0, 1.80, -hd + 0.38);
-  kit.box(g, barW - 0.6, 1.46, 0.05, kit.mat.backlitBarWarm, 0, 1.82, -hd + 0.54);
+  // Backlit Wood Pub Spirits Mirror (top cleanly at y = 2.36m) & Chalkboard Menu cleanly raised above (y = 2.66..3.74m — ZERO clip!)
+  kit.box(g, barW - 0.3, 1.44, 0.26, kit.mat.darkPubWood, 0, 1.64, -hd + 0.38);
+  kit.box(g, barW - 0.6, 1.22, 0.05, kit.mat.backlitBarWarm, 0, 1.65, -hd + 0.54);
 
   const chalkTex = makeSignTexture(THREE, kit.disposables, {
     width: 768,
@@ -3009,15 +3012,15 @@ function buildCornishPastyInterior(THREE, kit, ctx) {
     border: '#c79748',
     borderWidth: 10,
     lines: [
-      { text: 'CORNISH PASTY CO · 7 W MONROE', y: 0.30, font: '800 40px "Space Grotesk", sans-serif', color: '#f8e3b2' },
-      { text: 'THE OGGIE · PILGRIM · LAMB & MINT · GUINNESS', y: 0.60, font: '700 22px "JetBrains Mono", monospace', color: '#e6e8dc' },
-      { text: 'OPEN DAILY TILL 2:00 AM · 3-MIN WALK', y: 0.84, font: '800 24px "JetBrains Mono", monospace', color: '#ffc964' },
+      { text: 'CORNISH PASTY CO · 7 W MONROE', y: 0.28, font: '800 40px "Space Grotesk", sans-serif', color: '#f8e3b2' },
+      { text: 'THE OGGIE · PILGRIM · LAMB & MINT · GUINNESS', y: 0.57, font: '700 22px "JetBrains Mono", monospace', color: '#e6e8dc' },
+      { text: 'OPEN DAILY TILL 2:00 AM · 3-MIN WALK', y: 0.82, font: '800 24px "JetBrains Mono", monospace', color: '#ffc964' },
     ],
   });
-  kit.makeSignMesh(g, 4.1, 1.24, chalkTex, {
+  kit.makeSignMesh(g, 4.1, 1.08, chalkTex, {
     x: 0,
-    y: 3.10,
-    z: -hd + 0.32,
+    y: 3.20,
+    z: -hd + 0.34,
     emissiveIntensity: 0.48,
   });
 
@@ -3345,9 +3348,9 @@ function buildFuentesRallyInterior(THREE, kit, ctx) {
   const pedZ = hd - 3.65;
   kit.box(g, 1.35, 0.14, 1.35, kit.mat.gunmetal, 0, 0.11, pedZ);
   kit.box(g, 1.42, 0.05, 1.42, stripMat, 0, 0.065, pedZ);
-  kit.box(g, 0.72, 1.24, 0.62, kit.mat.obsidianWall, 0, 0.76, pedZ);
-  // Slanted backlit AddToWallet Pass display slab
-  kit.box(g, 0.86, 1.18, 0.10, kit.mat.gunmetal, 0, 1.56, pedZ, -0.34, 0, 0);
+  kit.box(g, 0.72, 1.12, 0.62, kit.mat.obsidianWall, 0, 0.70, pedZ);
+  // Slanted backlit AddToWallet Pass display slab cleanly perched above pedestal top (ZERO overlap!)
+  kit.box(g, 0.86, 1.14, 0.10, kit.mat.gunmetal, 0, 1.80, pedZ + 0.06, -0.30, 0, 0);
 
   const walletTexDefault = makeWalletPassTexture(THREE, kit.disposables, { verified: false });
   const walletTexArmed = makeWalletPassTexture(THREE, kit.disposables, { verified: true });
@@ -3359,9 +3362,9 @@ function buildFuentesRallyInterior(THREE, kit, ctx) {
     roughness: 0.22,
   }));
   const walletScreen = new THREE.Mesh(kit.geo.plane, walletMat);
-  walletScreen.scale.set(0.76, 1.08, 1);
-  walletScreen.position.set(0, 1.59, pedZ + 0.085);
-  walletScreen.rotation.x = -0.34;
+  walletScreen.scale.set(0.76, 1.04, 1);
+  walletScreen.position.set(0, 1.82, pedZ + 0.145);
+  walletScreen.rotation.x = -0.30;
   g.add(walletScreen);
 
   // Floating rotating crimson holographic verification ring above pedestal
@@ -3373,7 +3376,7 @@ function buildFuentesRallyInterior(THREE, kit, ctx) {
   }));
   const holoRing = new THREE.Mesh(kit.geo.ring, holoRingMat);
   holoRing.scale.setScalar(0.82);
-  holoRing.position.set(0, 2.48, pedZ);
+  holoRing.position.set(0, 2.66, pedZ);
   holoRing.rotation.x = Math.PI * 0.5;
   g.add(holoRing);
 
@@ -3470,9 +3473,9 @@ function buildFuentesRallyInterior(THREE, kit, ctx) {
   const beamXs = [-4.2, 4.2];
   for (let i = 0; i < beamXs.length; i++) {
     const pivot = new THREE.Group();
-    pivot.position.set(beamXs[i], H - 0.28, stageZ + 0.4);
+    pivot.position.set(beamXs[i], H - 0.50, stageZ + 0.4);
     const cone = new THREE.Mesh(kit.geo.cone, beamMat);
-    const beamH = H * 0.88;
+    const beamH = H * 0.84;
     cone.scale.set(2.4, beamH, 2.4);
     cone.position.set(0, -beamH * 0.5, 0);
     pivot.add(cone);
@@ -3628,7 +3631,7 @@ export function createVenueInteriors(THREE, anchors = {}) {
           gateOpen: gate.open,
           sound: 'garage_gate_beep',
           message: gate.open
-            ? '✅ PASS VERIFIED — WELCOME TO CENTRAL STATION! (8\'2" Gate Lifting +82°)'
+            ? '✅ PASS VERIFIED — WELCOME TO CENTRAL STATION! (8\'2" Gate Open)'
             : 'Central Station Gate Arm Lowered — Scan ParkWhiz QR Pass to Re-Open',
         };
       }
@@ -3865,7 +3868,7 @@ export function createVenueInteriors(THREE, anchors = {}) {
     if (ctx.actionHooks.rallyWallet?.holoRing) {
       const ring = ctx.actionHooks.rallyWallet.holoRing;
       ring.rotation.z = elapsed * 1.4;
-      ring.position.y = 2.48 + Math.sin(elapsed * 2.2) * 0.09;
+      ring.position.y = 2.66 + Math.sin(elapsed * 2.2) * 0.09;
     }
 
     // 6. Action Feedback Pulses

@@ -1596,27 +1596,30 @@ function buildArizonaWelcomeArch(THREE, emissiveMats) {
   return g;
 }
 
-function buildWickenburgWesternTown(THREE, emissiveMats) {
+function buildWickenburgWesternTown(THREE, emissiveMats, getPointAtMile) {
   const g = new THREE.Group();
   const woodMat = new THREE.MeshStandardMaterial({ color: '#6b4228', roughness: 0.88 });
   const darkWoodMat = new THREE.MeshStandardMaterial({ color: '#472a18', roughness: 0.92 });
+  const plinthMat = new THREE.MeshStandardMaterial({ color: '#5c4b3c', roughness: 0.94 });
   const span = 21.0;
 
+  // 1. Timber Ranch Welcome Arch cleanly oriented at Mi 351.2 (17m directly ahead of Mi 349.8 jump point!)
+  const archGroup = new THREE.Group();
   for (const side of [-1, 1]) {
-    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, 12.0, 8), woodMat);
-    p1.position.set(side * (span * 0.5), 6.0, -0.8);
+    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, 12.6, 8), woodMat);
+    p1.position.set(side * (span * 0.5), 5.7, -0.8);
     p1.castShadow = true;
     const p2 = p1.clone();
     p2.position.z = 0.8;
     const brace = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 2.2), darkWoodMat);
     brace.position.set(side * (span * 0.5), 10.4, 0);
-    g.add(p1, p2, brace);
+    archGroup.add(p1, p2, brace);
   }
 
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, span + 2.8, 8), woodMat);
   beam.rotation.z = Math.PI * 0.5;
   beam.position.set(0, 11.65, 0);
-  g.add(beam);
+  archGroup.add(beam);
 
   const signTex = createSignTexture(THREE, {
     width: 768,
@@ -1640,14 +1643,14 @@ function buildWickenburgWesternTown(THREE, emissiveMats) {
 
   const plaque = new THREE.Mesh(new THREE.BoxGeometry(14.2, 3.3, 0.36), darkWoodMat);
   plaque.position.set(0, 9.2, 0);
-  g.add(plaque);
+  archGroup.add(plaque);
 
   const f = new THREE.Mesh(new THREE.PlaneGeometry(13.8, 3.0), signMat);
   f.position.set(0, 9.2, -0.25);
   f.rotation.y = Math.PI;
   const b = new THREE.Mesh(new THREE.PlaneGeometry(13.8, 3.0), signMat);
   b.position.set(0, 9.2, 0.25);
-  g.add(f, b);
+  archGroup.add(f, b);
 
   const lanternMat = new THREE.MeshStandardMaterial({
     color: '#ffe099',
@@ -1658,9 +1661,12 @@ function buildWickenburgWesternTown(THREE, emissiveMats) {
   for (const x of [-8.4, 8.4]) {
     const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 0), lanternMat);
     lantern.position.set(x, 8.4, 0);
-    g.add(lantern);
+    archGroup.add(lantern);
   }
+  orientOnRoad(archGroup, getPointAtMile(351.2), 0, 0);
+  g.add(archGroup);
 
+  // 2. 8 Road-Conforming Historic Brick & Adobe Western Storefronts (Mi 350.5 -> Mi 355.0, flush on grade!)
   const brickTex = createUrbanFacadeTexture(THREE, {
     wallColor: '#a64d36',
     trimColor: '#5c3322',
@@ -1687,37 +1693,51 @@ function buildWickenburgWesternTown(THREE, emissiveMats) {
   const adobeMat = new THREE.MeshStandardMaterial({ map: adobeTex, roughness: 0.88 });
 
   const westernStores = [
-    { x: -19.5, z: -9, w: 11, h: 6.2, d: 14, mat: adobeMat, title: 'WICKENBURG COFFEE ROASTERS', faceSign: 1 },
-    { x: -20.5, z: 9.5, w: 11, h: 7.4, d: 15, mat: brickMat, title: 'VULTURE MINE MERCANTILE', faceSign: 1 },
-    { x: 19.5, z: 4.5, w: 11, h: 6.6, d: 15, mat: brickMat, title: 'DESERT CABALLEROS GALLERY', faceSign: -1 },
-    { x: 19.0, z: -13.5, w: 10.5, h: 5.8, d: 12, mat: adobeMat, title: 'HASSAYAMPA SADDLERY', faceSign: -1 }
+    // Right side (+1 -> local +X faces highway)
+    { mile: 350.5, side: 1, w: 11, h: 6.2, d: 14, mat: adobeMat, title: 'WICKENBURG COFFEE ROASTERS' },
+    { mile: 352.0, side: 1, w: 11, h: 7.4, d: 15, mat: brickMat, title: 'VULTURE MINE MERCANTILE' },
+    { mile: 353.5, side: 1, w: 11, h: 6.8, d: 14, mat: brickMat, title: 'FRONTIER ST SALOON' },
+    { mile: 354.9, side: 1, w: 10.5, h: 5.9, d: 13, mat: adobeMat, title: 'GOLD RUSH BAKERY' },
+    // Left side (-1 -> local -X faces highway)
+    { mile: 350.3, side: -1, w: 10.5, h: 5.8, d: 13, mat: adobeMat, title: 'HASSAYAMPA SADDLERY' },
+    { mile: 351.8, side: -1, w: 11, h: 6.8, d: 15, mat: brickMat, title: 'DESERT CABALLEROS GALLERY' },
+    { mile: 353.3, side: -1, w: 11, h: 7.2, d: 14, mat: adobeMat, title: 'OLD WEST GENERAL STORE' },
+    { mile: 354.7, side: -1, w: 10.5, h: 6.0, d: 13, mat: brickMat, title: 'SONORAN OUTFITTERS' }
   ];
 
   for (const st of westernStores) {
+    const sg = new THREE.Group();
+    const faceSign = st.side > 0 ? 1 : -1;
+
+    // Grounded foundation plinth extending -1.2m into terrain so zero floating corners ever!
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(st.w + 3.6, 1.35, st.d + 0.4), plinthMat);
+    plinth.position.set(faceSign * 1.6, -0.66, 0);
+    sg.add(plinth);
+
     const bldg = new THREE.Mesh(new THREE.BoxGeometry(st.w, st.h, st.d), st.mat);
-    bldg.position.set(st.x, st.h * 0.5, st.z);
+    bldg.position.set(0, st.h * 0.5, 0);
     bldg.castShadow = true;
     bldg.receiveShadow = true;
-    g.add(bldg);
+    sg.add(bldg);
 
     const falseFront = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.5, st.d * 0.76), darkWoodMat);
-    falseFront.position.set(st.x + st.faceSign * (st.w * 0.5 - 0.35), st.h + 0.75, st.z);
-    g.add(falseFront);
+    falseFront.position.set(faceSign * (st.w * 0.5 - 0.35), st.h + 0.75, 0);
+    sg.add(falseFront);
 
-    const porchX = st.x + st.faceSign * (st.w * 0.5 + 1.8);
+    const porchX = faceSign * (st.w * 0.5 + 1.8);
     const porchRoof = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.24, st.d + 0.2), darkWoodMat);
-    porchRoof.position.set(porchX, 3.55, st.z);
-    porchRoof.rotation.z = st.faceSign * -0.14;
-    g.add(porchRoof);
+    porchRoof.position.set(porchX, 3.55, 0);
+    porchRoof.rotation.z = faceSign * -0.14;
+    sg.add(porchRoof);
 
     const deck = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.26, st.d + 0.2), woodMat);
-    deck.position.set(porchX, 0.13, st.z);
-    g.add(deck);
+    deck.position.set(porchX, 0.13, 0);
+    sg.add(deck);
 
     for (const pz of [-st.d * 0.42, 0, st.d * 0.42]) {
       const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.4, 0.22), darkWoodMat);
-      post.position.set(st.x + st.faceSign * (st.w * 0.5 + 3.2), 1.75, st.z + pz);
-      g.add(post);
+      post.position.set(faceSign * (st.w * 0.5 + 3.2), 1.75, pz);
+      sg.add(post);
     }
 
     const wSignTex = createSignTexture(THREE, {
@@ -1732,9 +1752,12 @@ function buildWickenburgWesternTown(THREE, emissiveMats) {
       new THREE.PlaneGeometry(st.d * 0.72, 1.2),
       new THREE.MeshStandardMaterial({ map: wSignTex, roughness: 0.5 })
     );
-    wSign.position.set(st.x + st.faceSign * (st.w * 0.5 + 0.12), st.h + 0.65, st.z);
-    wSign.rotation.y = st.faceSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-    g.add(wSign);
+    wSign.position.set(faceSign * (st.w * 0.5 + 0.12), st.h + 0.65, 0);
+    wSign.rotation.y = faceSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    sg.add(wSign);
+
+    orientOnRoad(sg, getPointAtMile(st.mile), st.side * 19.6, -0.14);
+    g.add(sg);
   }
 
   return g;
@@ -2044,7 +2067,7 @@ export function createDesertWorld(THREE) {
     { t: getTFromMile(257.2), halfT: 0.018, side: 1, maxS: 86 },   // Love's #286 Quartzsite + Exit 17 ramps
     { t: getTFromMile(257.2), halfT: 0.018, side: -1, maxS: 86 },  // Pilot #328 [E15] across Exit 17
     { t: getTFromMile(271.5), halfT: 0.012, side: 1, maxS: 54 },   // Exit 31 Brenda I-10 Escape Hatch fork
-    { t: getTFromMile(349.8), halfT: 0.012, side: 0, maxS: 46 }    // Historic Wickenburg both sides
+    { t: getTFromMile(352.2), halfT: 0.018, side: 0, maxS: 48 }    // Historic Wickenburg brick main street both sides
   ];
 
   // Oriented flat paved station pad + sweeping ramp lookup zones for exact getGroundY & getSurfaceType
@@ -2541,18 +2564,20 @@ export function createDesertWorld(THREE) {
     scMat4.compose(f.pos, scQuat, scScale);
 
     for (const side of [-1, 1]) {
+      // Stop right-side Ventura Blvd median/sidewalk cleanly before Exit 146B off-ramp & gore sign!
+      if (side > 0 && d > 18) continue;
       const curbG = new THREE.BoxGeometry(0.45, 0.22, 17.6);
-      curbG.translate(side * (halfRoad + 1.25), 0.05, 0);
+      curbG.translate(-side * (halfRoad + 1.25), 0.05, 0);
       curbG.applyMatrix4(scMat4);
       curbParts.push(curbG);
 
       const lawnG = new THREE.BoxGeometry(3.8, 0.14, 17.6);
-      lawnG.translate(side * (halfRoad + 3.4), 0.02, 0);
+      lawnG.translate(-side * (halfRoad + 3.4), 0.02, 0);
       lawnG.applyMatrix4(scMat4);
       lawnParts.push(lawnG);
 
       const walkG = new THREE.BoxGeometry(3.2, 0.16, 17.6);
-      walkG.translate(side * (halfRoad + 6.95), 0.03, 0);
+      walkG.translate(-side * (halfRoad + 6.95), 0.03, 0);
       walkG.applyMatrix4(scMat4);
       curbParts.push(walkG);
     }
@@ -2631,13 +2656,12 @@ export function createDesertWorld(THREE) {
     studioCityGroup.add(bg);
   }
 
-  // Caltrans Fluted Concrete Soundwalls (cleanly leaving Costco Burbank Exit 146B ramp wide open!)
+  // Caltrans Fluted Concrete Soundwalls (leave entire right side open through Exit 146B approach & Costco!)
   const soundwallTex = createSoundwallTexture(THREE);
   const soundwallMat = new THREE.MeshStandardMaterial({ map: soundwallTex, roughness: 0.88 });
   const swParts = [];
   const soundwallRuns = [
-    { m0: 3.4, m1: 4.8, sides: [-1, 1] },
-    { m0: 4.9, m1: 11.4, sides: [-1] }, // left side only past Costco Burbank Exit 146B off/on-ramps!
+    { m0: 3.4, m1: 11.4, sides: [-1] }, // left side only past Studio City -> Exit 146B off/on-ramps!
     { m0: 11.6, m1: 24.5, sides: [-1, 1] }
   ];
   for (const run of soundwallRuns) {
@@ -2751,18 +2775,19 @@ export function createDesertWorld(THREE) {
   harcuvar.position.set(3640, 14, -370);
   group.add(harcuvar);
 
-  // Iconic Camelback Mountain clearly OUTSIDE the 420x420 Phoenix plateau at (+260, -280) NE of hub!
+  // Iconic Camelback Mountain clearly OUTSIDE the 420x420 Phoenix plateau to the NE (+242, -284 from hub!)
+  // Sculpted high-relief Camel Head + Camel Hump sandstone silhouette framing Sonesta Select Camelback!
   const camelback = buildMountainRangeMesh(THREE, {
-    width: 360,
-    depth: 150,
+    width: 390,
+    depth: 155,
     peaks: [
-      { x: -92, z: 8, rx: 38, rz: 32, h: 68 },
-      { x: -8, z: 0, rx: 78, rz: 48, h: 128 },
-      { x: 88, z: -6, rx: 64, rz: 44, h: 88 }
+      { x: -102, z: 10, rx: 36, rz: 30, h: 98 },   // Distinct west "Camel Head" crag
+      { x: -10, z: 0, rx: 82, rz: 48, h: 176 },    // Iconic towering Camel Hump summit
+      { x: 96, z: -6, rx: 64, rz: 44, h: 118 }     // East Cholla sandstone ridge
     ],
-    baseColor: '#8d4836',
-    midColor: '#be5c3a',
-    topColor: '#e29054',
+    baseColor: '#a24e35',
+    midColor: '#cc673c',
+    topColor: '#f0a25c',
     seed: 88.2,
     bumpMap: sandstoneTextures.bumpMap
   });
@@ -2787,6 +2812,22 @@ export function createDesertWorld(THREE) {
 
   const stationPads = [];
   const pitStopZones = [];
+  // Strict roadside tree/prop keepout zones around EVERY highway exit sign, gore sign & gantry (P1-1 fix!)
+  const signKeepoutPts = [];
+  function addSignKeepout(x, z, r = 13.5) {
+    signKeepoutPts.push({ x, z, r2: r * r });
+  }
+  function isNearHighwaySign(wx, wz, extraPad = 0) {
+    for (let i = 0; i < signKeepoutPts.length; i++) {
+      const kp = signKeepoutPts[i];
+      const dx = wx - kp.x;
+      const dz = wz - kp.z;
+      const r = extraPad > 0 ? Math.sqrt(kp.r2) + extraPad : 0;
+      const lim2 = extraPad > 0 ? r * r : kp.r2;
+      if (dx * dx + dz * dz < lim2) return true;
+    }
+    return false;
+  }
 
   function registerStationExitPad(cfg) {
     const frame = getPointAtMile(cfg.mile);
@@ -2812,6 +2853,16 @@ export function createDesertWorld(THREE) {
     padGroup.name = `StationPad_${cfg.id}`;
     padGroup.updateMatrixWorld(true);
     group.add(padGroup);
+
+    // Protect exit gore sign from ANY roadside trees or props (P1-1 fix!)
+    if (cfg.goreCode) {
+      const goreWorld = new THREE.Vector3(
+        STATION_PAD_WIDTH * 0.5 + STATION_GORE_WIDTH - 4.2,
+        0,
+        -(STATION_PAD_LENGTH * 0.5 + 13)
+      ).applyMatrix4(padGroup.matrixWorld);
+      addSignKeepout(goreWorld.x, goreWorld.z, 15.0);
+    }
 
     const padRecord = {
       id: cfg.id,
@@ -2906,7 +2957,9 @@ export function createDesertWorld(THREE) {
     ]
   });
   const fwySign = buildOverheadHighwayGantry(THREE, caltransLaunchTex, 22, 9.2);
-  orientOnRoad(fwySign, getPointAtMile(2.6), 0, 0);
+  const fwyFrame = getPointAtMile(2.6);
+  orientOnRoad(fwySign, fwyFrame, 0, 0);
+  addSignKeepout(fwyFrame.pos.x, fwyFrame.pos.z, 18.0);
   group.add(fwySign);
 
   // (b) Exit 146B — Costco #677 Burbank Station Pad + Sweeping Ramps (Mi 7.5, RIGHT)
@@ -2952,7 +3005,9 @@ export function createDesertWorld(THREE) {
     ]
   });
   const i10PassSign = buildOverheadHighwayGantry(THREE, i10PassTex, 22, 9.2);
-  orientOnRoad(i10PassSign, getPointAtMile(72.0), 0, 0);
+  const i10PassFrame = getPointAtMile(72.0);
+  orientOnRoad(i10PassSign, i10PassFrame, 0, 0);
+  addSignKeepout(i10PassFrame.pos.x, i10PassFrame.pos.z, 18.0);
   group.add(i10PassSign);
 
   // (d) Whitewater Rest Area CLOSED (Mi 106.0, right shoulder)
@@ -2978,7 +3033,9 @@ export function createDesertWorld(THREE) {
     ]
   });
   const exit131Sign = buildOverheadHighwayGantry(THREE, exit131Tex, 22, 9.2);
-  orientOnRoad(exit131Sign, getPointAtMile(122.5), 0, 0);
+  const exit131Frame = getPointAtMile(122.5);
+  orientOnRoad(exit131Sign, exit131Frame, 0, 0);
+  addSignKeepout(exit131Frame.pos.x, exit131Frame.pos.z, 18.0);
   group.add(exit131Sign);
 
   registerStationExitPad({
@@ -3010,7 +3067,9 @@ export function createDesertWorld(THREE) {
     ]
   });
   const exit146Sign = buildOverheadHighwayGantry(THREE, exit146Tex, 22, 9.2);
-  orientOnRoad(exit146Sign, getPointAtMile(137.0), 0, 0);
+  const exit146Frame = getPointAtMile(137.0);
+  orientOnRoad(exit146Sign, exit146Frame, 0, 0);
+  addSignKeepout(exit146Frame.pos.x, exit146Frame.pos.z, 18.0);
   group.add(exit146Sign);
 
   registerStationExitPad({
@@ -3069,6 +3128,7 @@ export function createDesertWorld(THREE) {
   group.add(domeRockSign);
 
   // (j) Exit 17 ADOT Overhead Sign + PILOT [E15] SKIP Warning + Love's #286 (R) & Pilot #328 (L) Pads!
+  // Spaced strictly clear of Exit 17 gore sign (x~2953) & Love's pylon (x~2969) — P0-19 fix!
   const pilotSkipSign = buildRoadsideBillboard(
     THREE,
     {
@@ -3090,7 +3150,9 @@ export function createDesertWorld(THREE) {
     },
     emissiveMats
   );
-  orientOnRoad(pilotSkipSign, getPointAtMile(252.8), halfRoad + 6.5, 0);
+  const pilotSkipFrame = getPointAtMile(250.2);
+  orientOnRoad(pilotSkipSign, pilotSkipFrame, halfRoad + 6.5, 0);
+  addSignKeepout(pilotSkipSign.position.x, pilotSkipSign.position.z, 14.0);
   group.add(pilotSkipSign);
 
   const exit17Tex = createSignTexture(THREE, {
@@ -3105,7 +3167,9 @@ export function createDesertWorld(THREE) {
     ]
   });
   const exit17Sign = buildOverheadHighwayGantry(THREE, exit17Tex, 22, 9.2);
-  orientOnRoad(exit17Sign, getPointAtMile(254.2), 0, 0);
+  const exit17Frame = getPointAtMile(251.8);
+  orientOnRoad(exit17Sign, exit17Frame, 0, 0);
+  addSignKeepout(exit17Frame.pos.x, exit17Frame.pos.z, 18.0);
   group.add(exit17Sign);
 
   registerStationExitPad({
@@ -3164,7 +3228,9 @@ export function createDesertWorld(THREE) {
     ]
   });
   const exit31Sign = buildOverheadHighwayGantry(THREE, exit31Tex, 22, 9.2);
-  orientOnRoad(exit31Sign, getPointAtMile(269.5), 0, 0);
+  const exit31Frame = getPointAtMile(269.5);
+  orientOnRoad(exit31Sign, exit31Frame, 0, 0);
+  addSignKeepout(exit31Frame.pos.x, exit31Frame.pos.z, 18.0);
   group.add(exit31Sign);
 
   // Visible I-10 Direct Escape Hatch spur branching cleanly off right shoulder at Exit 31 (Mi 271.5)
@@ -3175,9 +3241,8 @@ export function createDesertWorld(THREE) {
   escapeStub.position.addScaledVector(forkFrame.tangent, 44);
   group.add(escapeStub);
 
-  // (l) Historic Wickenburg Western Welcome Arch & Brick/Adobe Storefronts (Mi 349.8)
-  const wickenburgTown = buildWickenburgWesternTown(THREE, emissiveMats);
-  orientOnRoad(wickenburgTown, getPointAtMile(349.8), 0, 0);
+  // (l) Historic Wickenburg Western Welcome Arch (Mi 351.2) & 8 Road-Conforming Brick/Adobe Storefronts (Mi 350.3–354.9)
+  const wickenburgTown = buildWickenburgWesternTown(THREE, emissiveMats, getPointAtMile);
   wickenburgTown.name = 'HistoricWickenburgTown';
   group.add(wickenburgTown);
 
@@ -3194,7 +3259,9 @@ export function createDesertWorld(THREE) {
     ]
   });
   const phxSign = buildOverheadHighwayGantry(THREE, phxTex, 22, 9.2);
-  orientOnRoad(phxSign, getPointAtMile(386.5), 0, 0);
+  const phxSignFrame = getPointAtMile(386.5);
+  orientOnRoad(phxSign, phxSignFrame, 0, 0);
+  addSignKeepout(phxSignFrame.pos.x, phxSignFrame.pos.z, 18.0);
   group.add(phxSign);
 
   // --------------------------------------------------------------------------
@@ -3213,8 +3280,9 @@ export function createDesertWorld(THREE) {
     const wx = frame.pos.x + frame.right.x * lat;
     const wz = frame.pos.z + frame.right.z * lat;
 
-    // Strict exclusion from 420x420 Phoenix Campus (+ 14u clearance!)
+    // Strict exclusion from 420x420 Phoenix Campus (+ 14u clearance!) & ALL highway exit signs/gantries!
     if (getPhoenixCampusDist(wx, wz) < 14) return null;
+    if (isNearHighwaySign(wx, wz)) return null;
     if (Math.abs(mile - 240.6) < 4.5) return null;
     if (mile < 6.0 && Math.abs(lat) < 35) return null;
 
@@ -3243,9 +3311,12 @@ export function createDesertWorld(THREE) {
       f = getPointAtMile((d / totalLen) * TOTAL_MILES);
     }
     for (const side of [-1, 1]) {
+      // Keep right-shoulder approach to Exit 146B completely clear of trees (P1-1 fix!)
+      if (side > 0 && d >= 16) continue;
       const lat = side * (halfRoad + 3.4);
       const wx = f.pos.x + f.right.x * lat;
       const wz = f.pos.z + f.right.z * lat;
+      if (isNearHighwaySign(wx, wz, 2.0)) continue;
       if (Math.abs(Math.round(d)) % 28 === 0) jacarandaSpots.push({ wx, wy: f.pos.y, wz, sc: 0.95 + rand() * 0.35 });
       else oliveSpots.push({ wx, wy: f.pos.y, wz, sc: 0.9 + rand() * 0.35 });
     }
@@ -3662,7 +3733,7 @@ export function createDesertWorld(THREE) {
   );
   for (let i = 0; i < coneCount; i++) {
     const frac = i / (coneCount - 1);
-    const mile = lerp(245.6, 250.8, frac);
+    const mile = lerp(245.6, 249.4, frac);
     const frame = getPointAtMile(mile);
     const taper = smoothstep(0, 0.16, frac) * (1 - smoothstep(0.84, 1.0, frac));
     const lat = lerp(-6.2, -0.7, taper);
@@ -3684,7 +3755,13 @@ export function createDesertWorld(THREE) {
     } else {
       f = getPointAtMile((d / totalLen) * TOTAL_MILES);
     }
-    for (const side of [-1, 1]) lampList.push({ frame: f, side });
+    for (const side of [-1, 1]) {
+      if (side > 0 && d >= 18) continue; // Keep Exit 146B approach clear!
+      const wx = f.pos.x + f.right.x * (side * (halfRoad + 1.8));
+      const wz = f.pos.z + f.right.z * (side * (halfRoad + 1.8));
+      if (isNearHighwaySign(wx, wz, -2.5)) continue;
+      lampList.push({ frame: f, side });
+    }
   }
   for (let m = 376; m <= 389.5; m += 2.6) {
     const frame = getPointAtMile(m);
@@ -3747,6 +3824,7 @@ export function createDesertWorld(THREE) {
   });
   flashingMats.push(beaconMat);
 
+  // Strictly EAST/SE/NE behind Phoenix Metro (removed west-side towers so none loom toward Wickenburg!)
   const skylineSpecs = [
     [295, -95, 24, 92, 22],
     [325, -45, 26, 122, 24],
@@ -3757,9 +3835,7 @@ export function createDesertWorld(THREE) {
     [365, -20, 24, 96, 22],
     [370, 48, 24, 104, 22],
     [265, 235, 22, 68, 20],
-    [200, 265, 22, 64, 20],
-    [-275, -245, 22, 58, 20],
-    [-265, 245, 22, 62, 20]
+    [215, 275, 22, 64, 20]
   ];
   const towerParts = [];
   const spireParts = [];
@@ -4119,7 +4195,15 @@ export function createDesertWorld(THREE) {
         }
       }
 
-      const nightGlow = smoothstep(0.72, 0.94, clampedT);
+      // Reveal Phoenix outer skyline only once descending into Phoenix Valley (Mi 375+, x >= 4350)
+      // so giant skyscrapers NEVER loom behind Historic Wickenburg (Mi 349.8)! (P1-8 fix!)
+      const skylineReveal = smoothstep(4345, 4520, anchor.x);
+      skylineGroup.visible = skylineReveal > 0.01;
+      if (skylineGroup.visible) {
+        skylineGroup.position.y = lerp(-95, 0, skylineReveal);
+      }
+
+      const nightGlow = smoothstep(0.84, 0.97, clampedT);
       for (let i = 0; i < emissiveMats.length; i++) {
         const entry = emissiveMats[i];
         entry.mat.emissiveIntensity = lerp(entry.day, entry.night, nightGlow);

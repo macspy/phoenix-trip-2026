@@ -33,30 +33,33 @@
 
 const PAINT_PRESETS = {
   vermilion: {
-    paintColor: '#c4211d',
-    paintMetalness: 0.32,
-    paintRoughness: 0.24,
-    paintClearcoat: 1.0,
-    paintClearcoatRoughness: 0.07,
-    paintEnvMapIntensity: 1.35
+    paintColor: '#b81c18',
+    paintMetalness: 0.24,
+    paintRoughness: 0.28,
+    paintClearcoat: 0.72,
+    paintClearcoatRoughness: 0.14,
+    paintSpecularIntensity: 0.65,
+    paintEnvMapIntensity: 0.78
   },
   royal: {
-    paintColor: '#7b171e',
-    paintMetalness: 0.46,
-    paintRoughness: 0.22,
-    paintClearcoat: 1.0,
-    paintClearcoatRoughness: 0.06,
-    paintEnvMapIntensity: 1.45
+    paintColor: '#72151c',
+    paintMetalness: 0.36,
+    paintRoughness: 0.26,
+    paintClearcoat: 0.76,
+    paintClearcoatRoughness: 0.12,
+    paintSpecularIntensity: 0.68,
+    paintEnvMapIntensity: 0.85
   }
 };
 
 const DEFAULT_SPEC = {
-  paintColor: '#c4211d',        // 2009 Ford E4 Vermilion Red (live toggleable to Royal Red #7B171E)
-  paintMetalness: 0.32,
-  paintRoughness: 0.24,
-  paintClearcoat: 1.0,
-  paintClearcoatRoughness: 0.07,
-  paintEnvMapIntensity: 1.35,
+  paintColor: '#b81c18',        // 2009 Ford E4 Vermilion Red (calibrated for HDR PMREM + ACESFilmic!)
+  paintMetalness: 0.24,
+  paintRoughness: 0.28,
+  paintClearcoat: 0.72,
+  paintClearcoatRoughness: 0.14,
+  paintSpecularIntensity: 0.65,
+  paintEnvMapIntensity: 0.78,
   bedLength: 6.5,               // 6.5' (5.89m) default or 8.0' (6.35m)
   grilleFinish: 'matte-black',  // 'matte-black' | 'chrome' | 'body'
   bumperFinish: 'matte-black',  // 'matte-black' | 'dark-gray' | 'chrome' | 'body'
@@ -1744,6 +1747,7 @@ export function createF150Truck(THREE, spec = {}) {
         roughness: activeSpec.paintRoughness,
         clearcoat: activeSpec.paintClearcoat,
         clearcoatRoughness: activeSpec.paintClearcoatRoughness,
+        specularIntensity: activeSpec.paintSpecularIntensity ?? 0.65,
         envMapIntensity: activeSpec.paintEnvMapIntensity
       })
     : new THREE.MeshStandardMaterial({
@@ -1755,19 +1759,26 @@ export function createF150Truck(THREE, spec = {}) {
 
   const matteBlackMat = new THREE.MeshStandardMaterial({
     color: 0x1d1f23,
-    roughness: 0.82,
-    metalness: 0.08,
+    roughness: 0.84,
+    metalness: 0.06,
     bumpMap: texMoldedTrim.bumpMap,
     bumpScale: 0.004,
     roughnessMap: texMoldedTrim.roughnessMap,
-    envMapIntensity: 0.78
+    envMapIntensity: 0.48
   });
 
   const rubberSealMat = new THREE.MeshStandardMaterial({
-    color: 0x141518,
-    roughness: 0.90,
-    metalness: 0.04,
-    envMapIntensity: 0.55
+    color: 0x121316,
+    roughness: 0.94,
+    metalness: 0.02,
+    envMapIntensity: 0.22
+  });
+
+  const seamShadowMat = new THREE.MeshStandardMaterial({
+    color: 0x0d0e11,
+    roughness: 0.98,
+    metalness: 0.0,
+    envMapIntensity: 0.10
   });
 
   const wheelLinerMat = new THREE.MeshStandardMaterial({
@@ -1930,10 +1941,10 @@ export function createF150Truck(THREE, spec = {}) {
       });
 
   const mirrorGlassMat = new THREE.MeshStandardMaterial({
-    color: 0xdce7f3,
-    metalness: 0.96,
-    roughness: 0.06,
-    envMapIntensity: 1.8
+    color: 0x6c7c8e,
+    metalness: 0.86,
+    roughness: 0.12,
+    envMapIntensity: 1.02
   });
 
   const tireMat = new THREE.MeshStandardMaterial({
@@ -2636,14 +2647,15 @@ export function createF150Truck(THREE, spec = {}) {
   bodyOrigin.add(cabGroup);
 
   // Flush continuous automotive beltline (with 0.016 bevel: bottom = 0.500, top = 1.310, front z = 1.320 -> 5mm door gap!)
+  // Rear edge reaches z = CAB_BACK_Z - 0.015 (-0.465) leaving a crisp 3cm recessed dark shadow channel to the bed!
   // Lean 0.056m shell thickness keeps inner face at x = ±0.902 for clean in-cab cockpit integration!
   const cabSideShape = new THREE.Shape();
-  cabSideShape.moveTo(CAB_BACK_Z + 0.016, 0.516);
+  cabSideShape.moveTo(CAB_BACK_Z + 0.001, 0.516);
   cabSideShape.lineTo(1.304, 0.516);
   cabSideShape.lineTo(1.304, 1.229); // Authentic 12th-gen F-150 dipped front mirror beltline!
   cabSideShape.lineTo(0.93, 1.229);
   cabSideShape.lineTo(0.78, 1.294);
-  cabSideShape.lineTo(CAB_BACK_Z + 0.016, 1.294);
+  cabSideShape.lineTo(CAB_BACK_Z + 0.001, 1.294);
   cabSideShape.closePath();
 
   for (const side of [1, -1]) {
@@ -2749,6 +2761,11 @@ export function createF150Truck(THREE, spec = {}) {
   cabBackLower.receiveShadow = true;
   cabGroup.add(cabBackLower);
 
+  // Recessed matte-black cab-to-bed shadow baffle (eliminates P0-9 daylight/cream bleed through cab-bed gap!)
+  const cabBedShadowBaffle = new THREE.Mesh(new THREE.BoxGeometry(1.93, 0.79, 0.095), seamShadowMat);
+  cabBedShadowBaffle.position.set(0, 0.905, -0.482);
+  cabGroup.add(cabBedShadowBaffle);
+
   // ---- Sculpted Tapered SuperCab Greenhouse Pillars, Rubber Drip Rails & Crowned Roof ----
   const ROOF_FRONT_Z = 0.72;
   const ROOF_REAR_Z = -0.40;
@@ -2777,14 +2794,20 @@ export function createF150Truck(THREE, spec = {}) {
     cabGroup.add(rib);
   }
 
+  // Exterior windshield/side-window frame pillars & seals hidden cleanly during setCabMode(true)
+  // so cab-interior.js's interior A-pillars & headliner frame the view with ZERO doubled-pillar bleed!
+  const exteriorCabFrameHideGroup = new THREE.Group();
+  exteriorCabFrameHideGroup.name = 'ExteriorCabFrame';
+  cabGroup.add(exteriorCabFrameHideGroup);
+
   for (const side of [1, -1]) {
-    // Black rubber roof drip-rail channel strips
+    // Black rubber roof drip-rail channel strips (kept on outer roof)
     const dripRail = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.014, 1.06), rubberSealMat);
     dripRail.position.set(side * (ROOF_HALF_W - 0.14), ROOF_Y + 0.026, (ROOF_FRONT_Z + ROOF_REAR_Z) * 0.5);
     cabGroup.add(dripRail);
 
-    // Sloped A-pillar (outer shell)
-    cabGroup.add(createStrut(
+    // Sloped exterior A-pillar (hidden in-cab!)
+    exteriorCabFrameHideGroup.add(createStrut(
       THREE,
       [side * 0.945, 1.245, 1.31],
       [side * ROOF_HALF_W, ROOF_Y, ROOF_FRONT_Z],
@@ -2793,8 +2816,8 @@ export function createF150Truck(THREE, spec = {}) {
       paintMat
     ));
 
-    // Clean black rubber windshield side gasket along A-pillar
-    cabGroup.add(createStrut(
+    // Clean black rubber windshield side gasket along A-pillar (hidden in-cab!)
+    exteriorCabFrameHideGroup.add(createStrut(
       THREE,
       [side * 0.905, 1.275, 1.31],
       [side * (ROOF_HALF_W - 0.035), ROOF_Y - 0.012, ROOF_FRONT_Z + 0.022],
@@ -2804,8 +2827,8 @@ export function createF150Truck(THREE, spec = {}) {
       false
     ));
 
-    // Matte-black B-pillar divider between full front door glass & SuperCab rear half-door glass
-    cabGroup.add(createStrut(
+    // Matte-black B-pillar divider between full front door glass & SuperCab rear half-door glass (hidden in-cab!)
+    exteriorCabFrameHideGroup.add(createStrut(
       THREE,
       [side * 0.955, 1.30, 0.16],
       [side * (ROOF_HALF_W + 0.008), ROOF_Y - 0.01, 0.16],
@@ -2814,18 +2837,18 @@ export function createF150Truck(THREE, spec = {}) {
       matteBlackMat
     ));
 
-    // Solid C-pillar
+    // Solid watertight C-pillar flush w/ roof rear & overlapping rear glass edge (zero sky slivers!)
     cabGroup.add(createStrut(
       THREE,
-      [side * 0.935, 1.30, -0.39],
-      [side * ROOF_HALF_W, ROOF_Y - 0.01, -0.37],
-      0.096,
-      0.142,
+      [side * 0.922, 1.30, -0.39],
+      [side * 0.795, ROOF_Y - 0.01, -0.375],
+      0.132,
+      0.118,
       paintMat
     ));
 
-    // Roof cant rail + upper window weatherstrip seal
-    cabGroup.add(createStrut(
+    // Roof cant rail + upper window weatherstrip seal (hidden in-cab!)
+    exteriorCabFrameHideGroup.add(createStrut(
       THREE,
       [side * ROOF_HALF_W, ROOF_Y - 0.01, ROOF_FRONT_Z],
       [side * ROOF_HALF_W, ROOF_Y - 0.01, ROOF_REAR_Z],
@@ -2833,7 +2856,7 @@ export function createF150Truck(THREE, spec = {}) {
       0.072,
       paintMat
     ));
-    cabGroup.add(createStrut(
+    exteriorCabFrameHideGroup.add(createStrut(
       THREE,
       [side * (ROOF_HALF_W + 0.012), ROOF_Y - 0.044, ROOF_FRONT_Z - 0.01],
       [side * (ROOF_HALF_W + 0.012), ROOF_Y - 0.044, ROOF_REAR_Z + 0.06],
@@ -2846,11 +2869,11 @@ export function createF150Truck(THREE, spec = {}) {
 
   const frontHeader = new THREE.Mesh(new THREE.BoxGeometry(ROOF_HALF_W * 2.02, 0.046, 0.075), paintMat);
   frontHeader.position.set(0, ROOF_Y - 0.002, ROOF_FRONT_Z);
-  cabGroup.add(frontHeader);
+  exteriorCabFrameHideGroup.add(frontHeader);
 
   const windshieldTopSeal = new THREE.Mesh(new THREE.BoxGeometry(ROOF_HALF_W * 1.92, 0.022, 0.024), rubberSealMat);
   windshieldTopSeal.position.set(0, ROOF_Y - 0.026, ROOF_FRONT_Z + 0.028);
-  cabGroup.add(windshieldTopSeal);
+  exteriorCabFrameHideGroup.add(windshieldTopSeal);
 
   const rearHeader = new THREE.Mesh(new THREE.BoxGeometry(ROOF_HALF_W * 2.02, 0.082, 0.082), paintMat);
   rearHeader.position.set(0, ROOF_Y - 0.022, ROOF_REAR_Z - 0.01);
@@ -3117,16 +3140,21 @@ export function createF150Truck(THREE, spec = {}) {
   frontBulkheadInner.position.set(0, 1.02, BED_FRONT_Z - 0.07);
   bedFrontBayGroup.add(frontBulkheadInner);
 
-  // Unscaled circular fuel filler door on driver (+X) forward bedside (stays 100% circular on 6.5' & 8.0' beds!)
-  const fuelDoorRing = new THREE.Mesh(new THREE.RingGeometry(0.082, 0.094, 22), rubberSealMat);
-  fuelDoorRing.position.set(BODY_HALF_W + 0.004, 1.03, BED_FRONT_Z - 0.31);
+  // Unscaled Vermilion Red circular fuel filler door on driver (+X) forward bedside
+  // Aligned cleanly to game-engine.js getTruckFuelPortWorldPos (0.98, 1.08, -1.05) w/ dark satin recess!
+  const fuelDoorRing = new THREE.Mesh(new THREE.RingGeometry(0.084, 0.096, 24), seamShadowMat);
+  fuelDoorRing.position.set(BODY_HALF_W + 0.0035, 1.08, -1.05);
   fuelDoorRing.rotation.y = Math.PI / 2;
   bedFrontBayGroup.add(fuelDoorRing);
 
-  const fuelDoorLid = new THREE.Mesh(new THREE.CircleGeometry(0.082, 22), paintMat);
-  fuelDoorLid.position.set(BODY_HALF_W + 0.005, 1.03, BED_FRONT_Z - 0.31);
+  const fuelDoorLid = new THREE.Mesh(new THREE.CircleGeometry(0.084, 24), paintMat);
+  fuelDoorLid.position.set(BODY_HALF_W + 0.005, 1.08, -1.05);
   fuelDoorLid.rotation.y = Math.PI / 2;
   bedFrontBayGroup.add(fuelDoorLid);
+
+  const fuelDoorNotch = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.032, 0.012), seamShadowMat);
+  fuelDoorNotch.position.set(BODY_HALF_W + 0.006, 1.08, -1.125);
+  bedFrontBayGroup.add(fuelDoorNotch);
 
   const bedFrontStretch = new THREE.Group();
   bedFrontStretch.position.z = BED_FRONT_Z;
@@ -3626,10 +3654,12 @@ export function createF150Truck(THREE, spec = {}) {
 
   function setCabMode(inCab) {
     cabModeActive = Boolean(inCab);
-    // Hide exterior interior blocks (seats/dash/gauges/driver) & tinted exterior cab glass so the
-    // first-person cab-interior.js cockpit sees out cleanly over the red hood & mirrors with ZERO haze!
+    // Hide exterior interior blocks (seats/dash/gauges/driver), tinted exterior cab glass, AND
+    // exterior A/B-pillars & windshield-frame headers so cab-interior.js sees cleanly over the
+    // glossy red hood & mirrors with ZERO double-glass haze or doubled red A-pillar bleed!
     interiorGroup.visible = !cabModeActive;
     exteriorCabGlassGroup.visible = !cabModeActive;
+    exteriorCabFrameHideGroup.visible = !cabModeActive;
   }
 
   function applyFinish(mat, finish, paintColorObj) {
@@ -3708,6 +3738,9 @@ export function createF150Truck(THREE, spec = {}) {
     }
     if ('clearcoatRoughness' in paintMat && typeof activeSpec.paintClearcoatRoughness === 'number') {
       paintMat.clearcoatRoughness = activeSpec.paintClearcoatRoughness;
+    }
+    if ('specularIntensity' in paintMat && typeof activeSpec.paintSpecularIntensity === 'number') {
+      paintMat.specularIntensity = activeSpec.paintSpecularIntensity;
     }
     if (typeof activeSpec.paintEnvMapIntensity === 'number') {
       paintMat.envMapIntensity = activeSpec.paintEnvMapIntensity;

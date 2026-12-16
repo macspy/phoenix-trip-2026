@@ -244,6 +244,67 @@ function createAirFreshenerTexture(THREE) {
   return finalizeTexture(THREE, c, { srgb: true });
 }
 
+function createRearviewMirrorTexture(THREE) {
+  const c = makeCanvas(256, 64);
+  if (!c) return null;
+  const ctx = c.getContext('2d');
+
+  // Smoked electrochromic dark-glass rear-view sky + Sonoran horizon + F-150 tailgate reflection
+  const sky = ctx.createLinearGradient(0, 0, 0, 42);
+  sky.addColorStop(0, '#132234');
+  sky.addColorStop(0.55, '#2b4764');
+  sky.addColorStop(1, '#587182');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, 256, 42);
+
+  // Subtle distant mountain / desert ridge silhouette in reflection
+  ctx.fillStyle = '#252932';
+  ctx.beginPath();
+  ctx.moveTo(0, 42);
+  ctx.lineTo(36, 33);
+  ctx.lineTo(78, 37);
+  ctx.lineTo(132, 31);
+  ctx.lineTo(184, 36);
+  ctx.lineTo(224, 32);
+  ctx.lineTo(256, 38);
+  ctx.lineTo(256, 46);
+  ctx.lineTo(0, 46);
+  ctx.closePath();
+  ctx.fill();
+
+  // Highway asphalt receding behind truck + subtle Vermilion Red bed-rail hint at lower corners
+  ctx.fillStyle = '#1c1f25';
+  ctx.fillRect(0, 42, 256, 22);
+  ctx.fillStyle = '#5a2320';
+  ctx.fillRect(0, 54, 46, 10);
+  ctx.fillRect(210, 54, 46, 10);
+
+  // Subtle dashed road center stripe in reflection
+  ctx.fillStyle = 'rgba(210, 178, 96, 0.45)';
+  ctx.fillRect(126, 45, 4, 5);
+  ctx.fillRect(125, 53, 6, 8);
+
+  // Diagonal subtle smoked-glass specular sheen
+  const sheen = ctx.createLinearGradient(0, 0, 256, 64);
+  sheen.addColorStop(0, 'rgba(180, 220, 255, 0.14)');
+  sheen.addColorStop(0.42, 'rgba(255, 255, 255, 0.03)');
+  sheen.addColorStop(0.58, 'rgba(180, 220, 255, 0.10)');
+  sheen.addColorStop(1, 'rgba(10, 14, 20, 0.20)');
+  ctx.fillStyle = sheen;
+  ctx.fillRect(0, 0, 256, 64);
+
+  // Dark auto-dimming inner mirror gasket border + tiny green power LED
+  ctx.strokeStyle = '#0c1015';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, 252, 60);
+  ctx.fillStyle = '#22c55e';
+  ctx.beginPath();
+  ctx.arc(238, 54, 2.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  return finalizeTexture(THREE, c, { srgb: true });
+}
+
 function createRoadAtlasTexture(THREE) {
   const c = makeCanvas(512, 384);
   if (!c) return null;
@@ -1901,13 +1962,13 @@ export function createCabInterior(THREE) {
 
   // Exact head-glance presets (radians from forward +Z; negative yaw = RIGHT toward -X, positive pitch = UP)
   const lookPresets = {
-    windshield: { yaw: 0, pitch: -0.05 },
-    radio: { yaw: -0.46, pitch: -0.26 },
+    windshield: { yaw: 0, pitch: -0.08 },
+    radio: { yaw: -0.49, pitch: -0.34 },
     map: { yaw: -1.18, pitch: -0.46 },
     plan: { yaw: -0.82, pitch: -0.52 },
-    fuel_phone: { yaw: -0.28, pitch: -0.14 },
-    visor_pass: { yaw: -0.04, pitch: 0.34 },
-    glovebox: { yaw: -0.82, pitch: -0.26 },
+    fuel_phone: { yaw: -0.22, pitch: -0.10 },
+    visor_pass: { yaw: -0.04, pitch: 0.38 },
+    glovebox: { yaw: -0.86, pitch: -0.34 },
     hood_latch: { yaw: 0.45, pitch: -0.65 }
   };
 
@@ -1918,6 +1979,7 @@ export function createCabInterior(THREE) {
   const texSeatCloth = createSeatClothTexture(THREE);
   const texFordOval = createFordOvalTexture(THREE);
   const texAirFresh = createAirFreshenerTexture(THREE);
+  const texRearMirror = createRearviewMirrorTexture(THREE);
   const texRoadAtlas = createRoadAtlasTexture(THREE);
   const texParkingPass = createParkingPassTexture(THREE);
   const texMiniPoster = createMiniPosterTexture(THREE);
@@ -1997,9 +2059,13 @@ export function createCabInterior(THREE) {
     metalness: 0.82
   });
   const mirrorMat = new THREE.MeshStandardMaterial({
-    color: 0xd4e2f0,
-    roughness: 0.06,
-    metalness: 0.95
+    color: 0xb6c8da,
+    map: texRearMirror,
+    emissive: new THREE.Color(0x1b2b3a),
+    emissiveMap: texRearMirror,
+    emissiveIntensity: 0.38,
+    roughness: 0.14,
+    metalness: 0.55
   });
   const sunStripMat = new THREE.MeshStandardMaterial({
     color: 0x0c1c26,
@@ -2042,10 +2108,14 @@ export function createCabInterior(THREE) {
     return mesh;
   }
 
-  // Subtle warm cab interior fill light so gauges, atlas & clipboard read cleanly day or night
-  const domeLight = new THREE.PointLight(0xffe7c2, 0.42, 2.8, 1.8);
+  // Warm cab interior lighting: overhead dome + forward dash/glovebox bounce fill so glovebox, atlas & console read crisply!
+  const domeLight = new THREE.PointLight(0xffe7c2, 0.55, 3.2, 1.5);
   domeLight.position.set(0.0, 1.80, 0.44);
   group.add(domeLight);
+
+  const dashBounceLight = new THREE.PointLight(0xfff1dc, 0.62, 2.6, 1.4);
+  dashBounceLight.position.set(-0.22, 1.46, 0.52);
+  group.add(dashBounceLight);
 
   // ============================================================================
   // 1. ARCHITECTURAL SHELL (Floor, Firewall, Door Panels, Pillars, Headliner, Mirror)
@@ -2114,18 +2184,18 @@ export function createCabInterior(THREE) {
     return inst;
   }
 
-  // Left (+X Driver) & Right (-X Passenger) Interior Door Panels (Open side windows above y = 1.24!)
-  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.045, 0.60, 1.50), lowerPlasticMat, [
-    { pos: [0.81, 0.93, 0.41] },
-    { pos: [-0.81, 0.93, 0.41] }
+  // Left (+X Driver) & Right (-X Passenger) Interior Door Panels (Open side windows above y = 1.26, flush-sealed sill!)
+  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.055, 0.63, 1.54), lowerPlasticMat, [
+    { pos: [0.82, 0.945, 0.42] },
+    { pos: [-0.82, 0.945, 0.42] }
   ]);
-  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.065, 0.05, 1.12), dashPadMat, [
-    { pos: [0.80, 1.24, 0.22] },
-    { pos: [-0.80, 1.24, 0.22] }
+  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.09, 0.055, 1.14), dashPadMat, [
+    { pos: [0.83, 1.265, 0.22] },
+    { pos: [-0.83, 1.265, 0.22] }
   ]);
-  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.065, 0.045, 0.36), dashPadMat, [
-    { pos: [0.80, 1.21, 0.96] },
-    { pos: [-0.80, 1.21, 0.96] }
+  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.09, 0.05, 0.40), dashPadMat, [
+    { pos: [0.83, 1.24, 0.98] },
+    { pos: [-0.83, 1.24, 0.98] }
   ]);
   addInstancedSet(shellGroup, new THREE.BoxGeometry(0.085, 0.06, 0.56), dashPadMat, [
     { pos: [0.755, 1.03, 0.48] },
@@ -2137,13 +2207,13 @@ export function createCabInterior(THREE) {
   ]);
 
   for (const side of [1, -1]) {
-    // Sculpted Interior A-Pillar Trim (frames open windshield without clipping exterior pillar)
+    // Sculpted Interior A-Pillar Trim (frames open windshield cleanly with zero exterior red double-pillar bleed!)
     shellGroup.add(createStrut(
       THREE,
-      [side * 0.835, 1.24, 1.17],
-      [side * 0.765, 1.88, 0.69],
-      0.065,
-      0.075,
+      [side * 0.855, 1.245, 1.21],
+      [side * 0.775, 1.885, 0.70],
+      0.072,
+      0.086,
       stoneTrimMat
     ));
 
@@ -2213,7 +2283,7 @@ export function createCabInterior(THREE) {
   mirrorFace.rotation.y = Math.PI;
   shellGroup.add(mirrorFace);
 
-  // Hanging Pine-Tree Desert Air Freshener Pivot (swings with steering lateral G-force!)
+  // Hanging Pine-Tree Desert Air Freshener Pivot (swings with steering G-force, FrontSide rotated PI to read "SONORAN PINE" right-side-up!)
   const freshenerPivot = new THREE.Group();
   freshenerPivot.position.set(0, 1.672, 0.74);
   shellGroup.add(freshenerPivot);
@@ -2227,11 +2297,18 @@ export function createCabInterior(THREE) {
     transparent: true,
     alphaTest: 0.25,
     roughness: 0.85,
-    side: THREE.DoubleSide
+    side: THREE.FrontSide
   });
-  const freshenerCard = new THREE.Mesh(new THREE.PlaneGeometry(0.068, 0.102), freshenerMat);
-  freshenerCard.position.set(0, -0.105, 0);
-  freshenerPivot.add(freshenerCard);
+  // Driver-facing front plane (rotated PI around Y so canvas reads left-to-right "SONORAN PINE"!)
+  const freshenerCardFront = new THREE.Mesh(new THREE.PlaneGeometry(0.068, 0.102), freshenerMat);
+  freshenerCardFront.position.set(0, -0.105, -0.001);
+  freshenerCardFront.rotation.y = Math.PI;
+  freshenerPivot.add(freshenerCardFront);
+
+  // Windshield-facing back plane
+  const freshenerCardBack = new THREE.Mesh(new THREE.PlaneGeometry(0.068, 0.102), freshenerMat);
+  freshenerCardBack.position.set(0, -0.105, 0.001);
+  freshenerPivot.add(freshenerCardBack);
 
   // ============================================================================
   // 2. SCULPTED 2009 12TH-GEN FORD F-150 DASHBOARD, CLUSTER, WHEEL & SHIFTER
@@ -2240,156 +2317,161 @@ export function createCabInterior(THREE) {
   dashGroup.name = 'F150Dashboard';
   group.add(dashGroup);
 
-  // Main Sculpted Anti-Glare Upper Dash Pad
-  const dashTopPad = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.065, 0.38), dashPadMat);
-  dashTopPad.position.set(0, 1.305, 0.96);
+  // Main Sculpted Anti-Glare Upper Dash Pad (sits cleanly BEHIND gauge/radio face at z = 0.94..1.24 so ZERO clipping!)
+  const dashTopPad = new THREE.Mesh(new THREE.BoxGeometry(1.66, 0.048, 0.30), dashPadMat);
+  dashTopPad.position.set(0, 1.326, 1.09);
   dashTopPad.receiveShadow = true;
   dashGroup.add(dashTopPad);
 
+  // Sculpted Center-Stack & Passenger Upper Dash Brow (strictly above Radio LCD top y=1.31 & glovebox y=1.22!)
+  const dashCenterBrow = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.030, 0.12), dashPadMat);
+  dashCenterBrow.position.set(-0.30, 1.334, 0.90);
+  dashGroup.add(dashCenterBrow);
+
   // Recessed Center Top Dash Storage Tray
-  const dashTray = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.022, 0.18), darkRubberMat);
-  dashTray.position.set(0, 1.335, 0.93);
+  const dashTray = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.018, 0.16), darkRubberMat);
+  dashTray.position.set(0, 1.352, 1.02);
   dashGroup.add(dashTray);
 
-  // Mid & Lower Dashboard Core (driver & passenger halves leaving recessed center stack & glovebox)
-  const dashDriverBody = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.24, 0.30), lowerPlasticMat);
-  dashDriverBody.position.set(0.51, 1.15, 0.98);
+  // Mid & Lower Dashboard Core (cleanly BELOW gauge cluster y <= 1.18 so gauges are 100% unobstructed!)
+  const dashDriverBody = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.18, 0.24), lowerPlasticMat);
+  dashDriverBody.position.set(0.51, 1.085, 0.99);
   dashGroup.add(dashDriverBody);
 
   const dashKneeBolster = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.15, 0.14), lowerPlasticMat);
-  dashKneeBolster.position.set(0.51, 0.97, 0.91);
+  dashKneeBolster.position.set(0.51, 0.95, 0.90);
   dashKneeBolster.rotation.x = 0.22;
   dashGroup.add(dashKneeBolster);
 
-  const dashPassUpper = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.11, 0.28), lowerPlasticMat);
-  dashPassUpper.position.set(-0.52, 1.24, 0.98);
+  const dashPassUpper = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.095, 0.24), lowerPlasticMat);
+  dashPassUpper.position.set(-0.52, 1.265, 1.01);
   dashGroup.add(dashPassUpper);
 
-  // Sculpted Twin-Arch 2009 F-150 Instrument Cluster Binnacle Hood
-  const clusterHood = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.055, 0.24), dashPadMat);
-  clusterHood.position.set(0.42, 1.365, 0.91);
-  clusterHood.rotation.x = -0.10;
+  // Sculpted Twin-Arch 2009 F-150 Instrument Cluster Binnacle Hood (open hollow arch cleanly ABOVE gaugeScreen!)
+  const clusterHood = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.030, 0.18), dashPadMat);
+  clusterHood.position.set(0.425, 1.396, 0.90);
+  clusterHood.rotation.x = -0.08;
   dashGroup.add(clusterHood);
 
-  addInstancedSet(dashGroup, new THREE.BoxGeometry(0.032, 0.145, 0.22), dashPadMat, [
-    { pos: [0.19, 1.295, 0.91] },
-    { pos: [0.65, 1.295, 0.91] }
+  addInstancedSet(dashGroup, new THREE.BoxGeometry(0.028, 0.165, 0.16), dashPadMat, [
+    { pos: [0.215, 1.305, 0.90] },
+    { pos: [0.635, 1.305, 0.90] }
   ]);
 
-  // Live Working 2009 F-150 Instrument Gauge Cluster Screen (angled UP toward driver eye, >= 0.02m ahead of backing!)
-  const gaugeBacking = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.165, 0.02), darkRubberMat);
-  gaugeBacking.position.set(0.42, 1.275, 0.955);
-  gaugeBacking.rotation.x = 0.18;
+  // Live Working 2009 F-150 Instrument Gauge Cluster Screen (9/9 100% UNOBSTRUCTED above steering wheel rim!)
+  const gaugeBacking = new THREE.Mesh(new THREE.BoxGeometry(0.405, 0.158, 0.02), darkRubberMat);
+  gaugeBacking.position.set(0.425, 1.302, 0.888);
+  gaugeBacking.rotation.x = 0.16;
   dashGroup.add(gaugeBacking);
 
   const gaugeMat = new THREE.MeshStandardMaterial({
     map: gaugeTex,
     emissive: new THREE.Color(0xffffff),
     emissiveMap: gaugeTex,
-    emissiveIntensity: 0.72,
-    roughness: 0.22,
-    metalness: 0.08
+    emissiveIntensity: 0.88,
+    roughness: 0.20,
+    metalness: 0.06
   });
-  const gaugeScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.425, 0.156), gaugeMat);
-  gaugeScreen.position.set(0.42, 1.275, 0.932);
+  const gaugeScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.392, 0.148), gaugeMat);
+  gaugeScreen.position.set(0.425, 1.302, 0.865);
   gaugeScreen.rotation.y = Math.PI;
-  gaugeScreen.rotation.x = -0.18; // Under XYZ Euler: Rx(-0.18) then Ry(PI) points normal (-Z, +Y) directly at driver eye!
+  gaugeScreen.rotation.x = -0.16; // Under XYZ Euler: Rx(-0.16) then Ry(PI) points normal (-Z, +Y) straight at driver eye!
   dashGroup.add(gaugeScreen);
 
-  // Iconic 2009 F-150 Brushed Satin-Silver Center Stack Bezel (vertical side bolsters + surround)
-  const centerStackCore = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.42, 0.24), lowerPlasticMat);
-  centerStackCore.position.set(0, 1.12, 0.98);
+  // Iconic 2009 F-150 Brushed Satin-Silver Center Stack Bezel (vertical side bolsters framing Radio & HVAC!)
+  const centerStackCore = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.39, 0.22), lowerPlasticMat);
+  centerStackCore.position.set(0, 1.125, 0.975);
   dashGroup.add(centerStackCore);
 
-  addInstancedSet(dashGroup, new THREE.BoxGeometry(0.044, 0.42, 0.06), satinSilverMat, [
-    { pos: [0.20, 1.12, 0.855], rot: [-0.06, 0, 0] },
-    { pos: [-0.20, 1.12, 0.855], rot: [-0.06, 0, 0] }
+  addInstancedSet(dashGroup, new THREE.BoxGeometry(0.038, 0.39, 0.05), satinSilverMat, [
+    { pos: [0.195, 1.125, 0.855], rot: [-0.04, 0, 0] },
+    { pos: [-0.195, 1.125, 0.855], rot: [-0.04, 0, 0] }
   ]);
 
   // 4 Iconic Round Chrome-Ringed 2009 F-150 Air Vents (batched into 2 InstancedMeshes!)
-  const ventRingGeom = new THREE.TorusGeometry(0.042, 0.008, 8, 20);
-  const ventCoreGeom = new THREE.CylinderGeometry(0.036, 0.036, 0.024, 16);
+  const ventRingGeom = new THREE.TorusGeometry(0.039, 0.0075, 8, 20);
+  const ventCoreGeom = new THREE.CylinderGeometry(0.034, 0.034, 0.022, 16);
   ventCoreGeom.rotateX(Math.PI / 2);
   const ventPositions = [
-    [0.258, 1.235, 0.845],
-    [-0.258, 1.235, 0.845],
-    [0.72, 1.235, 0.875],
-    [-0.72, 1.235, 0.875]
+    [0.245, 1.185, 0.858],
+    [-0.248, 1.185, 0.858],
+    [0.72, 1.225, 0.895],
+    [-0.72, 1.225, 0.895]
   ];
   addInstancedSet(dashGroup, ventRingGeom, chromeRingMat, ventPositions.map((p) => ({ pos: p })));
   addInstancedSet(dashGroup, ventCoreGeom, darkRubberMat, ventPositions.map((p) => ({ pos: [p[0], p[1], p[2] + 0.018] })));
 
   // Lower HVAC Climate Control Cluster (3 tactile rotary dials + 4x4 rotary switch batched in 1 InstancedMesh!)
-  const hvacFace = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.13, 0.03), darkRubberMat);
-  hvacFace.position.set(0, 1.03, 0.862);
+  const hvacFace = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.115, 0.03), darkRubberMat);
+  hvacFace.position.set(0, 1.005, 0.862);
   dashGroup.add(hvacFace);
 
-  const hvacKnobGeom = new THREE.CylinderGeometry(0.022, 0.025, 0.026, 16);
+  const hvacKnobGeom = new THREE.CylinderGeometry(0.021, 0.024, 0.024, 16);
   hvacKnobGeom.rotateX(Math.PI / 2);
   addInstancedSet(dashGroup, hvacKnobGeom, satinSilverMat, [
-    { pos: [-0.105, 1.03, 0.838] },
-    { pos: [0, 1.03, 0.838] },
-    { pos: [0.105, 1.03, 0.838] },
-    { pos: [0.258, 1.11, 0.842], scale: [0.82, 0.82, 0.85] } // Authentic 2009 F-150 4x4 Selector (2H / 4H / 4L)
+    { pos: [-0.102, 1.005, 0.838] },
+    { pos: [0, 1.005, 0.838] },
+    { pos: [0.102, 1.005, 0.838] },
+    { pos: [0.248, 1.095, 0.855], scale: [0.80, 0.80, 0.85] } // Authentic 2009 F-150 4x4 Selector (2H / 4H / 4L)
   ]);
 
   // Steering Column Shroud, Multifunction Stalk & Animated Column Gear Shifter (P/R/N/D!)
-  const columnShroud = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.072, 0.30, 16), dashPadMat);
+  const columnShroud = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.056, 0.28, 16), dashPadMat);
   columnShroud.rotation.x = Math.PI * 0.5 - 0.34;
-  columnShroud.position.set(0.42, 1.18, 0.72);
+  columnShroud.position.set(0.42, 1.095, 0.71);
   dashGroup.add(columnShroud);
 
   // Left Turn-Signal Stalk
-  const signalStalk = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.011, 0.14, 8), darkRubberMat);
+  const signalStalk = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.010, 0.135, 8), darkRubberMat);
   signalStalk.rotation.z = Math.PI * 0.5 - 0.18;
-  signalStalk.position.set(0.53, 1.22, 0.67);
+  signalStalk.position.set(0.525, 1.135, 0.66);
   dashGroup.add(signalStalk);
 
   // Right Column Gear Shifter Pivot (rotates visibly between P, R, N, D!)
   const shifterPivot = new THREE.Group();
-  shifterPivot.position.set(0.36, 1.205, 0.68);
+  shifterPivot.position.set(0.36, 1.125, 0.67);
   dashGroup.add(shifterPivot);
 
-  const shifterArm = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.010, 0.18, 8), darkRubberMat);
+  const shifterArm = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.010, 0.175, 8), darkRubberMat);
   shifterArm.rotation.z = -Math.PI * 0.5 + 0.32;
-  shifterArm.position.set(-0.082, 0.032, -0.01);
+  shifterArm.position.set(-0.08, 0.032, -0.01);
   shifterPivot.add(shifterArm);
 
-  const shifterHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.014, 0.068, 10), dashPadMat);
+  const shifterHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.013, 0.065, 10), dashPadMat);
   shifterHandle.rotation.z = -Math.PI * 0.5 + 0.32;
-  shifterHandle.position.set(-0.17, 0.062, -0.015);
+  shifterHandle.position.set(-0.165, 0.06, -0.015);
   shifterPivot.add(shifterHandle);
 
-  const towHaulTip = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.012, 10), satinSilverMat);
+  const towHaulTip = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.012, 10), satinSilverMat);
   towHaulTip.rotation.z = -Math.PI * 0.5 + 0.32;
-  towHaulTip.position.set(-0.205, 0.074, -0.017);
+  towHaulTip.position.set(-0.198, 0.072, -0.017);
   shifterPivot.add(towHaulTip);
 
-  // Animated 4-Spoke 2009 Ford F-150 Steering Wheel (x: +0.42, y: 1.24, z: +0.58)
+  // Animated 4-Spoke 2009 Ford F-150 Steering Wheel (ergonomic tilt leaving ENTIRE glowing gauge cluster & CHK OIL unobstructed!)
   const steeringTiltGroup = new THREE.Group();
-  steeringTiltGroup.position.set(0.42, 1.24, 0.58);
-  steeringTiltGroup.rotation.x = 0.36; // tilted ergonomically toward driver eye!
+  steeringTiltGroup.position.set(0.42, 1.145, 0.555);
+  steeringTiltGroup.rotation.x = 0.36;
   dashGroup.add(steeringTiltGroup);
 
   const steeringSpinGroup = new THREE.Group();
   steeringTiltGroup.add(steeringSpinGroup);
 
   // Grippy leather/vinyl outer rim
-  const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.184, 0.020, 14, 36), darkRubberMat);
+  const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.168, 0.0185, 14, 36), darkRubberMat);
   steeringSpinGroup.add(wheelRim);
 
   // Sculpted 4 Spokes (2 horizontal upper w/ cruise switches + 2 angled lower)
-  const spokeHoriz = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.044, 0.024), dashPadMat);
+  const spokeHoriz = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.040, 0.022), dashPadMat);
   spokeHoriz.position.set(0, 0.004, 0.008);
   steeringSpinGroup.add(spokeHoriz);
 
   for (const side of [1, -1]) {
-    const cruisePod = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.032, 0.016), satinSilverMat);
-    cruisePod.position.set(side * 0.115, 0.006, -0.008);
+    const cruisePod = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.030, 0.016), satinSilverMat);
+    cruisePod.position.set(side * 0.104, 0.006, -0.008);
     steeringSpinGroup.add(cruisePod);
 
-    const lowerSpoke = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.145, 0.022), dashPadMat);
-    lowerSpoke.position.set(side * 0.055, -0.098, 0.008);
+    const lowerSpoke = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.132, 0.020), dashPadMat);
+    lowerSpoke.position.set(side * 0.050, -0.088, 0.008);
     lowerSpoke.rotation.z = side * 0.34;
     steeringSpinGroup.add(lowerSpoke);
   }
@@ -2478,8 +2560,9 @@ export function createCabInterior(THREE) {
   // ============================================================================
 
   // ---- PROP 1: 'radio' — 2009 Ford AM/FM/CD/SIRIUS Center-Stack Stereo ----
+  // Positioned cleanly below dashCenterBrow (y=1.32) & in front of dashTopPad (z=0.94) so 100% of LCD & EQ bars are unobstructed!
   const radioGroup = new THREE.Group();
-  radioGroup.position.set(0.0, 1.24, 0.855);
+  radioGroup.position.set(0.0, 1.195, 0.848);
   group.add(radioGroup);
 
   const radioFaceMat = new THREE.MeshStandardMaterial({
@@ -2487,7 +2570,7 @@ export function createCabInterior(THREE) {
     roughness: 0.52,
     metalness: 0.24
   });
-  const radioFace = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.21, 0.036), radioFaceMat);
+  const radioFace = new THREE.Mesh(new THREE.BoxGeometry(0.345, 0.215, 0.036), radioFaceMat);
   registerInteractive(radioFace, 'radio', '2009 Ford Stereo · Tune Radio');
   radioGroup.add(radioFace);
 
@@ -2496,12 +2579,12 @@ export function createCabInterior(THREE) {
     map: radioTex,
     emissive: new THREE.Color(0xffffff),
     emissiveMap: radioTex,
-    emissiveIntensity: 0.82,
-    roughness: 0.18,
-    metalness: 0.12
+    emissiveIntensity: 0.90,
+    roughness: 0.16,
+    metalness: 0.10
   });
-  const radioLcd = new THREE.Mesh(new THREE.PlaneGeometry(0.285, 0.106), radioLcdMat);
-  radioLcd.position.set(0, 0.036, -0.022);
+  const radioLcd = new THREE.Mesh(new THREE.PlaneGeometry(0.292, 0.112), radioLcdMat);
+  radioLcd.position.set(0, 0.040, -0.022);
   radioLcd.rotation.y = Math.PI;
   registerInteractive(radioLcd, 'radio', '2009 Ford Stereo · Click to Tune');
   radioGroup.add(radioLcd);
@@ -2612,17 +2695,18 @@ export function createCabInterior(THREE) {
   planPivot.add(brassClip);
 
   // ---- PROP 4: 'fuel_phone' — Dash Vent-Mounted iPhone GPS & Fuel Computer ----
+  // Framed 100% cleanly inside narrow iPhone portrait FOV (68 deg) while 100% clear of the gauge cluster & Radio LCD!
   const phonePivot = new THREE.Group();
-  const phoneBasePos = new THREE.Vector3(0.215, 1.405, 0.825);
-  // Rx(+0.16) tilts -Z face UP toward driver eye; Ry(-0.30) turns -Z face LEFT (+X) toward driver!
-  const phoneBaseRot = new THREE.Euler(0.16, -0.30, 0, 'YXZ');
+  const phoneBasePos = new THREE.Vector3(0.248, 1.462, 0.915);
+  // Rx(+0.10) tilts -Z face gently UP toward driver eye; Ry(-0.22) turns -Z face LEFT (+X) toward driver!
+  const phoneBaseRot = new THREE.Euler(0.10, -0.22, 0, 'YXZ');
   phonePivot.position.copy(phoneBasePos);
   phonePivot.rotation.copy(phoneBaseRot);
   group.add(phonePivot);
 
   // Vent mount arm anchoring cleanly down to dash
-  const phoneArm = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.014, 0.11, 10), darkRubberMat);
-  phoneArm.position.set(0, -0.088, 0.024);
+  const phoneArm = new THREE.Mesh(new THREE.CylinderGeometry(0.009, 0.013, 0.10, 10), darkRubberMat);
+  phoneArm.position.set(0, -0.082, 0.022);
   phoneArm.rotation.x = 0.25;
   phonePivot.add(phoneArm);
 
@@ -2632,20 +2716,20 @@ export function createCabInterior(THREE) {
     roughness: 0.28,
     metalness: 0.78
   });
-  const phoneChassis = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.162, 0.014), phoneBodyMat);
+  const phoneChassis = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.146, 0.014), phoneBodyMat);
   registerInteractive(phoneChassis, 'fuel_phone', 'Open Dash GPS & Fuel Studio');
   phonePivot.add(phoneChassis);
 
-  // Live glowing Fuel & Speed screen on -Z face (0.016m separation from rear face via recessed bezel)
+  // Live glowing Fuel & Speed screen on -Z face
   const phoneScreenMat = new THREE.MeshStandardMaterial({
     map: phoneTex,
     emissive: new THREE.Color(0xffffff),
     emissiveMap: phoneTex,
-    emissiveIntensity: 0.78,
+    emissiveIntensity: 0.82,
     roughness: 0.16,
     metalness: 0.08
   });
-  const phoneScreen = new THREE.Mesh(new THREE.BoxGeometry(0.079, 0.149, 0.008), [
+  const phoneScreen = new THREE.Mesh(new THREE.BoxGeometry(0.070, 0.134, 0.008), [
     phoneBodyMat, phoneBodyMat, phoneBodyMat, phoneBodyMat, phoneBodyMat, phoneScreenMat
   ]);
   phoneScreen.position.set(0, 0, -0.008);
@@ -2654,9 +2738,10 @@ export function createCabInterior(THREE) {
 
   // ---- PROP 5: 'visor_pass' — Overhead Driver Sun Visor + 4-Day Parking Pass + Mini WPA Poster ----
   const visorHinge = new THREE.Group();
-  visorHinge.position.set(0.36, 1.845, 0.65);
-  const VISOR_CLOSED_RX = -0.78;
-  const VISOR_OPEN_RX = -0.14;
+  visorHinge.position.set(0.36, 1.872, 0.67);
+  // Tucked cleanly against upper header when stowed (-1.00 rad) for panoramic sky view; flips down to -0.18 rad on click!
+  const VISOR_CLOSED_RX = -1.00;
+  const VISOR_OPEN_RX = -0.18;
   visorHinge.rotation.x = VISOR_CLOSED_RX;
   group.add(visorHinge);
 
@@ -2704,28 +2789,31 @@ export function createCabInterior(THREE) {
 
   // ---- PROP 6: 'glovebox' — Passenger-Side Hinged Glovebox ("HOTELS & STAY") ----
   const gloveboxGroup = new THREE.Group();
-  gloveboxGroup.position.set(-0.50, 1.095, 0.875);
+  gloveboxGroup.position.set(-0.48, 1.095, 0.875);
   group.add(gloveboxGroup);
 
   const gloveBin = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.19, 0.22), darkRubberMat);
   gloveBin.position.set(0, 0.01, 0.11);
   gloveboxGroup.add(gloveBin);
 
-  // Turquoise Sonesta Keycard & Booking Folder peeking prominently from upper glovebox seam!
+  // Turquoise Sonesta Keycard & Hotels Travel Folder positioned cleanly at glovebox center (x=-0.46 world, 100% clear of center bolster & dash lip!)
   const hotelCardMat = new THREE.MeshStandardMaterial({
     map: texHotelCard,
-    roughness: 0.36,
-    metalness: 0.12
+    emissive: new THREE.Color(0x0d7377),
+    emissiveMap: texHotelCard,
+    emissiveIntensity: 0.18,
+    roughness: 0.34,
+    metalness: 0.10
   });
   const hotelCardPivot = new THREE.Group();
-  hotelCardPivot.position.set(0.12, 0.145, -0.014);
+  hotelCardPivot.position.set(0.02, 0.148, -0.024);
   gloveboxGroup.add(hotelCardPivot);
 
   const hotelCardMesh = new THREE.Mesh(
     new THREE.BoxGeometry(0.185, 0.115, 0.010),
     [satinSilverMat, satinSilverMat, hotelCardMat, hotelCardMat, hotelCardMat, hotelCardMat]
   );
-  hotelCardMesh.rotation.set(0.28, -0.35, -0.06, 'YXZ');
+  hotelCardMesh.rotation.set(0.24, -0.34, -0.04, 'YXZ');
   registerInteractive(hotelCardMesh, 'glovebox', 'Open Glovebox · Hotels & Stay');
   hotelCardPivot.add(hotelCardMesh);
 
@@ -2734,15 +2822,20 @@ export function createCabInterior(THREE) {
   gloveDoorHinge.position.set(0, -0.095, -0.016);
   gloveboxGroup.add(gloveDoorHinge);
 
-  const gloveDoorMat = lowerPlasticMat.clone();
-  const gloveDoor = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.21, 0.028), gloveDoorMat);
-  gloveDoor.position.set(0, 0.105, 0);
+  const gloveDoorMat = new THREE.MeshStandardMaterial({
+    color: 0x3f434a,
+    map: texDashGrain,
+    roughness: 0.78,
+    metalness: 0.06
+  });
+  const gloveDoor = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.20, 0.028), gloveDoorMat);
+  gloveDoor.position.set(0, 0.10, 0);
   registerInteractive(gloveDoor, 'glovebox', 'Open Glovebox · Hotels & Stay');
   gloveDoorHinge.add(gloveDoor);
 
   const gloveLatchMat = satinSilverMat.clone();
   const gloveLatch = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.028, 0.018), gloveLatchMat);
-  gloveLatch.position.set(0.12, 0.172, -0.018);
+  gloveLatch.position.set(0.06, 0.168, -0.018);
   registerInteractive(gloveLatch, 'glovebox', 'Open Glovebox · Hotels & Stay');
   gloveDoorHinge.add(gloveLatch);
 
@@ -2944,10 +3037,11 @@ export function createCabInterior(THREE) {
     smoothRpmK = lerp(smoothRpmK, targetRpm, dampFactor(7, safeDt));
 
     // 5. Night/Day Cab Ambience & Emissive Adaptation
-    domeLight.intensity = isNight ? 0.62 : 0.34;
-    gaugeMat.emissiveIntensity = isNight ? 1.05 : 0.72;
-    radioLcdMat.emissiveIntensity = isNight ? 1.05 : 0.82;
-    phoneScreenMat.emissiveIntensity = isNight ? 0.96 : 0.76;
+    domeLight.intensity = isNight ? 0.78 : 0.52;
+    dashBounceLight.intensity = isNight ? 0.72 : 0.58;
+    gaugeMat.emissiveIntensity = isNight ? 1.10 : 0.84;
+    radioLcdMat.emissiveIntensity = isNight ? 1.10 : 0.90;
+    phoneScreenMat.emissiveIntensity = isNight ? 0.98 : 0.82;
 
     // 6. Interactive Hover Glow & Physical Spring Animations
     for (const key of Object.keys(hoverLevel)) {
@@ -3015,7 +3109,7 @@ export function createCabInterior(THREE) {
     gloveDoorHinge.rotation.x = animState.gloveAngle;
     hotelCardPivot.position.z = lerp(
       hotelCardPivot.position.z,
-      animState.gloveOpen ? -0.055 : (-0.014 - hoverLevel.glovebox * 0.012),
+      animState.gloveOpen ? -0.062 : (-0.022 - hoverLevel.glovebox * 0.012),
       dampFactor(9, safeDt)
     );
 
@@ -3086,7 +3180,7 @@ export function createCabInterior(THREE) {
   function dispose() {
     radio.dispose();
     const textures = [
-      texDashGrain, texSeatCloth, texFordOval, texAirFresh, texRoadAtlas,
+      texDashGrain, texSeatCloth, texFordOval, texAirFresh, texRearMirror, texRoadAtlas,
       texParkingPass, texMiniPoster, texHotelCard, texHoodLatch,
       gaugeTex, radioTex, phoneTex, clipboardTex
     ];

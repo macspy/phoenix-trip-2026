@@ -1059,6 +1059,7 @@ function syncRadioTuner(raw) {
   const shouldShow = next.index > 0 && !app.openDrawer;
   els.radioTuner.hidden = !shouldShow;
   els.radioTuner.classList.toggle('is-muted', !next.playing || next.muted);
+  document.body.classList.toggle('radio-active', shouldShow);
   if (shouldShow) {
     setTextCached(els.radioFreq, 'radioFreq', next.freq);
     setTextCached(els.radioName, 'radioName', next.name);
@@ -1466,21 +1467,24 @@ function syncHudChrome() {
   const compact = window.innerWidth <= 640;
 
   // Mode Switcher Active States
-  const isManualDrive = mode === 'drive' && !inCab && !inEngine && !inOrbit;
   const isDrivingMode = (mode === 'drive' || mode === 'cruise') && !inCab && !inEngine && !inOrbit;
   els.btnMode.classList.toggle('active', isDrivingMode);
-  els.btnMode.classList.toggle('is-freedrive', mode === 'drive');
+  els.btnMode.classList.toggle('is-freedrive', mode === 'drive' && !inWalk);
   setTextCached(
     els.btnModeLabel,
     'modeLbl',
-    mode === 'drive' ? (compact ? 'Free' : 'Free Drive') : (compact ? 'Auto' : 'Auto-Cruise')
+    inWalk
+      ? (compact ? 'F-150' : 'Enter F-150')
+      : mode === 'drive'
+        ? (compact ? 'Free' : 'Free Drive')
+        : (compact ? 'Auto' : 'Auto-Cruise')
   );
 
   els.btnCab.classList.toggle('active', inCab);
   setTextCached(els.btnCabLabel, 'cabLbl', compact ? 'Cab' : 'In-Cab');
 
   els.btnWalk.classList.toggle('active', inWalk);
-  setTextCached(els.btnWalkLabel, 'walkLbl', inWalk ? (compact ? 'Truck' : 'In Truck') : 'Walk');
+  setTextCached(els.btnWalkLabel, 'walkLbl', inWalk ? 'On Foot' : 'Walk');
 
   els.btnHood.classList.toggle('active', inEngine);
   setTextCached(els.btnHoodLabel, 'hoodLbl', inEngine ? 'Close' : (compact ? 'V8' : '5.4L V8'));
@@ -1490,14 +1494,16 @@ function syncHudChrome() {
 
   els.btnPhone?.classList.toggle('is-active', app.phoneOpen);
 
-  // Touch Pad visibility (auto on coarse-pointer touch screens in drive or walk)
+  // Touch Pad visibility (auto on coarse-pointer touch screens in exterior drive or walk; off by default in-cab so props/chips stay unobstructed unless manually toggled!)
   const shouldShowTouch =
     !overlayOpen &&
     !inOrbit &&
     !inEngine &&
     (app.touchPadManual === true ||
-      (app.touchPadManual === null && isTouchCapable() && (mode === 'drive' || inWalk)));
+      (app.touchPadManual === null && isTouchCapable() && !inCab && (mode === 'drive' || inWalk)));
   els.touchPad.hidden = !shouldShowTouch;
+  document.body.classList.toggle('touch-pad-open', shouldShowTouch);
+  document.body.classList.toggle('in-cab-view', inCab && !overlayOpen);
   els.btnTouchToggle.classList.toggle('is-active', shouldShowTouch);
   els.btnTouchToggle.setAttribute('aria-pressed', String(shouldShowTouch));
   setTextCached(els.touchGasLbl, 'touchGasLbl', inWalk ? 'FWD' : 'GAS');
@@ -1508,13 +1514,19 @@ function syncHudChrome() {
   els.cabStrip.hidden = !inCab || overlayOpen;
   els.engineCard.hidden = !inEngine || overlayOpen;
   els.venueCard.hidden = !app.activeVenueId || overlayOpen;
+  if (overlayOpen || inWalk || inEngine || app.activeVenueId) {
+    els.pitstopToast.hidden = true;
+  }
+  document.body.classList.toggle('has-pitstop-toast', !els.pitstopToast.hidden);
 
   const hideRadar = inEngine || Boolean(app.activeVenueId) || overlayOpen;
   els.minimapWrap.hidden = hideRadar;
   els.hudBr.hidden = overlayOpen;
 
   if (els.radioTuner) {
-    els.radioTuner.hidden = !(app.radioState.index > 0 && !app.openDrawer);
+    const showRadio = app.radioState.index > 0 && !app.openDrawer;
+    els.radioTuner.hidden = !showRadio;
+    document.body.classList.toggle('radio-active', showRadio);
   }
   if ((!inCab && !inEngine) || overlayOpen) {
     handleCabHover(null);
@@ -1709,14 +1721,16 @@ function handlePitStop(stopObj) {
     app.activePitStop = null;
     app.dismissedStopId = null;
     els.pitstopToast.hidden = true;
+    document.body.classList.remove('has-pitstop-toast');
     return;
   }
 
   const stopId = stopObj.id || stopObj.label || 'stop';
   app.activePitStop = stopObj;
 
-  if (app.dismissedStopId === stopId || app.openDrawer || app.phoneOpen || app.activeVenueId || app.lastState.mode === 'walk') {
+  if (app.dismissedStopId === stopId || app.openDrawer || app.phoneOpen || app.activeVenueId || app.lastState.mode === 'walk' || app.lastState.hoodOpen) {
     els.pitstopToast.hidden = true;
+    document.body.classList.remove('has-pitstop-toast');
     return;
   }
 
@@ -1741,6 +1755,7 @@ function handlePitStop(stopObj) {
     (isCrown ? `⛽ Fill Full ${Number(buyGal).toFixed(1)}g` : `⛽ Fill ${Number(buyGal).toFixed(1)}g`);
 
   els.pitstopToast.hidden = false;
+  document.body.classList.add('has-pitstop-toast');
 }
 
 function triggerRefuel() {
@@ -1749,6 +1764,7 @@ function triggerRefuel() {
   const ok = app.game.refuelNow?.();
   if (!ok) return;
   els.pitstopToast.hidden = true;
+  document.body.classList.remove('has-pitstop-toast');
   if (stop) {
     app.dismissedStopId = stop.id || stop.label || 'stop';
     const galVal = stop.gallons ?? stop.recommendedGallons;
@@ -2431,16 +2447,19 @@ function wireEvents() {
   els.btnPumpStop?.addEventListener('click', () => {
     app.game?.stopPumping?.();
     syncPumpHud({ active: false });
+    showStatusToast('⛽ Fuel pump stopped');
   });
   els.walkInteractPill?.addEventListener('click', triggerCurrentWalkInteract);
   els.btnRefuel.addEventListener('click', triggerRefuel);
   els.btnPitWalk?.addEventListener('click', () => {
     els.pitstopToast.hidden = true;
+    document.body.classList.remove('has-pitstop-toast');
     toggleWalkMode(true);
   });
   els.btnPitstopDismiss.addEventListener('click', () => {
     if (app.activePitStop) app.dismissedStopId = app.activePitStop.id || app.activePitStop.label || 'stop';
     els.pitstopToast.hidden = true;
+    document.body.classList.remove('has-pitstop-toast');
   });
 
   // In-Cab Quick-Glance Strip

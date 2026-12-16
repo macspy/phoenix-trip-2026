@@ -590,12 +590,12 @@ button, input, select {
 
 .location-banner {
   position: fixed;
-  top: calc(18px + var(--safe-top));
+  top: calc(104px + var(--safe-top));
   left: 50%;
   transform: translateX(-50%);
   z-index: 32;
   text-align: center;
-  padding: 10px 22px 11px;
+  padding: 9px 20px 10px;
   border-radius: 14px;
   background: linear-gradient(180deg, rgba(14, 12, 11, 0.78) 0%, rgba(14, 12, 11, 0.56) 100%);
   backdrop-filter: blur(14px);
@@ -656,11 +656,12 @@ button, input, select {
 
 .status-toast {
   position: fixed;
-  top: calc(96px + var(--safe-top));
-  left: 50%;
-  transform: translateX(-50%);
+  top: calc(16px + var(--safe-top));
+  right: calc(16px + var(--safe-right));
+  left: auto;
+  transform: none;
   z-index: 42;
-  padding: 7px 15px;
+  padding: 7px 14px;
   border-radius: var(--r-pill);
   background: var(--glass-bg-strong);
   backdrop-filter: blur(18px);
@@ -672,7 +673,7 @@ button, input, select {
   font-weight: 600;
   color: var(--bone);
   white-space: nowrap;
-  max-width: calc(100vw - 28px);
+  max-width: min(420px, calc(100vw - 28px));
   overflow: hidden;
   text-overflow: ellipsis;
   pointer-events: none;
@@ -690,7 +691,7 @@ button, input, select {
 
 .drive-prompt {
   position: fixed;
-  top: calc(96px + var(--safe-top));
+  top: calc(104px + var(--safe-top));
   left: 50%;
   transform: translateX(-50%);
   z-index: 38;
@@ -1188,23 +1189,27 @@ body.has-loc-banner .drive-prompt {
 .pitstop-toast {
   position: fixed;
   left: 50%;
-  bottom: calc(24px + var(--safe-bottom));
+  bottom: calc(20px + var(--safe-bottom));
   transform: translateX(-50%);
   z-index: 38;
-  width: min(500px, calc(100vw - 380px));
-  min-width: 340px;
+  width: min(490px, calc(100vw - 440px));
+  min-width: 320px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 11px 13px 11px 15px;
-  border-radius: 17px;
+  padding: 10px 12px 10px 14px;
+  border-radius: 16px;
   background: var(--glass-bg-strong);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(212, 77, 46, 0.58);
   box-shadow: var(--shadow-card);
   animation: slide-up-fade 0.22s ease-out;
+}
+
+body.in-cab-view .pitstop-toast {
+  bottom: calc(68px + var(--safe-bottom));
 }
 
 .pitstop-toast.is-crown {
@@ -1225,7 +1230,8 @@ body.has-loc-banner .drive-prompt {
 .pitstop-kicker {
   display: flex;
   align-items: center;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 6px;
   margin-bottom: 2px;
 }
 
@@ -1233,12 +1239,14 @@ body.has-loc-banner .drive-prompt {
   font-family: var(--mono);
   font-size: 9.5px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   padding: 2px 7px;
   border-radius: 6px;
   background: rgba(212, 77, 46, 0.28);
   color: #FFC6B8;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pitstop-toast.is-crown .pitstop-tag {
@@ -1250,6 +1258,8 @@ body.has-loc-banner .drive-prompt {
   font-size: 12px;
   font-weight: 700;
   color: var(--amber);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .pitstop-title {
@@ -1327,19 +1337,19 @@ body.has-loc-banner .drive-prompt {
 .cab-strip {
   position: fixed;
   left: 50%;
-  bottom: calc(18px + var(--safe-bottom));
+  bottom: calc(16px + var(--safe-bottom));
   transform: translateX(-50%);
-  z-index: 36;
-  max-width: min(620px, calc(100vw - 410px));
+  z-index: 39;
+  max-width: min(520px, calc(100vw - 720px));
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 6px;
-  border-radius: 14px;
-  background: rgba(12, 18, 21, 0.86);
+  gap: 3px;
+  padding: 4px 5px;
+  border-radius: 13px;
+  background: rgba(12, 18, 21, 0.88);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  border: 1px solid rgba(94, 214, 210, 0.36);
+  border: 1px solid rgba(94, 214, 210, 0.38);
   box-shadow: var(--shadow-hud);
   overflow-x: auto;
   scrollbar-width: none;
@@ -1351,15 +1361,15 @@ body.has-loc-banner .drive-prompt {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 9px;
-  border-radius: 9px;
+  gap: 4px;
+  height: 29px;
+  padding: 0 7px;
+  border-radius: 8px;
   border: 1px solid transparent;
   background: rgba(255, 255, 255, 0.05);
   color: #CFE3E2;
   font-family: var(--display);
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   cursor: pointer;
   white-space: nowrap;
@@ -2271,6 +2281,29 @@ body.has-loc-banner .drive-prompt {
 
 #pane-map .leaflet-container { font-family: var(--sans); border-radius: 14px; }
 
+/* Clipboard 7-tab strip: fit Wed-Mon + Checklist cleanly on Desktop without right-edge clip */
+#pane-plan .lc-day-tabs {
+  gap: 5px;
+}
+
+#pane-plan .lc-day-tab {
+  min-width: 0;
+  flex: 1 1 0;
+  padding: 8px 7px;
+}
+
+#pane-plan .lc-dt-k {
+  font-size: 9.5px;
+  white-space: nowrap;
+}
+
+#pane-plan .lc-dt-v {
+  font-size: 11.8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* ==========================================================================
    FAST TRAVEL WORLD SELECTOR PANE
    ========================================================================== */
@@ -2597,25 +2630,49 @@ body.has-loc-banner .drive-prompt {
   .hide-touch { display: none !important; }
 }
 
+@media (max-width: 1180px) {
+  .cab-strip {
+    max-width: min(500px, calc(100vw - 440px));
+    bottom: calc(136px + var(--safe-bottom));
+  }
+
+  body.in-cab-view .pitstop-toast {
+    bottom: calc(184px + var(--safe-bottom));
+  }
+}
+
 @media (max-width: 960px) {
   .location-banner {
-    top: calc(94px + var(--safe-top));
+    top: calc(100px + var(--safe-top));
   }
 
   .pitstop-toast {
     width: min(460px, calc(100vw - 28px));
     min-width: 0;
-    bottom: calc(188px + var(--safe-bottom));
+    bottom: calc(196px + var(--safe-bottom));
+  }
+
+  body.in-cab-view .pitstop-toast {
+    bottom: calc(206px + var(--safe-bottom));
   }
 
   .cab-strip {
     max-width: calc(100vw - 24px);
-    bottom: calc(160px + var(--safe-bottom));
+    bottom: calc(146px + var(--safe-bottom));
+  }
+
+  body.touch-pad-open .cab-strip {
+    bottom: calc(214px + var(--safe-bottom));
   }
 
   .walk-interact-pill,
   .pump-hud {
     bottom: calc(168px + var(--safe-bottom));
+  }
+
+  body.touch-pad-open .walk-interact-pill,
+  body.touch-pad-open .pump-hud {
+    bottom: calc(214px + var(--safe-bottom));
   }
 
   .app-drawer,
@@ -2678,19 +2735,52 @@ body.has-loc-banner .drive-prompt {
   .radio-tuner { height: 29px; }
 
   .location-banner {
-    top: calc(82px + var(--safe-top));
+    top: calc(88px + var(--safe-top));
     padding: 7px 14px 8px;
+  }
+
+  body.radio-active .location-banner,
+  body.radio-active .status-toast,
+  body.radio-active .drive-prompt,
+  body.radio-active .pitstop-toast,
+  body.radio-active.in-cab-view .pitstop-toast {
+    top: calc(122px + var(--safe-top));
+  }
+
+  body.has-pitstop-toast .location-banner {
+    opacity: 0;
+    pointer-events: none;
   }
 
   .loc-title { font-size: 14.5px; }
   .loc-sub { font-size: 10px; }
 
-  .status-toast,
-  .drive-prompt {
-    top: calc(82px + var(--safe-top));
+  .status-toast {
+    top: calc(88px + var(--safe-top));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
     font-size: 10.8px;
     padding: 5px 11px;
     max-width: calc(100vw - 16px);
+  }
+
+  .drive-prompt {
+    top: calc(88px + var(--safe-top));
+    font-size: 10.8px;
+    padding: 5px 11px;
+    max-width: calc(100vw - 16px);
+  }
+
+  body.has-pitstop-toast .drive-prompt {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  #pane-plan .lc-day-tab {
+    flex: 0 0 auto;
+    min-width: 82px;
+    padding: 8px 10px;
   }
 
   .hide-xs { display: none !important; }
@@ -2738,7 +2828,15 @@ body.has-loc-banner .drive-prompt {
   .touch-brake { width: 58px; height: 52px; }
   .touch-gas { width: 62px; height: 66px; }
 
-  .cab-strip { bottom: calc(136px + var(--safe-bottom)); }
+  .cab-strip {
+    bottom: calc(138px + var(--safe-bottom));
+    max-width: calc(100vw - 16px);
+  }
+
+  body.touch-pad-open .cab-strip {
+    bottom: calc(214px + var(--safe-bottom));
+  }
+
   .walk-interact-pill,
   .pump-hud {
     bottom: calc(140px + var(--safe-bottom));
@@ -2746,12 +2844,30 @@ body.has-loc-banner .drive-prompt {
     padding: 8px 11px;
   }
 
-  .pitstop-toast {
+  body.touch-pad-open .walk-interact-pill,
+  body.touch-pad-open .pump-hud {
+    bottom: calc(214px + var(--safe-bottom));
+  }
+
+  /* Dock mobile Pit-Stop cleanly below top HUD so it NEVER covers touch-pad or cab-strip! */
+  .pitstop-toast,
+  body.in-cab-view .pitstop-toast {
+    top: calc(84px + var(--safe-top));
+    bottom: auto;
+    width: calc(100vw - 16px);
+    min-width: 0;
     flex-direction: column;
     align-items: stretch;
-    bottom: calc(138px + var(--safe-bottom));
-    gap: 8px;
+    padding: 8px 10px;
+    gap: 6px;
+    border-radius: 14px;
   }
+
+  .pitstop-title { font-size: 13px; }
+  .pitstop-note { font-size: 10.5px; }
+  .btn-refuel, .btn-pit-walk { height: 32px; font-size: 11.5px; padding: 0 10px; }
+  .pitstop-actions { justify-content: space-between; }
+  .btn-refuel { flex: 1; justify-content: center; }
 
   .venue-card,
   .engine-card {

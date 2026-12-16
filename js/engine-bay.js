@@ -1294,12 +1294,23 @@ export function createEngineBay(THREE) {
     metalness: 0.10
   });
 
-  // 3. fuse_27 materials
+  // 3. fuse_27 materials (100% isolated — zero hover glow bleed to core support or brake booster!)
   const bjbBodyMat = new THREE.MeshStandardMaterial({
     color: 0x1c1f25,
     map: compositeGrainTex,
     roughness: 0.62,
     metalness: 0.12
+  });
+  const bjbDeckMat = new THREE.MeshStandardMaterial({
+    color: 0x20242b,
+    roughness: 0.66,
+    metalness: 0.42
+  });
+  const bjbRelayMat = new THREE.MeshStandardMaterial({
+    color: 0x17191f,
+    map: compositeGrainTex,
+    roughness: 0.54,
+    metalness: 0.16
   });
   const bjbLidTopMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
@@ -1397,6 +1408,11 @@ export function createEngineBay(THREE) {
     roughness: 0.34,
     metalness: 0.06
   });
+  const degasNeckMat = new THREE.MeshStandardMaterial({
+    color: 0xe2dcc6,
+    roughness: 0.38,
+    metalness: 0.04
+  });
   const radHoseMat = new THREE.MeshStandardMaterial({
     color: 0x181b20,
     roughness: 0.82,
@@ -1457,6 +1473,12 @@ export function createEngineBay(THREE) {
     shelf.position.set(side * 0.60, 0.945, 1.92);
     shelf.receiveShadow = true;
     bayStructGroup.add(shelf);
+
+    // Lower matte-black inner apron splash shield closing gap between frame rail & wheelhouse
+    const splashShield = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.34, 1.32), bayApronMat);
+    splashShield.position.set(side * 0.455, 0.775, 1.88);
+    splashShield.receiveShadow = true;
+    bayStructGroup.add(splashShield);
 
     // 5 Stainless fender apron bolts per side
     for (let b = 0; b < 5; b++) {
@@ -1531,13 +1553,37 @@ export function createEngineBay(THREE) {
     bayStructGroup.add(plug);
   }
 
-  // Passenger-side A/C evaporator & heater core aluminum firewall lines
+  // Passenger-side A/C evaporator & heater core firewall lines terminated cleanly into molded rubber firewall grommets!
   const acLine1 = createTubeFromPoints(
     THREE,
-    [[-0.28, 1.02, 1.19], [-0.32, 1.01, 1.42], [-0.40, 0.94, 1.98], [-0.54, 0.94, 2.48]],
-    0.010, 12, 6, chromeHardwareMat
+    [[-0.28, 1.02, 1.155], [-0.28, 1.02, 1.22], [-0.32, 1.01, 1.44], [-0.40, 0.94, 1.98], [-0.54, 0.94, 2.48]],
+    0.010, 14, 6, chromeHardwareMat
   );
   bayStructGroup.add(acLine1.mesh);
+
+  // Molded black rubber firewall bulkhead grommet + brushed aluminum A/C spring-lock collar (zero floating line tip!)
+  const acFirewallGrommet = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.028, 12), blackRubberMat);
+  acFirewallGrommet.rotation.x = Math.PI / 2;
+  acFirewallGrommet.position.set(-0.28, 1.02, 1.186);
+  bayStructGroup.add(acFirewallGrommet);
+
+  const acSpringLockCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.024, 10), chromeHardwareMat);
+  acSpringLockCollar.rotation.x = Math.PI / 2;
+  acSpringLockCollar.position.set(-0.28, 1.02, 1.206);
+  bayStructGroup.add(acSpringLockCollar);
+
+  // Companion black rubber heater-core firewall hose + grommet right beside A/C evaporator line
+  const heaterCoreHose = createTubeFromPoints(
+    THREE,
+    [[-0.215, 0.995, 1.155], [-0.215, 0.995, 1.25], [-0.23, 0.95, 1.45], [-0.18, 0.94, 1.58]],
+    0.011, 10, 6, blackRubberMat
+  );
+  bayStructGroup.add(heaterCoreHose.mesh);
+
+  const heaterGrommet = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.027, 0.024, 10), blackRubberMat);
+  heaterGrommet.rotation.x = Math.PI / 2;
+  heaterGrommet.position.set(-0.215, 0.995, 1.185);
+  bayStructGroup.add(heaterGrommet);
 
   const acAccumulator = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.046, 0.18, 10), castAluStructMat);
   acAccumulator.position.set(-0.56, 0.92, 2.49);
@@ -2073,16 +2119,16 @@ export function createEngineBay(THREE) {
   registerInteractive(bjbLower, 'fuse_27');
   bjbGroup.add(bjbLower);
 
-  // Recessed internal fuse & relay deck inside BJB (clearly visible when lid flips open!)
-  const bjbInnerDeck = new THREE.Mesh(new THREE.BoxGeometry(0.326, 0.012, 0.114), frameSteelMat);
+  // Recessed internal fuse & relay deck inside BJB (dedicated material — zero hover bleed!)
+  const bjbInnerDeck = new THREE.Mesh(new THREE.BoxGeometry(0.326, 0.012, 0.114), bjbDeckMat);
   bjbInnerDeck.position.set(0, 0.022, 0);
   registerInteractive(bjbInnerDeck, 'fuse_27');
   bjbGroup.add(bjbInnerDeck);
 
-  // 5 Black Square Micro-Relays (R01–R05) on left half of BJB
+  // 5 Black Square Micro-Relays (R01–R05) on left half of BJB (dedicated relay material!)
   const relayGeom = new THREE.BoxGeometry(0.028, 0.022, 0.028);
   for (let r = 0; r < 5; r++) {
-    const relayMat = (r === 3) ? bjbBodyMat : shroudMat;
+    const relayMat = (r === 3) ? bjbBodyMat : bjbRelayMat;
     const relay = new THREE.Mesh(relayGeom, relayMat);
     relay.position.set(-0.135 + r * 0.036, 0.034, -0.022);
     registerInteractive(relay, 'fuse_27');
@@ -2132,7 +2178,7 @@ export function createEngineBay(THREE) {
 
   const fuseLidMesh = new THREE.Mesh(
     new THREE.BoxGeometry(0.354, 0.018, 0.138),
-    [bjbBodyMat, bjbBodyMat, bjbLidTopMat, bjbBodyMat, bjbBodyMat, bjbBodyMat]
+    [bjbBodyMat, bjbBodyMat, bjbLidTopMat, bjbLidTopMat, bjbBodyMat, bjbBodyMat]
   );
   fuseLidMesh.position.set(0, 0.009, 0.068);
   fuseLidMesh.castShadow = true;
@@ -2191,7 +2237,7 @@ export function createEngineBay(THREE) {
   registerInteractive(mafHousing, 'intake');
   intakeGroup.add(mafHousing);
 
-  const mafSensorTop = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.036, 0.046), blackRubberMat);
+  const mafSensorTop = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.036, 0.046), snorkelRubberMat);
   mafSensorTop.position.set(0.435, 1.145, 2.25);
   registerInteractive(mafSensorTop, 'intake');
   intakeGroup.add(mafSensorTop);
@@ -2267,20 +2313,25 @@ export function createEngineBay(THREE) {
   registerInteractive(batBody, 'battery');
   batteryGroup.add(batBody);
 
-  // Crisp Raised Top `Motorcraft · 12V · 650 CCA` Spec Label Plate (+0.013m raised -> ZERO Z-fighting!)
+  // Crisp Raised Top `Motorcraft · 12V · 650 CCA` Spec Label Plate (+0.013m raised -> ZERO Z-fighting, 100% unobstructed!)
   const batLabelPlate = new THREE.Mesh(
-    new THREE.BoxGeometry(0.235, 0.013, 0.125),
+    new THREE.BoxGeometry(0.242, 0.013, 0.122),
     [batteryCaseMat, batteryCaseMat, batteryLabelMat, batteryCaseMat, batteryCaseMat, batteryCaseMat]
   );
-  batLabelPlate.position.set(0, 0.094, 0.012);
+  batLabelPlate.position.set(0, 0.094, 0.024);
   registerInteractive(batLabelPlate, 'battery');
   batteryGroup.add(batLabelPlate);
 
-  // Steel battery hold-down strap & J-bolts
-  const holdStrap = new THREE.Mesh(new THREE.BoxGeometry(0.028, 0.016, 0.198), batteryClampMat);
-  holdStrap.position.set(0.0, 0.104, 0.0);
+  // Authentic Group 65 rear-lip steel hold-down wedge & bracket (cleanly behind top decal — NEVER clips "Motorcraft" text!)
+  const holdStrap = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.016, 0.022), batteryClampMat);
+  holdStrap.position.set(0.0, 0.096, -0.088);
   registerInteractive(holdStrap, 'battery');
   batteryGroup.add(holdStrap);
+
+  const holdBaseWedge = new THREE.Mesh(new THREE.BoxGeometry(0.135, 0.028, 0.030), batteryClampMat);
+  holdBaseWedge.position.set(0.0, -0.072, 0.098);
+  registerInteractive(holdBaseWedge, 'battery');
+  batteryGroup.add(holdBaseWedge);
 
   // Positive (`+`) Terminal Post + Bright Red Protective Boot (`+` side toward inner/front BJB!)
   const posPost = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.014, 0.026, 10), batteryClampMat);
@@ -2347,6 +2398,7 @@ export function createEngineBay(THREE) {
   // Translucent Pressurized Molded Degas Expansion Tank Shell w/ Cold Fill Gauge markings
   const degasShell = new THREE.Mesh(new THREE.SphereGeometry(0.118, 14, 10), degasTankShellMat);
   degasShell.scale.set(1.08, 0.88, 1.28);
+  degasShell.rotation.y = -0.35;
   degasShell.position.set(-0.555, 1.055, 1.66);
   degasShell.renderOrder = 2;
   registerInteractive(degasShell, 'coolant');
@@ -2359,8 +2411,8 @@ export function createEngineBay(THREE) {
   degasFlange.position.set(-0.555, 1.055, 1.66);
   coolantGroup.add(degasFlange);
 
-  // Threaded filler neck + Bright Yellow `16 PSI · DO NOT OPEN HOT` Pressurized Cap!
-  const degasNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.042, 10), brakeFluidMat);
+  // Threaded filler neck + Bright Yellow `16 PSI · DO NOT OPEN HOT` Pressurized Cap! (dedicated material — zero hover bleed!)
+  const degasNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.042, 10), degasNeckMat);
   degasNeck.position.set(-0.555, 1.158, 1.69);
   registerInteractive(degasNeck, 'coolant');
   coolantGroup.add(degasNeck);
@@ -2637,7 +2689,7 @@ export function createEngineBay(THREE) {
     // 5. Physical Battery Junction Box Lid Flip Animation & Pulsing Fuse #27 Warning Glow!
     const targetLid = fuseLidOpen ? 1.0 : (hoveredPartId === 'fuse_27' ? 0.08 : 0.0);
     fuseLidAngle = lerp(fuseLidAngle, targetLid, dampFactor(8.5, safeDt));
-    fuseLidPivot.rotation.x = -fuseLidAngle * (102 * Math.PI / 180);
+    fuseLidPivot.rotation.x = -fuseLidAngle * (108 * Math.PI / 180);
 
     const fusePulseWave = 0.55 + 0.45 * Math.sin(simTime * 5.2);
     fuse27GlowMat.emissiveIntensity = (fuseLidOpen ? 1.65 : 0.75) + fusePulseWave * 0.95;
