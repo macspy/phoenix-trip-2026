@@ -31,9 +31,916 @@ import {
 } from './sign-factory.js';
 import { createPBRMaterialLibrary, heightCanvasToNormalTexture } from './pbr-materials.js';
 
+let addonMergeGeometries = null;
+try {
+  const bgu = await import('three/addons/utils/BufferGeometryUtils.js');
+  addonMergeGeometries = bgu?.mergeGeometries || null;
+} catch {
+  addonMergeGeometries = null;
+}
+
 const FONT_SANS = '"Space Grotesk", "Inter", system-ui, -apple-system, Arial, sans-serif';
 const FONT_BODY = '"Inter", system-ui, -apple-system, Arial, sans-serif';
 const FONT_MONO = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+
+// -----------------------------------------------------------------------------
+// 0. RESILIENT GEOMETRY MERGER, SIGN ATLAS PACKER & STATIC STATION BATCHER
+// -----------------------------------------------------------------------------
+function fallbackMergeGeometries(THREE, geometries) {
+  if (!geometries || geometries.length === 0) return null;
+  const valid = [];
+  let totalVerts = 0;
+  for (let i = 0; i < geometries.length; i++) {
+    const g = geometries[i];
+    const pos = g?.attributes?.position;
+    if (!pos || pos.count <= 0) continue;
+    valid.push(g);
+    totalVerts += pos.count;
+  }
+  if (valid.length === 0) return null;
+
+  const attrNames = Object.keys(valid[0].attributes);
+  const outGeo = new THREE.BufferGeometry();
+
+  for (let a = 0; a < attrNames.length; a++) {
+    const name = attrNames[a];
+    const firstAttr = valid[0].attributes[name];
+    if (!firstAttr) continue;
+    const itemSize = firstAttr.itemSize;
+    const outArr = new Float32Array(totalVerts * itemSize);
+    let offset = 0;
+    for (let i = 0; i < valid.length; i++) {
+      const attr = valid[i].attributes[name];
+      const count = valid[i].attributes.position.count;
+      if (attr && attr.itemSize === itemSize) {
+        const src = attr.array;
+        const len = count * itemSize;
+        for (let k = 0; k < len; k++) {
+          const v = src[k];
+          outArr[offset + k] = Number.isFinite(v) ? v : (name === 'normal' && k % 3 === 1 ? 1 : 0);
+        }
+      } else if (name === 'color' && itemSize === 3) {
+        for (let k = 0; k < count * 3; k++) outArr[offset + k] = 1;
+      } else if (name === 'normal' && itemSize === 3) {
+        for (let k = 0; k < count; k++) {
+          outArr[offset + k * 3] = 0;
+          outArr[offset + k * 3 + 1] = 1;
+          outArr[offset + k * 3 + 2] = 0;
+        }
+      }
+      offset += count * itemSize;
+    }
+    outGeo.setAttribute(name, new THREE.BufferAttribute(outArr, itemSize));
+  }
+
+  outGeo.computeBoundingBox();
+  outGeo.computeBoundingSphere();
+  return outGeo;
+}
+
+function harmonizeAndMergeGeometries(THREE, geos, useGroups = false) {
+  const valid = [];
+  for (let i = 0; i < geos.length; i++) {
+    const g = geos[i];
+    if (g && g.attributes?.position && g.attributes.position.count > 0) {
+      valid.push(g);
+    }
+  }
+  if (valid.length === 0) return null;
+
+  let needUv1 = false;
+  let needColor = false;
+  for (let i = 0; i < valid.length; i++) {
+    if (valid[i].attributes.uv1) needUv1 = true;
+    if (valid[i].attributes.color) needColor = true;
+  }
+
+  const allowed = new Set(['position', 'normal', 'uv']);
+  if (needUv1) allowed.add('uv1');
+  if (needColor) allowed.add('color');
+
+  for (let i = 0; i < valid.length; i++) {
+    const g = valid[i];
+    const vCount = g.attributes.position.count;
+    for (const key of Object.keys(g.attributes)) {
+      if (!allowed.has(key)) g.deleteAttribute(key);
+    }
+    if (!g.attributes.normal) {
+      g.computeVertexNormals();
+    }
+    if (!g.attributes.uv) {
+      g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(vCount * 2), 2));
+    }
+    if (needUv1 && !g.attributes.uv1) {
+      const uvArr = g.attributes.uv.array;
+      g.setAttribute('uv1', new THREE.BufferAttribute(new Float32Array(uvArr), 2));
+    }
+    if (needColor && !g.attributes.color) {
+      const col = new Float32Array(vCount * 3);
+      col.fill(1);
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    }
+  }
+
+  if (valid.length === 1 && !useGroups) {
+    const single = valid[0].clone();
+    single.computeBoundingBox();
+    single.computeBoundingSphere();
+    return single;
+  }
+
+  let merged = null;
+  if (typeof addonMergeGeometries === 'function') {
+    try {
+      merged = addonMergeGeometries(valid, useGroups);
+    } catch {
+      merged = null;
+    }
+  }
+  if (!merged) {
+    merged = fallbackMergeGeometries(THREE, valid);
+    if (merged && useGroups) {
+      let start = 0;
+      for (let i = 0; i < valid.length; i++) {
+        const cnt = valid[i].attributes.position.count;
+        merged.addGroup(start, cnt, i);
+        start += cnt;
+      }
+    }
+  }
+  if (merged) {
+    merged.computeBoundingBox();
+    merged.computeBoundingSphere();
+  }
+  return merged;
+}
+
+function swapTriangleVertices(attr, i1, i2) {
+  const s = attr.itemSize;
+  const arr = attr.array;
+  const o1 = i1 * s;
+  const o2 = i2 * s;
+  for (let k = 0; k < s; k++) {
+    const tmp = arr[o1 + k];
+    arr[o1 + k] = arr[o2 + k];
+    arr[o2 + k] = tmp;
+  }
+}
+
+function prepareGeometryForMerge(THREE, srcGeo, matrix, opts = {}) {
+  if (!srcGeo || !srcGeo.attributes?.position || srcGeo.attributes.position.count === 0) return null;
+  const geo = srcGeo.index ? srcGeo.toNonIndexed() : srcGeo.clone();
+  const posAttr = geo.attributes.position;
+  if (!posAttr || posAttr.count === 0) {
+    geo.dispose();
+    return null;
+  }
+  const vCount = posAttr.count;
+
+  // Keep only canonical attributes
+  for (const key of Object.keys(geo.attributes)) {
+    if (key !== 'position' && key !== 'normal' && key !== 'uv' && key !== 'uv1' && key !== 'color') {
+      geo.deleteAttribute(key);
+    }
+  }
+  if (!geo.attributes.normal) {
+    geo.computeVertexNormals();
+  }
+  if (!geo.attributes.uv) {
+    geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(vCount * 2), 2));
+  }
+
+  if (matrix) {
+    geo.applyMatrix4(matrix);
+    if (matrix.determinant() < 0) {
+      for (let i = 0; i + 2 < vCount; i += 3) {
+        swapTriangleVertices(geo.attributes.position, i + 1, i + 2);
+        if (geo.attributes.uv) swapTriangleVertices(geo.attributes.uv, i + 1, i + 2);
+        if (geo.attributes.uv1) swapTriangleVertices(geo.attributes.uv1, i + 1, i + 2);
+        if (geo.attributes.color) swapTriangleVertices(geo.attributes.color, i + 1, i + 2);
+      }
+      geo.computeVertexNormals();
+    }
+  }
+
+  // Sanitize positions and normals so ZERO NaNs can ever enter merged geometry
+  const pArr = geo.attributes.position.array;
+  for (let i = 0; i < pArr.length; i++) {
+    if (!Number.isFinite(pArr[i])) pArr[i] = 0;
+  }
+  const nAttr = geo.attributes.normal;
+  if (nAttr) {
+    const nArr = nAttr.array;
+    for (let i = 0; i < vCount; i++) {
+      const idx = i * 3;
+      const nx = nArr[idx];
+      const ny = nArr[idx + 1];
+      const nz = nArr[idx + 2];
+      const lenSq = nx * nx + ny * ny + nz * nz;
+      if (!Number.isFinite(lenSq) || lenSq < 1e-8) {
+        nArr[idx] = 0;
+        nArr[idx + 1] = 1;
+        nArr[idx + 2] = 0;
+      } else if (Math.abs(lenSq - 1) > 1e-3) {
+        const inv = 1 / Math.sqrt(lenSq);
+        nArr[idx] = nx * inv;
+        nArr[idx + 1] = ny * inv;
+        nArr[idx + 2] = nz * inv;
+      }
+    }
+  }
+
+  // UV transform (Sign Atlas remap OR repeating PBR UV scale)
+  const uvAttr = geo.attributes.uv;
+  if (opts.atlasRect) {
+    const { u0, u1, vBot, vTop } = opts.atlasRect;
+    const du = u1 - u0;
+    const dv = vTop - vBot;
+    for (let i = 0; i < vCount; i++) {
+      const u = Math.min(1, Math.max(0, Number.isFinite(uvAttr.getX(i)) ? uvAttr.getX(i) : 0));
+      const v = Math.min(1, Math.max(0, Number.isFinite(uvAttr.getY(i)) ? uvAttr.getY(i) : 0));
+      uvAttr.setXY(i, u0 + u * du, vBot + v * dv);
+    }
+  } else if (opts.uvTransform) {
+    const { rx = 1, ry = 1, ox = 0, oy = 0 } = opts.uvTransform;
+    if (rx !== 1 || ry !== 1 || ox !== 0 || oy !== 0) {
+      for (let i = 0; i < vCount; i++) {
+        const u = Number.isFinite(uvAttr.getX(i)) ? uvAttr.getX(i) : 0;
+        const v = Number.isFinite(uvAttr.getY(i)) ? uvAttr.getY(i) : 0;
+        uvAttr.setXY(i, u * rx + ox, v * ry + oy);
+      }
+    }
+  }
+
+  if (opts.needUv1) {
+    geo.setAttribute('uv1', new THREE.BufferAttribute(new Float32Array(uvAttr.array), 2));
+  } else if (geo.attributes.uv1) {
+    geo.deleteAttribute('uv1');
+  }
+
+  if (opts.bakeColor) {
+    const cr = Number.isFinite(opts.bakeColor.r) ? opts.bakeColor.r : 1;
+    const cg = Number.isFinite(opts.bakeColor.g) ? opts.bakeColor.g : 1;
+    const cb = Number.isFinite(opts.bakeColor.b) ? opts.bakeColor.b : 1;
+    const existing = geo.attributes.color;
+    const colArr = new Float32Array(vCount * 3);
+    if (existing && existing.itemSize >= 3) {
+      for (let i = 0; i < vCount; i++) {
+        colArr[i * 3] = existing.getX(i) * cr;
+        colArr[i * 3 + 1] = existing.getY(i) * cg;
+        colArr[i * 3 + 2] = existing.getZ(i) * cb;
+      }
+    } else {
+      for (let i = 0; i < vCount; i++) {
+        colArr[i * 3] = cr;
+        colArr[i * 3 + 1] = cg;
+        colArr[i * 3 + 2] = cb;
+      }
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+  } else if (geo.attributes.color) {
+    geo.deleteAttribute('color');
+  }
+
+  return geo;
+}
+
+function packSignTilesIntoAtlas(tiles, atlasW = 2048, atlasH = 2048, pad = 4, bleed = 2) {
+  const margin = pad + bleed;
+  const tryLayout = (scale) => {
+    const sorted = tiles
+      .map((t) => ({
+        tex: t.tex,
+        srcW: t.srcW,
+        srcH: t.srcH,
+        pw: Math.max(16, Math.min(atlasW - margin * 2, Math.floor(t.srcW * scale))),
+        ph: Math.max(16, Math.min(atlasH - margin * 2, Math.floor(t.srcH * scale))),
+      }))
+      .sort((a, b) => b.ph - a.ph || b.pw - a.pw);
+
+    let curX = margin;
+    let curY = margin;
+    let shelfH = 0;
+    const placed = new Map();
+
+    for (let i = 0; i < sorted.length; i++) {
+      const t = sorted[i];
+      if (curX + t.pw + margin > atlasW) {
+        curX = margin;
+        curY += shelfH + margin * 2;
+        shelfH = 0;
+      }
+      if (curY + t.ph + margin > atlasH) {
+        return null;
+      }
+      placed.set(t.tex, {
+        px: curX,
+        py: curY,
+        pw: t.pw,
+        ph: t.ph,
+        srcW: t.srcW,
+        srcH: t.srcH,
+        u0: curX / atlasW,
+        u1: (curX + t.pw) / atlasW,
+        vTop: 1 - curY / atlasH,
+        vBot: 1 - (curY + t.ph) / atlasH,
+      });
+      curX += t.pw + margin * 2;
+      if (t.ph > shelfH) shelfH = t.ph;
+    }
+    return placed;
+  };
+
+  // Pack 1:1 whenever possible; if a showpiece station exceeds 1 2048x2048 page, pick the largest uniform scale that fits 1 page!
+  let layout = tryLayout(1.0);
+  if (!layout) {
+    let lo = 0.2;
+    let hi = 1.0;
+    for (let iter = 0; iter < 14; iter++) {
+      const mid = (lo + hi) * 0.5;
+      const attempt = tryLayout(mid);
+      if (attempt) {
+        layout = attempt;
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+  }
+  return layout;
+}
+
+function buildSignAtlasMesh(THREE, entries, isEmissive, disposables, emissiveMats) {
+  if (!entries || entries.length === 0) return null;
+
+  const uniqueTexMap = new Map();
+  for (let i = 0; i < entries.length; i++) {
+    const tex = entries[i].mat.map;
+    if (!tex || uniqueTexMap.has(tex)) continue;
+    const img = tex.image;
+    const srcW = Math.max(16, Number(img?.width) || 512);
+    const srcH = Math.max(16, Number(img?.height) || 256);
+    uniqueTexMap.set(tex, { tex, srcW, srcH });
+  }
+  const tiles = Array.from(uniqueTexMap.values());
+  if (tiles.length === 0) return null;
+
+  const ATLAS_W = 2048;
+  const ATLAS_H = 2048;
+  const BLEED = 2;
+  const layout = packSignTilesIntoAtlas(tiles, ATLAS_W, ATLAS_H, 4, BLEED);
+  if (!layout) return null;
+
+  const bundle = makeSafeCanvas(ATLAS_W, ATLAS_H);
+  const { canvas, ctx, isMock } = bundle;
+  ctx.fillStyle = '#14171c';
+  ctx.fillRect(0, 0, ATLAS_W, ATLAS_H);
+
+  if (!isMock) {
+    for (const [tex, rect] of layout.entries()) {
+      const img = tex.image;
+      if (!img) continue;
+      const { px, py, pw, ph, srcW, srcH } = rect;
+      try {
+        // 2px edge bleed on all 4 edges + corners to eliminate mipmap seam artifacts!
+        ctx.drawImage(img, 0, 0, srcW, 1, px, py - BLEED, pw, BLEED);
+        ctx.drawImage(img, 0, srcH - 1, srcW, 1, px, py + ph, pw, BLEED);
+        ctx.drawImage(img, 0, 0, 1, srcH, px - BLEED, py, BLEED, ph);
+        ctx.drawImage(img, srcW - 1, 0, 1, srcH, px + pw, py, BLEED, ph);
+        ctx.drawImage(img, 0, 0, 1, 1, px - BLEED, py - BLEED, BLEED, BLEED);
+        ctx.drawImage(img, srcW - 1, 0, 1, 1, px + pw, py - BLEED, BLEED, BLEED);
+        ctx.drawImage(img, 0, srcH - 1, 1, 1, px - BLEED, py + ph, BLEED, BLEED);
+        ctx.drawImage(img, srcW - 1, srcH - 1, 1, 1, px + pw, py + ph, BLEED, BLEED);
+        ctx.drawImage(img, 0, 0, srcW, srcH, px, py, pw, ph);
+      } catch {
+        // Ignore mock image draws
+      }
+    }
+  }
+
+  const atlasTex = new THREE.CanvasTexture(canvas);
+  atlasTex.anisotropy = 16;
+  if (THREE.SRGBColorSpace) atlasTex.colorSpace = THREE.SRGBColorSpace;
+  if (THREE.ClampToEdgeWrapping) {
+    atlasTex.wrapS = THREE.ClampToEdgeWrapping;
+    atlasTex.wrapT = THREE.ClampToEdgeWrapping;
+  }
+  atlasTex.needsUpdate = true;
+  disposables.textures.push(atlasTex);
+
+  const geos = [];
+  for (let i = 0; i < entries.length; i++) {
+    const e = entries[i];
+    const rect = layout.get(e.mat.map);
+    if (!rect) continue;
+    const g = prepareGeometryForMerge(THREE, e.geo, e.matrix, {
+      atlasRect: rect,
+      needUv1: false,
+      bakeColor: null,
+    });
+    if (g) geos.push(g);
+  }
+
+  const mergedGeo = harmonizeAndMergeGeometries(THREE, geos, false);
+  for (let i = 0; i < geos.length; i++) geos[i].dispose();
+  if (!mergedGeo) return null;
+  disposables.geos.push(mergedGeo);
+
+  const atlasMat = isEmissive
+    ? new THREE.MeshStandardMaterial({
+        map: atlasTex,
+        color: '#ffffff',
+        emissive: new THREE.Color('#ffffff'),
+        emissiveMap: atlasTex,
+        emissiveIntensity: 0.42,
+        roughness: 0.26,
+        metalness: 0.04,
+      })
+    : new THREE.MeshStandardMaterial({
+        map: atlasTex,
+        color: '#ffffff',
+        roughness: 0.28,
+        metalness: 0.05,
+      });
+
+  disposables.mats.push(atlasMat);
+  if (isEmissive && emissiveMats) {
+    emissiveMats.push({ mat: atlasMat, day: 0.34, night: 1.05 });
+  }
+
+  const mesh = new THREE.Mesh(mergedGeo, atlasMat);
+  mesh.name = isEmissive ? 'StaticSignAtlas_Emissive' : 'StaticSignAtlas_Opaque';
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return mesh;
+}
+
+const IMAGE_ID_CACHE = new WeakMap();
+let NEXT_IMAGE_ID = 1;
+function getTextureImageId(tex) {
+  if (!tex) return 0;
+  const keyObj = tex.image || tex;
+  if (typeof keyObj !== 'object' || keyObj === null) return 0;
+  let id = IMAGE_ID_CACHE.get(keyObj);
+  if (!id) {
+    id = NEXT_IMAGE_ID++;
+    IMAGE_ID_CACHE.set(keyObj, id);
+  }
+  return id;
+}
+
+function getNormalizedRepeatTexture(THREE, tex, tracker) {
+  if (!tex) return null;
+  if (
+    tex.repeat &&
+    tex.repeat.x === 1 &&
+    tex.repeat.y === 1 &&
+    (!tex.offset || (tex.offset.x === 0 && tex.offset.y === 0)) &&
+    tex.wrapS === THREE.RepeatWrapping &&
+    tex.wrapT === THREE.RepeatWrapping
+  ) {
+    return tex;
+  }
+  const cloned = tex.clone();
+  cloned.repeat.set(1, 1);
+  if (cloned.offset) cloned.offset.set(0, 0);
+  cloned.wrapS = THREE.RepeatWrapping;
+  cloned.wrapT = THREE.RepeatWrapping;
+  cloned.needsUpdate = true;
+  if (tracker) tracker.push(cloned);
+  return cloned;
+}
+
+function isStaticSignCanvasMaterial(THREE, mat) {
+  if (!mat || !mat.map || mat.transparent) return false;
+  if (mat.normalMap || mat.roughnessMap || mat.aoMap || mat.metalnessMap) return false;
+  const tex = mat.map;
+  if (tex.userData && tex.userData.isDynamic) return false;
+  if (tex.wrapS === THREE.RepeatWrapping || tex.wrapT === THREE.RepeatWrapping) return false;
+  if (tex.repeat && (tex.repeat.x !== 1 || tex.repeat.y !== 1)) return false;
+  const img = tex.image;
+  if (!img || !Number.isFinite(img.width) || !Number.isFinite(img.height) || img.width <= 0 || img.height <= 0) {
+    return false;
+  }
+  return Boolean(tex.isCanvasTexture || typeof img.getContext === 'function');
+}
+
+function mergeStaticStationGroup(THREE, stationGroup, excludeSet, disposables, emissiveMats, sharedGeoSet) {
+  stationGroup.updateMatrixWorld(true);
+  const invStationMatrix = stationGroup.matrixWorld.clone().invert();
+
+  const isExcluded = (obj) => {
+    let cur = obj;
+    while (cur && cur !== stationGroup) {
+      if (excludeSet.has(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  };
+
+  const staticObjs = [];
+  stationGroup.traverse((obj) => {
+    if (obj === stationGroup) return;
+    if (obj.isLight) return;
+    if (isExcluded(obj)) return;
+    if (obj.isMesh || obj.isInstancedMesh) {
+      staticObjs.push(obj);
+    }
+  });
+
+  if (staticObjs.length === 0) return;
+
+  const opaqueSignEntries = [];
+  const emissiveSignEntries = [];
+  const pbrBuckets = new Map();
+  const untexturedOpaqueBuckets = {
+    emissive: [],
+    matte: [],
+    semiGlossShadow: [],
+    semiGlossProps: [],
+    metallic: [],
+  };
+  const transparentEntries = [];
+
+  const tmpRelMatrix = new THREE.Matrix4();
+  const tmpInstMatrix = new THREE.Matrix4();
+  const tmpFinalMatrix = new THREE.Matrix4();
+  const tmpColor = new THREE.Color();
+  const tmpInstColor = new THREE.Color();
+  const whiteColor = new THREE.Color('#ffffff');
+
+  const pushEntry = (obj, mat, geo, worldRelMatrix, instColor) => {
+    if (!mat || !geo) return;
+    const isMajorShadow = Boolean(obj.userData?.majorShadowCaster);
+
+    // (d) Transparent glass / cages / sneeze guards
+    if (mat.transparent) {
+      tmpColor.copy(mat.color || whiteColor);
+      if (instColor) tmpColor.multiply(instColor);
+      if (mat.emissive && (mat.emissiveIntensity || 0) > 0.25) {
+        tmpColor.lerp(mat.emissive, 0.35);
+      }
+      transparentEntries.push({
+        geo,
+        matrix: worldRelMatrix.clone(),
+        color: tmpColor.clone(),
+        opacity: mat.opacity ?? 0.34,
+      });
+      return;
+    }
+
+    // (a) Static CanvasTexture Sign Atlases
+    if (isStaticSignCanvasMaterial(THREE, mat)) {
+      const isEm = Boolean(
+        mat.emissiveMap ||
+          ((mat.emissiveIntensity || 0) > 0.05 &&
+            mat.emissive &&
+            mat.emissive.r + mat.emissive.g + mat.emissive.b > 0.05)
+      );
+      const list = isEm ? emissiveSignEntries : opaqueSignEntries;
+      list.push({ geo, mat, matrix: worldRelMatrix.clone() });
+      return;
+    }
+
+    // (b) PBR / Repeating Textured Materials
+    if (mat.map || mat.normalMap || mat.roughnessMap || mat.aoMap) {
+      const rBucket = (mat.roughness ?? 0.5) < 0.55 ? 0 : 1;
+      const mBucket = (mat.metalness ?? 0) >= 0.45 ? 1 : 0;
+      const key = [
+        getTextureImageId(mat.map),
+        getTextureImageId(mat.normalMap),
+        getTextureImageId(mat.roughnessMap),
+        getTextureImageId(mat.aoMap),
+        mat.side ?? THREE.FrontSide,
+        rBucket,
+        mBucket,
+        isMajorShadow ? 1 : 0,
+      ].join('|');
+
+      let bucket = pbrBuckets.get(key);
+      if (!bucket) {
+        bucket = {
+          sampleMat: mat,
+          castShadow: isMajorShadow,
+          receiveShadow: false,
+          entries: [],
+        };
+        pbrBuckets.set(key, bucket);
+      }
+      if (obj.receiveShadow) bucket.receiveShadow = true;
+
+      tmpColor.copy(mat.color || whiteColor);
+      if (instColor) tmpColor.multiply(instColor);
+      const refTex = mat.map || mat.normalMap || mat.roughnessMap || mat.aoMap;
+      const uvTransform = refTex
+        ? {
+            rx: refTex.repeat?.x ?? 1,
+            ry: refTex.repeat?.y ?? 1,
+            ox: refTex.offset?.x ?? 0,
+            oy: refTex.offset?.y ?? 0,
+          }
+        : null;
+
+      bucket.entries.push({
+        geo,
+        matrix: worldRelMatrix.clone(),
+        color: tmpColor.clone(),
+        uvTransform,
+      });
+      return;
+    }
+
+    // (c) Untextured Opaque Meshes -> 4 clean PBR bands (emissive, matte, metallic, semiGloss [+ canopy shadow])
+    const emLum =
+      mat.emissive && (mat.emissiveIntensity || 0) > 0
+        ? (mat.emissive.r + mat.emissive.g + mat.emissive.b) * (mat.emissiveIntensity || 0)
+        : 0;
+    const isEmissiveBand = emLum >= 0.25 && !isMajorShadow;
+
+    if (isEmissiveBand) {
+      // Preserve true hue for LEDs, troffers, cooler back glow, NFC green, octane buttons!
+      tmpColor.copy(mat.emissive || mat.color || whiteColor);
+      if (instColor) tmpColor.multiply(instColor);
+      const boost = Math.min(1.05, Math.max(0.75, 0.72 + (mat.emissiveIntensity || 0.5) * 0.22));
+      tmpColor.multiplyScalar(boost);
+      untexturedOpaqueBuckets.emissive.push({
+        geo,
+        matrix: worldRelMatrix.clone(),
+        color: tmpColor.clone(),
+      });
+      return;
+    }
+
+    tmpColor.copy(mat.color || whiteColor);
+    if (instColor) tmpColor.multiply(instColor);
+
+    if (isMajorShadow) {
+      untexturedOpaqueBuckets.semiGlossShadow.push({
+        geo,
+        matrix: worldRelMatrix.clone(),
+        color: tmpColor.clone(),
+      });
+    } else if ((mat.metalness ?? 0) >= 0.45) {
+      untexturedOpaqueBuckets.metallic.push({
+        geo,
+        matrix: worldRelMatrix.clone(),
+        color: tmpColor.clone(),
+      });
+    } else if ((mat.roughness ?? 0.5) >= 0.65) {
+      untexturedOpaqueBuckets.matte.push({
+        geo,
+        matrix: worldRelMatrix.clone(),
+        color: tmpColor.clone(),
+      });
+    } else {
+      untexturedOpaqueBuckets.semiGlossProps.push({
+        geo,
+        matrix: worldRelMatrix.clone(),
+        color: tmpColor.clone(),
+      });
+    }
+  };
+
+  for (let i = 0; i < staticObjs.length; i++) {
+    const obj = staticObjs[i];
+    const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+    const geo = obj.geometry;
+    if (!mat || !geo) continue;
+
+    tmpRelMatrix.multiplyMatrices(invStationMatrix, obj.matrixWorld);
+
+    if (obj.isInstancedMesh) {
+      const count = obj.count || 0;
+      const hasInstCol = Boolean(obj.instanceColor);
+      for (let k = 0; k < count; k++) {
+        obj.getMatrixAt(k, tmpInstMatrix);
+        tmpFinalMatrix.multiplyMatrices(tmpRelMatrix, tmpInstMatrix);
+        let c = null;
+        if (hasInstCol) {
+          obj.getColorAt(k, tmpInstColor);
+          c = tmpInstColor;
+        }
+        pushEntry(obj, mat, geo, tmpFinalMatrix, c);
+      }
+    } else {
+      pushEntry(obj, mat, geo, tmpRelMatrix, null);
+    }
+  }
+
+  // Remove old static meshes & dispose inline non-shared geometries
+  const disposedGeos = new Set();
+  for (let i = 0; i < staticObjs.length; i++) {
+    const obj = staticObjs[i];
+    if (obj.parent) obj.parent.remove(obj);
+    const geo = obj.geometry;
+    if (geo && (!sharedGeoSet || !sharedGeoSet.has(geo)) && !disposedGeos.has(geo)) {
+      disposedGeos.add(geo);
+      geo.dispose();
+    }
+    if (typeof obj.dispose === 'function') obj.dispose();
+  }
+
+  // Prune now-empty nested static Groups (keep lights & excluded subtrees intact!)
+  const pruneEmptyGroups = (node) => {
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      const ch = node.children[i];
+      if (ch.isGroup && !excludeSet.has(ch)) {
+        pruneEmptyGroups(ch);
+        if (ch.children.length === 0) {
+          node.remove(ch);
+        }
+      }
+    }
+  };
+  pruneEmptyGroups(stationGroup);
+
+  // (a) Emit 1 Opaque + 1 Emissive Sign Atlas Mesh
+  const opaqueSignMesh = buildSignAtlasMesh(THREE, opaqueSignEntries, false, disposables, emissiveMats);
+  if (opaqueSignMesh) stationGroup.add(opaqueSignMesh);
+  const emissiveSignMesh = buildSignAtlasMesh(THREE, emissiveSignEntries, true, disposables, emissiveMats);
+  if (emissiveSignMesh) stationGroup.add(emissiveSignMesh);
+
+  // (b) Emit Merged PBR Textured Meshes (tints baked in vertex colors, repeat baked in UVs!)
+  for (const [, bucket] of pbrBuckets.entries()) {
+    const sm = bucket.sampleMat;
+    const needUv1 = Boolean(sm.aoMap);
+    const geos = [];
+    for (let i = 0; i < bucket.entries.length; i++) {
+      const e = bucket.entries[i];
+      const g = prepareGeometryForMerge(THREE, e.geo, e.matrix, {
+        uvTransform: e.uvTransform,
+        needUv1,
+        bakeColor: e.color,
+      });
+      if (g) geos.push(g);
+    }
+    const mergedGeo = harmonizeAndMergeGeometries(THREE, geos, false);
+    for (let i = 0; i < geos.length; i++) geos[i].dispose();
+    if (!mergedGeo) continue;
+    disposables.geos.push(mergedGeo);
+
+    const rBucket = (sm.roughness ?? 0.5) < 0.55;
+    const mBucket = (sm.metalness ?? 0) >= 0.45;
+    const matCfg = {
+      color: '#ffffff',
+      vertexColors: true,
+      roughness: mBucket ? 0.36 : rBucket ? (sm.roughness ?? 0.35) : (sm.roughness ?? 0.86),
+      metalness: mBucket ? 0.78 : (sm.metalness ?? 0.04),
+      side: sm.side ?? THREE.FrontSide,
+      envMapIntensity: sm.envMapIntensity ?? 0.4,
+    };
+    if (sm.map) matCfg.map = getNormalizedRepeatTexture(THREE, sm.map, disposables.textures);
+    if (sm.normalMap) {
+      matCfg.normalMap = getNormalizedRepeatTexture(THREE, sm.normalMap, disposables.textures);
+      matCfg.normalScale = sm.normalScale ? sm.normalScale.clone() : new THREE.Vector2(0.7, 0.7);
+    }
+    if (sm.roughnessMap) matCfg.roughnessMap = getNormalizedRepeatTexture(THREE, sm.roughnessMap, disposables.textures);
+    if (sm.aoMap) {
+      matCfg.aoMap = getNormalizedRepeatTexture(THREE, sm.aoMap, disposables.textures);
+      matCfg.aoMapIntensity = sm.aoMapIntensity ?? 0.8;
+    }
+
+    const mergedMat = new THREE.MeshStandardMaterial(matCfg);
+    disposables.mats.push(mergedMat);
+    const mesh = new THREE.Mesh(mergedGeo, mergedMat);
+    mesh.name = bucket.castShadow ? 'StaticPBR_ShadowShell' : 'StaticPBR_Batch';
+    mesh.castShadow = bucket.castShadow;
+    mesh.receiveShadow = bucket.receiveShadow;
+    stationGroup.add(mesh);
+  }
+
+  // (c) Emit Untextured Opaque PBR Band Meshes
+  const emitUntexturedBand = (entries, name, mat, castShadow, receiveShadow) => {
+    if (!entries || entries.length === 0) return;
+    const geos = [];
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      const g = prepareGeometryForMerge(THREE, e.geo, e.matrix, {
+        bakeColor: e.color,
+        needUv1: false,
+      });
+      if (g) geos.push(g);
+    }
+    const mergedGeo = harmonizeAndMergeGeometries(THREE, geos, false);
+    for (let i = 0; i < geos.length; i++) geos[i].dispose();
+    if (!mergedGeo) return;
+    disposables.geos.push(mergedGeo);
+    disposables.mats.push(mat);
+    const mesh = new THREE.Mesh(mergedGeo, mat);
+    mesh.name = name;
+    mesh.castShadow = castShadow;
+    mesh.receiveShadow = receiveShadow;
+    stationGroup.add(mesh);
+  };
+
+  if (untexturedOpaqueBuckets.matte.length > 0) {
+    emitUntexturedBand(
+      untexturedOpaqueBuckets.matte,
+      'StaticUntextured_Matte',
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        vertexColors: true,
+        roughness: 0.86,
+        metalness: 0.04,
+        envMapIntensity: 0.25,
+      }),
+      false,
+      true
+    );
+  }
+
+  if (untexturedOpaqueBuckets.semiGlossShadow.length > 0) {
+    emitUntexturedBand(
+      untexturedOpaqueBuckets.semiGlossShadow,
+      'StaticUntextured_CanopyShadow',
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        vertexColors: true,
+        roughness: 0.34,
+        metalness: 0.16,
+      }),
+      true,
+      true
+    );
+  }
+
+  if (untexturedOpaqueBuckets.semiGlossProps.length > 0) {
+    emitUntexturedBand(
+      untexturedOpaqueBuckets.semiGlossProps,
+      'StaticUntextured_SemiGloss',
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        vertexColors: true,
+        roughness: 0.36,
+        metalness: 0.18,
+      }),
+      false,
+      true
+    );
+  }
+
+  if (untexturedOpaqueBuckets.metallic.length > 0) {
+    emitUntexturedBand(
+      untexturedOpaqueBuckets.metallic,
+      'StaticUntextured_Metallic',
+      new THREE.MeshStandardMaterial({
+        color: '#ffffff',
+        vertexColors: true,
+        roughness: 0.42,
+        metalness: 0.62,
+      }),
+      false,
+      true
+    );
+  }
+
+  if (untexturedOpaqueBuckets.emissive.length > 0) {
+    const emMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      vertexColors: true,
+    });
+    if (emissiveMats) {
+      emissiveMats.push({ mat: emMat, isColorScale: true, day: 0.96, night: 1.18 });
+    }
+    emitUntexturedBand(untexturedOpaqueBuckets.emissive, 'StaticUntextured_Emissive', emMat, false, false);
+  }
+
+  // (d) Emit Unified Clearcoat Transparent Glass / Sneeze Guard / Cage Mesh
+  if (transparentEntries.length > 0) {
+    const geos = [];
+    for (let i = 0; i < transparentEntries.length; i++) {
+      const e = transparentEntries[i];
+      const g = prepareGeometryForMerge(THREE, e.geo, e.matrix, {
+        bakeColor: e.color,
+        needUv1: false,
+      });
+      if (g) geos.push(g);
+    }
+    const mergedGeo = harmonizeAndMergeGeometries(THREE, geos, false);
+    for (let i = 0; i < geos.length; i++) geos[i].dispose();
+    if (mergedGeo) {
+      disposables.geos.push(mergedGeo);
+      const GlassCtor = typeof THREE.MeshPhysicalMaterial === 'function' ? THREE.MeshPhysicalMaterial : THREE.MeshStandardMaterial;
+      const glassMat = new GlassCtor({
+        color: '#ffffff',
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.34,
+        roughness: 0.08,
+        metalness: 0.12,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        ...(GlassCtor === THREE.MeshPhysicalMaterial ? { clearcoat: 0.85, clearcoatRoughness: 0.08 } : {}),
+      });
+      disposables.mats.push(glassMat);
+      const glassMesh = new THREE.Mesh(mergedGeo, glassMat);
+      glassMesh.name = 'StaticTransparent_Glass';
+      glassMesh.castShadow = false;
+      glassMesh.receiveShadow = false;
+      stationGroup.add(glassMesh);
+    }
+  }
+}
 
 // -----------------------------------------------------------------------------
 // 1. VERIFIED PHOTO-ACCURATE ARCHITECTURAL PROFILES
@@ -1440,9 +2347,9 @@ function buildAutomaticSlidingDoorAssembly(
   const glassMat = shared.clearcoatGlassMat;
   const decalMat = new THREE.MeshStandardMaterial({ color: accentColor, roughness: 0.36, metalness: 0.12 });
   const sensorLedMat = new THREE.MeshStandardMaterial({
-    color: '#7f1d1d',
-    emissive: new THREE.Color('#991b1b'),
-    emissiveIntensity: 0.35,
+    color: '#22c55e',
+    emissive: new THREE.Color('#22c55e'),
+    emissiveIntensity: 1.4,
     roughness: 0.2,
   });
   shared.matsToDispose.push(decalMat, sensorLedMat);
@@ -1451,14 +2358,14 @@ function buildAutomaticSlidingDoorAssembly(
   const halfOpen = doorOpenSpan * 0.5;
   const sideliteW = Math.max(0.6, halfW - halfOpen);
 
-  // Heavy commercial extruded aluminum header transom & threshold sill
+  // Heavy commercial extruded aluminum header transom & threshold sill (merged statically!)
   const header = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.28, width + 0.24), frameMat);
   header.position.set(0, height + 0.14, 0);
   const threshold = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.028, width + 0.1), shared.stainlessMat);
   threshold.position.set(0, 0.06, 0);
   g.add(header, threshold);
 
-  // Overhead infrared motion sensor housing + LED
+  // Overhead infrared motion sensor housing + LED (merged statically!)
   const sensorBox = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.11, 0.52), shared.darkSteelMat);
   sensorBox.position.set(0.2, height + 0.16, 0);
   const sensorLed = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.035, 0.12), sensorLedMat);
@@ -1480,39 +2387,73 @@ function buildAutomaticSlidingDoorAssembly(
     g.add(jamb, innerPost, sGlass, kick, safetyBand);
   }
 
+  // Compact BOTH moving sliding glass door panels into 1 single InstancedMesh (2 instances, 2 groups: frame + glass)!
   const panelW = halfOpen + 0.02;
-  function makeSlidingPanel() {
-    const p = new THREE.Group();
-    const pane = new THREE.Mesh(new THREE.BoxGeometry(0.035, height - 0.26, panelW - 0.12), glassMat);
-    pane.position.set(0.06, height * 0.5, 0);
-    const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.14, panelW), frameMat);
-    topRail.position.set(0.06, height - 0.07, 0);
-    const botRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.26, panelW), frameMat);
-    botRail.position.set(0.06, 0.13, 0);
-    const midBar = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, panelW - 0.06), shared.stainlessMat);
-    midBar.position.set(0.06, 1.08, 0);
-    const safetyStripe = new THREE.Mesh(new THREE.BoxGeometry(0.095, 0.048, panelW - 0.12), decalMat);
-    safetyStripe.position.set(0.06, 1.38, 0);
-    const stileL = new THREE.Mesh(new THREE.BoxGeometry(0.08, height, 0.08), frameMat);
-    stileL.position.set(0.06, height * 0.5, -panelW * 0.5 + 0.04);
-    const stileR = stileL.clone();
-    stileR.position.z = panelW * 0.5 - 0.04;
-    p.add(pane, topRail, botRail, midBar, safetyStripe, stileL, stileR);
-    return p;
-  }
+  const frameCol = new THREE.Color(frameColor);
+  const steelCol = new THREE.Color('#dde3ea');
+  const accentCol = new THREE.Color(accentColor);
+  const glassTint = new THREE.Color('#d8eeff');
 
-  const leftDoor = makeSlidingPanel();
-  const rightDoor = makeSlidingPanel();
+  const framePartSpecs = [
+    { sx: 0.08, sy: 0.14, sz: panelW, x: 0.06, y: height - 0.07, z: 0, col: frameCol },
+    { sx: 0.08, sy: 0.26, sz: panelW, x: 0.06, y: 0.13, z: 0, col: frameCol },
+    { sx: 0.09, sy: 0.09, sz: panelW - 0.06, x: 0.06, y: 1.08, z: 0, col: steelCol },
+    { sx: 0.095, sy: 0.048, sz: panelW - 0.12, x: 0.06, y: 1.38, z: 0, col: accentCol },
+    { sx: 0.08, sy: height, sz: 0.08, x: 0.06, y: height * 0.5, z: -panelW * 0.5 + 0.04, col: frameCol },
+    { sx: 0.08, sy: height, sz: 0.08, x: 0.06, y: height * 0.5, z: panelW * 0.5 - 0.04, col: frameCol },
+  ];
+  const mTmp = new THREE.Matrix4();
+  const sTmp = new THREE.Vector3();
+  const pTmp = new THREE.Vector3();
+  const qId = new THREE.Quaternion();
+  const frameGeos = [];
+  for (let i = 0; i < framePartSpecs.length; i++) {
+    const sp = framePartSpecs[i];
+    pTmp.set(sp.x, sp.y, sp.z);
+    sTmp.set(sp.sx, sp.sy, sp.sz);
+    mTmp.compose(pTmp, qId, sTmp);
+    const pg = prepareGeometryForMerge(THREE, shared.unitBoxGeo, mTmp, { bakeColor: sp.col });
+    if (pg) frameGeos.push(pg);
+  }
+  const mergedFrameGeo = harmonizeAndMergeGeometries(THREE, frameGeos, false);
+  for (let i = 0; i < frameGeos.length; i++) frameGeos[i].dispose();
+
+  pTmp.set(0.06, height * 0.5, 0);
+  sTmp.set(0.035, height - 0.26, panelW - 0.12);
+  mTmp.compose(pTmp, qId, sTmp);
+  const paneGeo = prepareGeometryForMerge(THREE, shared.unitBoxGeo, mTmp, { bakeColor: glassTint });
+
+  const doorPanelGeo = harmonizeAndMergeGeometries(THREE, [mergedFrameGeo, paneGeo], true);
+  mergedFrameGeo?.dispose?.();
+  paneGeo?.dispose?.();
+  shared.geosToDispose.push(doorPanelGeo);
+
+  const doorFrameMat = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    vertexColors: true,
+    roughness: 0.36,
+    metalness: 0.52,
+  });
+  shared.matsToDispose.push(doorFrameMat);
+
   const closedLeftZ = -panelW * 0.5;
   const closedRightZ = panelW * 0.5;
-  leftDoor.position.set(0, 0, closedLeftZ);
-  rightDoor.position.set(0, 0, closedRightZ);
-  g.add(leftDoor, rightDoor);
+  const slidingMesh = new THREE.InstancedMesh(doorPanelGeo, [doorFrameMat, glassMat], 2);
+  slidingMesh.name = 'AutomaticSlidingDoors_Instanced';
+  slidingMesh.castShadow = false;
+  slidingMesh.receiveShadow = false;
+  mTmp.makeTranslation(0, 0, closedLeftZ);
+  slidingMesh.setMatrixAt(0, mTmp);
+  mTmp.makeTranslation(0, 0, closedRightZ);
+  slidingMesh.setMatrixAt(1, mTmp);
+  slidingMesh.instanceMatrix.needsUpdate = true;
+  if (typeof slidingMesh.computeBoundingBox === 'function') slidingMesh.computeBoundingBox();
+  if (typeof slidingMesh.computeBoundingSphere === 'function') slidingMesh.computeBoundingSphere();
+  g.add(slidingMesh);
 
   return {
     group: g,
-    leftDoor,
-    rightDoor,
+    slidingMesh,
     closedLeftZ,
     closedRightZ,
     slideTravel: Math.min(panelW * 0.92, sideliteW + 0.2),
@@ -1675,6 +2616,7 @@ function buildSolarCarport(THREE, width, length, shared, tracker) {
   roof.position.set(0, 3.65, 0);
   roof.rotation.z = 0.12;
   roof.castShadow = true;
+  roof.userData.majorShadowCaster = true;
   const trim = new THREE.Mesh(new THREE.BoxGeometry(width + 0.16, 0.22, length + 0.16), shared.darkSteelMat);
   trim.position.set(0, 3.52, 0);
   trim.rotation.z = 0.12;
@@ -1717,7 +2659,6 @@ function buildTruckDieselBay(THREE, profile, shared, tracker, emissiveMats) {
     roughness: 0.18,
   });
   shared.matsToDispose.push(fasciaMat, stripeMat, soffitMat, dieselLedMat);
-  emissiveMats.push({ mat: dieselLedMat, day: 1.12, night: 1.95 });
 
   // Strict non-overlapping vertical stack (ZERO underside Z-fighting!)
   const stripe = new THREE.Mesh(new THREE.BoxGeometry(canW + 0.08, 0.28, canD + 0.08), stripeMat);
@@ -1725,6 +2666,7 @@ function buildTruckDieselBay(THREE, profile, shared, tracker, emissiveMats) {
   const roof = new THREE.Mesh(new THREE.BoxGeometry(canW, 0.8, canD), fasciaMat);
   roof.position.set(0, clearY + 0.28 + 0.4 + 0.008, 0);
   roof.castShadow = true;
+  roof.userData.majorShadowCaster = true;
   const underCeil = new THREE.Mesh(new THREE.PlaneGeometry(canW - 0.6, canD - 0.6), soffitMat);
   underCeil.rotation.x = Math.PI * 0.5;
   underCeil.position.set(0, clearY - 0.04, 0);
@@ -1768,7 +2710,6 @@ function buildTruckDieselBay(THREE, profile, shared, tracker, emissiveMats) {
     roughness: 0.3,
   });
   shared.matsToDispose.push(dSignMat);
-  emissiveMats.push({ mat: dSignMat, day: 0.28, night: 0.95 });
 
   const dSignFrame = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.08, 8.16), shared.darkSteelMat);
   dSignFrame.position.set(canW * 0.5 + 0.07, clearY + 0.64, 0);
@@ -1844,7 +2785,7 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     color: profile.wallColor,
     roughness: 0.86,
   });
-  const extWainscotMat = pbr.createTiledVariant('splitFaceBlock', 5, 1, {
+  const extWainscotMat = pbr.createTiledVariant('concreteCurb', 5, 1, {
     color: profile.wainscotColor || '#565a62',
     roughness: 0.88,
   });
@@ -1853,11 +2794,14 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     roughness: 0.82,
   });
 
-  const intWallTex = createInteriorPanelTexture(THREE, profile.trimColor, tracker);
   const intWallMat = new THREE.MeshStandardMaterial({
-    map: intWallTex,
-    color: intWallTex ? '#eceae4' : '#dedad2',
-    roughness: 0.78,
+    color: '#ede7dc',
+    roughness: 0.82,
+    envMapIntensity: 0.22,
+  });
+  const intWallLowerMat = new THREE.MeshStandardMaterial({
+    color: '#d6cdc0',
+    roughness: 0.82,
     envMapIntensity: 0.22,
   });
   const floorPBR = createCStoreTilePBR(THREE, tracker);
@@ -1871,20 +2815,16 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     metalness: 0.03,
     envMapIntensity: 0.25,
   });
-  const ceilPBR = createAcousticCeilingPBR(THREE, tracker);
   const ceilMat = new THREE.MeshStandardMaterial({
-    map: ceilPBR.map,
-    normalMap: ceilPBR.normalMap,
-    normalScale: new THREE.Vector2(0.35, 0.35),
-    color: ceilPBR.map ? '#e6e5e0' : '#dcdbd6',
+    color: '#e6e5e0',
     roughness: 0.9,
     envMapIntensity: 0.2,
   });
-  const roofMat = pbr.createTiledVariant('asphaltLot', 3, 3, { color: '#6b6f78', roughness: 0.92 });
+  const roofMat = pbr.createTiledVariant('concreteCurb', 3, 3, { color: '#6b6f78', roughness: 0.92 });
   const trimMat = new THREE.MeshStandardMaterial({ color: profile.trimColor, roughness: 0.34, metalness: 0.16 });
   const accentMat = new THREE.MeshStandardMaterial({ color: profile.accentColor, roughness: 0.34, metalness: 0.14 });
   const storefrontGlassMat = shared.clearcoatGlassMat;
-  shared.matsToDispose.push(intWallMat, floorMat, ceilMat, trimMat, accentMat);
+  shared.matsToDispose.push(intWallMat, intWallLowerMat, floorMat, ceilMat, trimMat, accentMat);
 
   // 1. Flush Interior Checkered Terrazzo Floor + Concrete Sidewalk w/ Expansion Curb + Entry Mat
   const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(W - 0.1, 0.05, D - 0.1), floorMat);
@@ -2000,15 +2940,17 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     extUpperBoxes.push({ x: halfW - 1.15, y: totalWallH + 1.2, z: 0, sx: 2.6, sy: 2.45, sz: 7.8 });
   }
 
-  addInstancedBatch(THREE, g, shared.unitBoxGeo, extStuccoMat, extUpperBoxes.slice(0, 4), true, true);
-  addInstancedBatch(THREE, g, shared.unitBoxGeo, extUpperStuccoMat, extUpperBoxes.slice(4), true, true);
-  addInstancedBatch(THREE, g, shared.unitBoxGeo, extWainscotMat, extWainscotBoxes, true, true);
-  addInstancedBatch(THREE, g, shared.unitBoxGeo, extCapSillMat, stoneSillBoxes, true, true);
+  const extWallBatchA = addInstancedBatch(THREE, g, shared.unitBoxGeo, extStuccoMat, extUpperBoxes.slice(0, 4), true, true);
+  const extWallBatchB = addInstancedBatch(THREE, g, shared.unitBoxGeo, extUpperStuccoMat, extUpperBoxes.slice(4), true, true);
+  if (extWallBatchA) extWallBatchA.userData.majorShadowCaster = true;
+  if (extWallBatchB) extWallBatchB.userData.majorShadowCaster = true;
+  addInstancedBatch(THREE, g, shared.unitBoxGeo, extWainscotMat, extWainscotBoxes, false, true);
+  addInstancedBatch(THREE, g, shared.unitBoxGeo, extCapSillMat, stoneSillBoxes, false, true);
   addInstancedBatch(THREE, g, shared.unitBoxGeo, storefrontGlassMat, glassBoxes);
   addInstancedBatch(THREE, g, shared.unitBoxGeo, shared.darkSteelMat, mullionBoxes);
   addInstancedBatch(THREE, g, shared.unitBoxGeo, shared.stainlessMat, downspoutTs);
 
-  // Crisp Interior Gypsum Wall Paneling + 3D Chair-Rail Molding & Baseboard Trim
+  // Crisp Interior Gypsum Wall Paneling + 3D Chair-Rail Wainscot, Brand Accent Stripe & Baseboard Trim
   const backWallInt = new THREE.Mesh(new THREE.PlaneGeometry(D - 0.4, H), intWallMat);
   backWallInt.position.set(-halfW + wallT + 0.045, H * 0.5, 0);
   backWallInt.rotation.y = Math.PI * 0.5;
@@ -2019,11 +2961,19 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
   southInt.rotation.y = Math.PI;
   g.add(backWallInt, northInt, southInt);
 
+  addInstancedBatch(THREE, g, shared.unitBoxGeo, intWallLowerMat, [
+    { x: 0, y: floorY + 0.62, z: -halfD + wallT + 0.058, sx: W - 0.6, sy: 1.24, sz: 0.025 },
+    { x: 0, y: floorY + 0.62, z: halfD - wallT - 0.058, sx: W - 0.6, sy: 1.24, sz: 0.025 },
+  ]);
+  addInstancedBatch(THREE, g, shared.unitBoxGeo, trimMat, [
+    { x: 0, y: H - 0.72, z: -halfD + wallT + 0.062, sx: W - 0.65, sy: 0.14, sz: 0.03 },
+    { x: 0, y: H - 0.72, z: halfD - wallT - 0.062, sx: W - 0.65, sy: 0.14, sz: 0.03 },
+  ]);
   addInstancedBatch(THREE, g, shared.unitBoxGeo, shared.darkSteelMat, [
-    { x: 0, y: floorY + 0.08, z: -halfD + wallT + 0.07, sx: W - 0.7, sy: 0.16, sz: 0.05 },
-    { x: 0, y: floorY + 0.08, z: halfD - wallT - 0.07, sx: W - 0.7, sy: 0.16, sz: 0.05 },
-    { x: 0, y: H - 0.12, z: -halfD + wallT + 0.07, sx: W - 0.7, sy: 0.12, sz: 0.08 },
-    { x: 0, y: H - 0.12, z: halfD - wallT - 0.07, sx: W - 0.7, sy: 0.12, sz: 0.08 },
+    { x: 0, y: floorY + 0.08, z: -halfD + wallT + 0.075, sx: W - 0.7, sy: 0.16, sz: 0.05 },
+    { x: 0, y: floorY + 0.08, z: halfD - wallT - 0.075, sx: W - 0.7, sy: 0.16, sz: 0.05 },
+    { x: 0, y: H - 0.12, z: -halfD + wallT + 0.075, sx: W - 0.7, sy: 0.12, sz: 0.08 },
+    { x: 0, y: H - 0.12, z: halfD - wallT - 0.075, sx: W - 0.7, sy: 0.12, sz: 0.08 },
   ]);
 
   // Automatic Sliding Glass Double Doors
@@ -2034,6 +2984,9 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
   );
   sliding.group.position.set(halfW - wallT * 0.5, 0, 0);
   g.add(sliding.group);
+  if (ctx.excludeSet && sliding.slidingMesh) {
+    ctx.excludeSet.add(sliding.slidingMesh);
+  }
 
   // Shaded Cantilevered Front Entry Awning w/ Steel Tie-Rods, Soffit LEDs & Stepped Roof Parapet Coping Caps!
   const trimBoxes = [
@@ -2092,7 +3045,6 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     envMapIntensity: 0.25,
   });
   shared.matsToDispose.push(trofferMat);
-  emissiveMats.push({ mat: trofferMat, day: 0.92, night: 1.15 });
 
   const trofferFrameTs = [];
   const trofferGlowTs = [];
@@ -2154,7 +3106,6 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     emissiveIntensity: 0.36,
   });
   shared.matsToDispose.push(extSignMat);
-  emissiveMats.push({ mat: extSignMat, day: 0.28, night: 1.05 });
 
   const extSignY = profile.brand === 'loves' ? totalWallH + 1.08 : H + 0.72;
   const extSignCab = new THREE.Mesh(new THREE.BoxGeometry(0.22, extSignH + 0.16, extSignW + 0.16), shared.darkSteelMat);
@@ -2193,7 +3144,6 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
         roughness: 0.26,
       });
       shared.matsToDispose.push(badgeMat);
-      emissiveMats.push({ mat: badgeMat, day: 0.28, night: 0.98 });
 
       const bz = idx === 0 ? halfD - 3.0 : -halfD + 3.0;
       const bCab = new THREE.Mesh(new THREE.BoxGeometry(0.16, bh + 0.12, bw + 0.12), shared.darkSteelMat);
@@ -2239,7 +3189,6 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     envMapIntensity: 0.25,
   });
   shared.matsToDispose.push(coolerShellMat, coolerBackGlowMat);
-  emissiveMats.push({ mat: coolerBackGlowMat, day: 0.62, night: 1.05 });
 
   // Deep recessed cooler cabinet (top, bottom, ends, backlit rear interior wall!)
   const coolerTop = new THREE.Mesh(new THREE.BoxGeometry(coolerDepth, 0.26, coolerLen), coolerShellMat);
@@ -2343,7 +3292,6 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     roughness: 0.25,
   });
   shared.matsToDispose.push(coolerHeaderMat);
-  emissiveMats.push({ mat: coolerHeaderMat, day: 0.52, night: 0.98 });
 
   const coolerHeaderValance = new THREE.Mesh(
     new THREE.BoxGeometry(0.14, coolerHeaderH + 0.1, coolerLen),
@@ -2428,19 +3376,7 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     { x: checkX - 0.5, y: floorY + 0.32, z: checkZ + 0.62, sx: 3.2, sy: 0.04, sz: 0.18 },
   ]);
 
-  const dynCheckScreen = createDynamicCheckoutScreenTex(THREE, profile, tracker);
-  const regScreenMat = new THREE.MeshStandardMaterial({
-    map: dynCheckScreen.tex,
-    color: dynCheckScreen.tex ? '#ffffff' : '#38bdf8',
-    emissive: new THREE.Color('#ffffff'),
-    emissiveMap: dynCheckScreen.tex || null,
-    emissiveIntensity: 0.78,
-    roughness: 0.2,
-  });
-  shared.matsToDispose.push(regScreenMat);
-  checkoutScreens.push({ stationId: profile.id, profile, redraw: dynCheckScreen.redraw });
-
-  // Detailed POS register housings + cash drawers + angled 2:1 customer displays (0.48 x 0.24)
+  // Detailed POS register housings + cash drawers + angled 2:1 customer displays (merged w/ station dynamic LCD!)
   addInstancedBatch(THREE, g, shared.unitBoxGeo, shared.darkSteelMat, [
     { x: checkX - 1.45, y: floorY + 1.08, z: checkZ - 0.08, sx: 0.48, sy: 0.1, sz: 0.42 },
     { x: checkX, y: floorY + 1.08, z: checkZ - 0.08, sx: 0.48, sy: 0.1, sz: 0.42 },
@@ -2450,14 +3386,15 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     { x: checkX + 1.35, y: floorY + 1.28, z: checkZ - 0.1, sx: 0.52, sy: 0.3, sz: 0.26 },
     { x: checkX + 2.12, y: floorY + 1.28, z: checkZ + 0.22, sx: 0.52, sy: 0.46, sz: 0.28 },
   ]);
-  addInstancedBatch(THREE, g, shared.unitPlaneGeo, regScreenMat, [
-    { x: checkX - 1.45, y: floorY + 1.28, z: checkZ + 0.05, sx: 0.48, sy: 0.24, sz: 1 },
-    { x: checkX, y: floorY + 1.28, z: checkZ + 0.05, sx: 0.48, sy: 0.24, sz: 1 },
-    { x: checkX + 1.35, y: floorY + 1.28, z: checkZ + 0.05, sx: 0.48, sy: 0.24, sz: 1 },
-  ]);
-  const scannerGlow = new THREE.Mesh(new THREE.PlaneGeometry(0.48, 0.24), regScreenMat);
-  scannerGlow.position.set(checkX + 2.12, floorY + 1.34, checkZ + 0.39);
-  g.add(scannerGlow);
+  if (Array.isArray(ctx.checkoutScreenTransforms)) {
+    ctx.checkoutScreenTransforms.push(
+      { x: storeCenterX + checkX - 1.45, y: floorY + 1.28, z: checkZ + 0.05, sx: 0.48, sy: 0.24, sz: 1 },
+      { x: storeCenterX + checkX, y: floorY + 1.28, z: checkZ + 0.05, sx: 0.48, sy: 0.24, sz: 1 },
+      { x: storeCenterX + checkX + 1.35, y: floorY + 1.28, z: checkZ + 0.05, sx: 0.48, sy: 0.24, sz: 1 },
+      { x: storeCenterX + checkX + 2.12, y: floorY + 1.34, z: checkZ + 0.39, sx: 0.48, sy: 0.24, sz: 1 }
+    );
+  }
+  const scannerGlow = null;
 
   // (C) Coffee Brewers + Soda Fountain + Stacked Cups + Glowing Amber Hot Roller Grill + Subtle Coffee Steam!
   const rollerX = bevX + 1.95;
@@ -2491,22 +3428,29 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     [0, 1, 2, 3, 4].map((r) => ({ x: rollerX, y: floorY + 1.26, z: bevZ - 0.26 + r * 0.1, rz: Math.PI * 0.5 }))
   );
 
-  // Subtle Rising Coffee Steam Wisps above the 3 Arabica brewers (animated zero-GC in update!)
+  // Subtle Rising Coffee Steam Wisps above the 3 Arabica brewers (1 single InstancedMesh — zero GC in update!)
   if (shared.steamMat) {
+    const steamInst = new THREE.InstancedMesh(shared.steamGeo, shared.steamMat, 6);
+    steamInst.name = `CoffeeSteamWisps_${profile.id}`;
+    const dummy = new THREE.Object3D();
+    const wispEntries = [];
     for (let s = 0; s < 6; s++) {
-      const wisp = new THREE.Mesh(shared.steamGeo, shared.steamMat);
       const bx = bevX - 2.05 + (s % 3) * 0.8;
       const baseY = floorY + 1.48;
-      wisp.position.set(bx, baseY, bevZ + 0.22);
-      g.add(wisp);
-      steamWisps.push({
-        mesh: wisp,
-        baseX: bx,
-        baseY,
-        baseZ: bevZ + 0.22,
-        phase: s * 1.15,
-      });
+      const bz = bevZ + 0.22;
+      dummy.position.set(bx, baseY, bz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(0.6, 0.6, 1);
+      dummy.updateMatrix();
+      steamInst.setMatrixAt(s, dummy.matrix);
+      wispEntries.push({ baseX: bx, baseY, baseZ: bz, phase: s * 1.15 });
     }
+    steamInst.instanceMatrix.needsUpdate = true;
+    if (typeof steamInst.computeBoundingBox === 'function') steamInst.computeBoundingBox();
+    if (typeof steamInst.computeBoundingSphere === 'function') steamInst.computeBoundingSphere();
+    g.add(steamInst);
+    if (ctx.excludeSet) ctx.excludeSet.add(steamInst);
+    steamWisps.push({ stationId: profile.id, inst: steamInst, entries: wispEntries });
   }
 
   const fountainBody = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.96, 0.7), shared.darkSteelMat);
@@ -2777,7 +3721,6 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
         roughness: 0.22,
       });
       shared.matsToDispose.push(menuMat);
-      emissiveMats.push({ mat: menuMat, day: 0.6, night: 1.12 });
 
       const menuBezel = new THREE.Mesh(new THREE.BoxGeometry(menuW + 0.12, menuH + 0.12, 0.08), shared.darkSteelMat);
       menuBezel.position.set(fx, 2.94, halfD - wallT - 0.08);
@@ -2891,8 +3834,7 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
   slidingDoors.push({
     stationId: profile.id,
     worldPos: doorWorldPos,
-    leftDoor: sliding.leftDoor,
-    rightDoor: sliding.rightDoor,
+    slidingMesh: sliding.slidingMesh,
     closedLeftZ: sliding.closedLeftZ,
     closedRightZ: sliding.closedRightZ,
     slideTravel: sliding.slideTravel,
@@ -3029,7 +3971,7 @@ function buildCostcoWarehouseBuilding(THREE, profile, storeCenterX, stationGroup
     ? pbr.createTiledVariant('stuccoDesert', 6, 2, { color: profile.wallColor, roughness: 0.86 })
     : pbr.createTiledVariant('concreteGarage', 6, 2, { color: profile.wallColor, roughness: 0.82 });
   const wainscotMat = isPalmDesert
-    ? pbr.createTiledVariant('splitFaceBlock', 8, 1, { color: '#d6c4aa', roughness: 0.88 })
+    ? pbr.createTiledVariant('concreteCurb', 8, 1, { color: '#d6c4aa', roughness: 0.88 })
     : pbr.createTiledVariant('concreteCurb', 8, 1, { color: '#c4c1b9', roughness: 0.86 });
   const trimRedMat = new THREE.MeshStandardMaterial({ color: profile.trimColor, roughness: 0.36, metalness: 0.14 });
   const trimBlueMat = new THREE.MeshStandardMaterial({ color: profile.accentColor, roughness: 0.36, metalness: 0.16 });
@@ -3040,12 +3982,12 @@ function buildCostcoWarehouseBuilding(THREE, profile, storeCenterX, stationGroup
     roughness: 0.18,
   });
   shared.matsToDispose.push(trimRedMat, trimBlueMat, vestLedMat);
-  emissiveMats.push({ mat: vestLedMat, day: 1.35, night: 2.2 });
 
   const mainBody = new THREE.Mesh(new THREE.BoxGeometry(W, H, D), wallMat);
   mainBody.position.set(0, H * 0.5, 0);
   mainBody.castShadow = true;
   mainBody.receiveShadow = true;
+  mainBody.userData.majorShadowCaster = true;
   g.add(mainBody);
 
   // Deep 3D Architectural Relief: Split-Face / Precast Concrete Wainscot Band + Vertical Tilt-Up Pilasters + Horizontal Reveal Ribbing!
@@ -3057,8 +3999,9 @@ function buildCostcoWarehouseBuilding(THREE, profile, storeCenterX, stationGroup
     pilasterTs.push({ x: halfW + 0.12, y: H * 0.5, z: pz, sx: 0.32, sy: H + 0.12, sz: 0.68 });
     pilasterTs.push({ x: -halfW - 0.12, y: H * 0.5, z: pz, sx: 0.32, sy: H + 0.12, sz: 0.68 });
   }
-  addInstancedBatch(THREE, g, shared.unitBoxGeo, wainscotMat, basePlinthTs, true, true);
-  addInstancedBatch(THREE, g, shared.unitBoxGeo, wallMat, pilasterTs, true, true);
+  addInstancedBatch(THREE, g, shared.unitBoxGeo, wainscotMat, basePlinthTs, false, true);
+  const pilasterBatch = addInstancedBatch(THREE, g, shared.unitBoxGeo, wallMat, pilasterTs, true, true);
+  if (pilasterBatch) pilasterBatch.userData.majorShadowCaster = true;
 
   // Horizontal reveal molding & dark coping cap along roof parapet + Rooftop HVAC Units
   addInstancedBatch(THREE, g, shared.unitBoxGeo, shared.darkSteelMat, [
@@ -3127,7 +4070,6 @@ function buildCostcoWarehouseBuilding(THREE, profile, storeCenterX, stationGroup
     emissiveIntensity: 0.28,
   });
   shared.matsToDispose.push(signMat);
-  emissiveMats.push({ mat: signMat, day: 0.24, night: 0.94 });
 
   const signCab = new THREE.Mesh(new THREE.BoxGeometry(0.24, mainSignH + 0.22, mainSignW + 0.22), shared.darkSteelMat);
   signCab.position.set(halfW + 0.16, H - 3.0, 0);
@@ -3214,7 +4156,6 @@ function buildCostcoWarehouseBuilding(THREE, profile, storeCenterX, stationGroup
     roughness: 0.25,
   });
   shared.matsToDispose.push(fcPanelMat, fcAwningMat);
-  emissiveMats.push({ mat: fcPanelMat, day: 0.3, night: 0.95 }, { mat: fcAwningMat, day: 0.3, night: 0.95 });
 
   const fcCab = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.34, 6.76), shared.darkSteelMat);
   fcCab.position.set(halfW + 0.14, 1.65, 0);
@@ -3335,8 +4276,116 @@ function buildCostcoWarehouseBuilding(THREE, profile, storeCenterX, stationGroup
 // -----------------------------------------------------------------------------
 // 9. COMPLETE SINGLE STATION ASSEMBLER (Mounted 100% Flush on 64m x 74m Pad!)
 // -----------------------------------------------------------------------------
+function createLivePumpRig(THREE, profile, nozzleMat, shared, tracker) {
+  const rigGroup = new THREE.Group();
+  rigGroup.name = `LivePumpRig_${profile.id}`;
+  rigGroup.visible = false;
+
+  const dyn = createDynamicPumpTexture(THREE, profile, 1, tracker);
+  if (dyn.tex) {
+    dyn.tex.userData = { ...(dyn.tex.userData || {}), isDynamic: true };
+  }
+  const faceMat = new THREE.MeshStandardMaterial({
+    map: dyn.tex,
+    color: dyn.tex ? '#ffffff' : '#1e293b',
+    roughness: 0.24,
+    metalness: 0.08,
+    emissive: new THREE.Color('#ffffff'),
+    emissiveMap: dyn.tex || null,
+    emissiveIntensity: dyn.tex ? 0.42 : 0,
+  });
+  shared.matsToDispose.push(faceMat);
+
+  // Merge both live LCD faces (+0.416 and -0.416, 4mm proud of idle ±0.412 to guarantee ZERO z-fighting!) into 1 Mesh
+  const mR = new THREE.Matrix4().makeRotationY(Math.PI * 0.5).setPosition(0.416, 1.42, 0);
+  const mL = new THREE.Matrix4().makeRotationY(-Math.PI * 0.5).setPosition(-0.416, 1.42, 0);
+  const gR = prepareGeometryForMerge(THREE, shared.pumpFaceGeo, mR);
+  const gL = prepareGeometryForMerge(THREE, shared.pumpFaceGeo, mL);
+  const liveFacesGeo = harmonizeAndMergeGeometries(THREE, [gR, gL], false);
+  gR?.dispose?.();
+  gL?.dispose?.();
+  shared.geosToDispose.push(liveFacesGeo);
+
+  const liveFacesMesh = new THREE.Mesh(liveFacesGeo, faceMat);
+  liveFacesMesh.name = `LivePumpFaces_${profile.id}`;
+  liveFacesMesh.castShadow = false;
+  liveFacesMesh.receiveShadow = false;
+
+  // Merge handle + brand accent band + stainless spout into 1 single vertex-colored nozzle Mesh
+  const mHandle = new THREE.Matrix4();
+  const mBand = new THREE.Matrix4().makeTranslation(0, 0.02, -0.01);
+  const mSpout = new THREE.Matrix4().makeRotationX(Math.PI * 0.35).setPosition(0, 0.14, 0.08);
+  const gHandle = prepareGeometryForMerge(THREE, shared.nozzleGeo, mHandle, {
+    bakeColor: new THREE.Color('#18181b'),
+  });
+  const gBand = prepareGeometryForMerge(THREE, shared.nozzleAccentGeo, mBand, {
+    bakeColor: (nozzleMat?.color || new THREE.Color('#eab308')).clone(),
+  });
+  const gSpout = prepareGeometryForMerge(THREE, shared.nozzleSpoutGeo, mSpout, {
+    bakeColor: new THREE.Color('#dde3ea'),
+  });
+  const mergedNozzleGeo = harmonizeAndMergeGeometries(THREE, [gHandle, gBand, gSpout], false);
+  gHandle?.dispose?.();
+  gBand?.dispose?.();
+  gSpout?.dispose?.();
+  shared.geosToDispose.push(mergedNozzleGeo);
+
+  const activeNozzle = new THREE.Mesh(mergedNozzleGeo, shared.liveNozzleMat);
+  activeNozzle.name = `LiveNozzle_${profile.id}`;
+  const holsterLocalPos = new THREE.Vector3(0, 1.36, 0.63);
+  const hoseAnchorLocal = new THREE.Vector3(0, 2.5, 0.2);
+  activeNozzle.position.copy(holsterLocalPos);
+  activeNozzle.rotation.set(0.32, 0, 0);
+
+  const dynamicHoseGeo = createDynamicHoseGeometry(THREE);
+  shared.geosToDispose.push(dynamicHoseGeo);
+  const dynamicHoseMesh = new THREE.Mesh(dynamicHoseGeo, shared.blackRubberMat);
+  dynamicHoseMesh.name = `LiveHose_${profile.id}`;
+  dynamicHoseMesh.frustumCulled = false;
+  updateDynamicHoseGeometry(
+    THREE,
+    dynamicHoseGeo,
+    hoseAnchorLocal,
+    new THREE.Vector3(0, 1.94, 0.8),
+    new THREE.Vector3(0, 0.96, 0.86),
+    holsterLocalPos,
+    0.024
+  );
+
+  rigGroup.add(liveFacesMesh, activeNozzle, dynamicHoseMesh);
+
+  return {
+    group: rigGroup,
+    liveFacesMesh,
+    faceMat,
+    dynamicPump: dyn,
+    activeNozzle,
+    dynamicHoseGeo,
+    dynamicHoseMesh,
+    holsterLocalPos,
+    hoseAnchorLocal,
+    targetNozzleLocal: new THREE.Vector3(2.05, 1.08, 0.12),
+    activePumpBay: null,
+    hoseProgress: 0,
+    hoseTarget: 0,
+    pumping: false,
+    externalDriven: false,
+    done: false,
+    doneDisplayTimer: 0,
+    clunkTimer: 0,
+    e15FlashTimer: 0,
+    gallons: 0,
+    dollars: 0,
+    unitPrice: profile.priceNum,
+    targetGallons: profile.id === 'quartzsite' ? 32.0 : 11.0,
+    appActive: false,
+    lastRedrawTime: 0,
+  };
+}
+
 function buildCompleteStation(THREE, pad, ctx) {
   const profile = resolveStationProfile(pad);
+  const stationKey = pad.id || profile.id;
   const {
     shared,
     tracker,
@@ -3344,13 +4393,12 @@ function buildCompleteStation(THREE, pad, ctx) {
     pitStopZones,
     interactables,
     interactiveMeshes,
-    emissiveMats,
-    animatedPumps,
-    stallLights,
+    sharedGeoSet,
   } = ctx;
 
   const stationGroup = new THREE.Group();
   stationGroup.name = `WalkableStation_${profile.id}`;
+  stationGroup.userData.stationId = stationKey;
 
   const px = Number.isFinite(pad.x) ? pad.x : 0;
   const py = Number.isFinite(pad.y) ? pad.y : 0;
@@ -3363,12 +4411,30 @@ function buildCompleteStation(THREE, pad, ctx) {
   const canopyX = 14.0;
   const storeX = profile.brand === 'costco' ? -20.0 : -15.0;
 
-  // Per-station RectAreaLight bucket so update(dt, playerPos) proximity-gates them cleanly!
+  // Per-station registries so hidden (> 360m) stations skip ALL animations & light work cleanly!
+  const excludeSet = new Set();
   const stationRectLights = [];
-  const stationCtx = { ...ctx, rectLights: stationRectLights };
+  const stationPointLights = [];
+  const stationSlidingDoors = [];
+  const stationSteamWisps = [];
+  const stationEmissiveMats = [];
+  const stationStallLights = [];
+  const checkoutScreenTransforms = [];
+  const stationInteractiveMeshes = [];
 
-  // Rich Normal/Roughness-Mapped Asphalt Forecourt Pad Inlay + Concrete Fuel Apron under Canopy!
-  // Raised cleanly by +0.012m / +0.018m above y=0.00 pad so RectAreaLights cast wet/oil specular highlights with ZERO Z-fighting!
+  const stationCtx = {
+    ...ctx,
+    excludeSet,
+    rectLights: stationRectLights,
+    pointLights: stationPointLights,
+    slidingDoors: stationSlidingDoors,
+    steamWisps: stationSteamWisps,
+    emissiveMats: stationEmissiveMats,
+    checkoutScreenTransforms,
+    interactiveMeshes: stationInteractiveMeshes,
+  };
+
+  // Commercial Concrete Fuel Apron Pad under Canopy (raised +0.014m cleanly above y=0.00 pad!)
   const apronSlab = new THREE.Mesh(
     new THREE.PlaneGeometry(profile.canopyW + 3.2, profile.canopyD + 4.4),
     shared.apronAsphaltMat
@@ -3413,8 +4479,6 @@ function buildCompleteStation(THREE, pad, ctx) {
     color: profile.fasciaStripe,
     roughness: 0.32,
     metalness: 0.16,
-    emissive: new THREE.Color(profile.fasciaStripe),
-    emissiveIntensity: 0.32,
   });
   const fasciaMat = new THREE.MeshStandardMaterial({ color: profile.fasciaBg, roughness: 0.34, metalness: 0.14 });
   const topBandMat = new THREE.MeshStandardMaterial({ color: profile.fasciaTop, roughness: 0.34, metalness: 0.18 });
@@ -3426,18 +4490,19 @@ function buildCompleteStation(THREE, pad, ctx) {
     roughness: 0.18,
   });
   shared.matsToDispose.push(stripeMat, fasciaMat, topBandMat, soffitDeckMat, canopyLedMat);
-  emissiveMats.push({ mat: stripeMat, day: 0.24, night: 0.85 });
-  emissiveMats.push({ mat: canopyLedMat, day: 1.15, night: 2.15 });
 
   // Multi-tiered architectural canopy fascia w/ metal coping lip & clean painted soffit
   const bandBot = new THREE.Mesh(new THREE.BoxGeometry(canW, lowerH, canD), stripeMat);
   bandBot.position.set(canopyX, clearY + lowerH * 0.5, 0);
   bandBot.castShadow = true;
+  bandBot.userData.majorShadowCaster = true;
   const bandMid = new THREE.Mesh(new THREE.BoxGeometry(canW, midH, canD), fasciaMat);
   bandMid.position.set(canopyX, clearY + lowerH + midH * 0.5 + 0.008, 0);
   bandMid.castShadow = true;
+  bandMid.userData.majorShadowCaster = true;
   const bandTop = new THREE.Mesh(new THREE.BoxGeometry(canW + 0.12, topH, canD + 0.12), topBandMat);
   bandTop.position.set(canopyX, clearY + lowerH + midH + topH * 0.5 + 0.016, 0);
+  bandTop.userData.majorShadowCaster = true;
   const canopyCoping = new THREE.Mesh(new THREE.BoxGeometry(canW + 0.22, 0.09, canD + 0.22), shared.darkSteelMat);
   canopyCoping.position.set(canopyX, clearY + lowerH + midH + topH + 0.065, 0);
   const canopyCeil = new THREE.Mesh(new THREE.PlaneGeometry(canW - 0.6, canD - 0.6), soffitDeckMat);
@@ -3458,7 +4523,7 @@ function buildCompleteStation(THREE, pad, ctx) {
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.darkSteelMat, ledBoxTs);
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, canopyLedMat, ledPanelTs);
 
-  // 2 Wide Real LTC RectAreaLight Canopy Downlights casting glowing light pools onto the asphalt & F-150 paint!
+  // 2 Wide Real LTC RectAreaLight Canopy Downlights casting glowing light pools onto the apron & F-150 paint!
   if (typeof THREE.RectAreaLight === 'function') {
     for (const lz of [-canD * 0.23, canD * 0.23]) {
       const canopyRect = new THREE.RectAreaLight('#fff7e8', 2.0, canW * 0.72, canD * 0.36);
@@ -3469,8 +4534,7 @@ function buildCompleteStation(THREE, pad, ctx) {
     }
   }
 
-  // Aspect-Matched Zero-Clip Canopy Fascia Plaques (ZERO 3.78x horizontal stretch!)
-  // Side plaques: 9.6m x 1.2m (8:1); End plaques: 8.0m x 1.2m (6.67:1) mounted cleanly inside 3D bezel frames!
+  // Aspect-Matched Zero-Clip Canopy Fascia Plaques (ZERO horizontal stretch!)
   const sideSignW = 9.6;
   const endSignW = 8.0;
   const signH = 1.2;
@@ -3496,12 +4560,7 @@ function buildCompleteStation(THREE, pad, ctx) {
     emissiveIntensity: 0.36,
   });
   shared.matsToDispose.push(sideFasciaMat, endFasciaMat);
-  emissiveMats.push(
-    { mat: sideFasciaMat, day: 0.28, night: 1.05 },
-    { mat: endFasciaMat, day: 0.28, night: 1.05 }
-  );
 
-  // 3D sign backing boxes + crisp flush sign faces (+0.16m clear of top overhang!)
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.darkSteelMat, [
     { x: canopyX + canW * 0.5 + 0.08, y: signY, z: 0, sx: 0.14, sy: signH + 0.08, sz: sideSignW + 0.14 },
     { x: canopyX - canW * 0.5 - 0.08, y: signY, z: 0, sx: 0.14, sy: signH + 0.08, sz: sideSignW + 0.14 },
@@ -3517,7 +4576,7 @@ function buildCompleteStation(THREE, pad, ctx) {
     { x: canopyX, y: signY, z: canD * 0.5 + 0.17, ry: 0, sx: endSignW, sy: signH, sz: 1 },
   ]);
 
-  // --- B. INSTANCED FUEL ISLANDS, COLUMNS, DOMED BOLLARDS & DETAILED 3D DISPENSERS ---
+  // --- B. ALL FUEL DISPENSERS INTERACTIVE + 1 SHARED REUSABLE livePumpRig PER STATION ---
   const islandLen = canD - 5.2;
   const islandW = 1.48;
   const islandH = 0.22;
@@ -3527,18 +4586,6 @@ function buildCompleteStation(THREE, pad, ctx) {
   const pumpUpperMat = isCostco ? shared.costcoPumpMat : isE15 ? shared.pilotPumpMat : shared.lovesPumpMat;
   const pumpHoodMat = isCostco ? shared.costcoBlueMat : isE15 ? shared.pilotRedMat : shared.lovesYellowMat;
   const nozzleMat = isE15 ? shared.e15BlueNozzleMat : isCostco ? shared.blackRubberMat : shared.yellowNozzleMat;
-
-  // Shared outer dispenser face texture (zero-clip 1024x1536!) & widened zero-clip Pump Topper!
-  const sharedOuterPumpDyn = createDynamicPumpTexture(THREE, profile, 0, tracker);
-  const sharedOuterFaceMat = new THREE.MeshStandardMaterial({
-    map: sharedOuterPumpDyn.tex,
-    color: sharedOuterPumpDyn.tex ? '#ffffff' : '#1e293b',
-    roughness: 0.24,
-    metalness: 0.08,
-    emissive: new THREE.Color('#ffffff'),
-    emissiveMap: sharedOuterPumpDyn.tex || null,
-    emissiveIntensity: sharedOuterPumpDyn.tex ? 0.36 : 0,
-  });
 
   // ZERO-CLIP WIDENED PUMP TOPPER (1.06m x 0.40m = 2.65:1 on 1024x384 high-res canvas, >=10% side margins!)
   const sharedTopperTex = createPumpScreenTexture(THREE, {
@@ -3564,8 +4611,7 @@ function buildCompleteStation(THREE, pad, ctx) {
     emissiveMap: sharedTopperTex || null,
     emissiveIntensity: 0.36,
   });
-  shared.matsToDispose.push(sharedOuterFaceMat, sharedTopperMat);
-  emissiveMats.push({ mat: sharedTopperMat, day: 0.3, night: 0.96 });
+  shared.matsToDispose.push(sharedTopperMat);
 
   const islandTs = [];
   const islandCurbTs = [];
@@ -3581,7 +4627,7 @@ function buildCompleteStation(THREE, pad, ctx) {
   const squeegeeTs = [];
   const squeegeeHandleTs = [];
 
-  // Detailed 3D Fuel Dispenser instanced batches
+  // Detailed 3D Fuel Dispenser instanced batches (merged statically after build!)
   const pumpBaseTs = [];
   const pumpUpperTs = [];
   const pumpValanceTs = [];
@@ -3598,12 +4644,14 @@ function buildCompleteStation(THREE, pad, ctx) {
   const staticNozzleTs = [];
   const staticHosePosTs = [];
   const staticHoseNegTs = [];
-  const outerFaceTs = [];
+  const idleFaceTransforms = [];
   const topperFrameTs = [];
   const topperFaceTs = [];
   const stallOpenTs = [];
   const stallOccTs = [];
 
+  // Registry of EVERY SINGLE fuel dispenser bay at this station!
+  const pumps = [];
   let pumpCounter = 1;
   const islandXs = profile.islandXs || [9.0, 18.2];
 
@@ -3653,28 +4701,23 @@ function buildCompleteStation(THREE, pad, ctx) {
     for (let pi = 0; pi < pumpZs.length; pi++) {
       const pzLocal = pumpZs[pi];
       const pyBase = islandH;
-      const isHeroPump = pi === 1 || pi === 2;
 
-      // Multi-part 3D Fuel Dispenser Silhouette (Valances, Recessed Display Frame, Tactile Octane Buttons, Card Reader Bezel, Under-Hood LED, Wide Topper Frame!)
+      // Multi-part 3D Fuel Dispenser Silhouette (ALL 8 dispensers identical full detail!)
       pumpBaseTs.push({ x: ix, y: pyBase + 0.48, z: pzLocal });
       pumpUpperTs.push({ x: ix, y: pyBase + 1.48, z: pzLocal });
-      // Side valance structural columns framing the recessed LCD faceplate
       pumpValanceTs.push(
         { x: ix, y: pyBase + 1.48, z: pzLocal - 0.53, sx: 0.82, sy: 1.38, sz: 0.1 },
         { x: ix, y: pyBase + 1.48, z: pzLocal + 0.53, sx: 0.82, sy: 1.38, sz: 0.1 }
       );
-      // Recessed anodized LCD/faceplate frame surround on +X and -X sides
       pumpBezelTs.push(
         { x: ix + 0.37, y: pyBase + 1.42, z: pzLocal, sx: 0.07, sy: 1.38, sz: 0.94 },
         { x: ix - 0.37, y: pyBase + 1.42, z: pzLocal, sx: 0.07, sy: 1.38, sz: 0.94 }
       );
-      // Sculpted Upper Canopy Hood + Glowing Under-Hood Downlight Strip
       pumpHoodTs.push({ x: ix, y: pyBase + 2.26, z: pzLocal });
       pumpLedStripTs.push(
         { x: ix + 0.41, y: pyBase + 2.1, z: pzLocal, sx: 0.05, sy: 0.04, sz: 0.88 },
         { x: ix - 0.41, y: pyBase + 2.1, z: pzLocal, sx: 0.05, sy: 0.04, sz: 0.88 }
       );
-      // 3D Protruding Card Reader Bezel + Glowing Green NFC Tap Indicator + Tactile Backlit Grade Buttons on BOTH faces!
       for (const fSign of [-1, 1]) {
         const fx = ix + fSign * 0.418;
         pumpCardBezelTs.push({ x: fx, y: pyBase + 1.35, z: pzLocal - fSign * 0.21, sx: 0.035, sy: 0.16, sz: 0.2 });
@@ -3691,140 +4734,98 @@ function buildCompleteStation(THREE, pad, ctx) {
 
       pumpMastTs.push({ x: ix, y: pyBase + 2.6, z: pzLocal });
       holsterTs.push({ x: ix, y: pyBase + 1.38, z: pzLocal - 0.58 }, { x: ix, y: pyBase + 1.38, z: pzLocal + 0.58 });
-      staticNozzleTs.push({ x: ix, y: pyBase + 1.36, z: pzLocal - 0.63, rx: -0.32 });
+      staticNozzleTs.push(
+        { x: ix, y: pyBase + 1.36, z: pzLocal - 0.63, rx: -0.32 },
+        { x: ix, y: pyBase + 1.36, z: pzLocal + 0.63, rx: 0.32 }
+      );
       staticHoseNegTs.push({ x: ix, y: pyBase, z: pzLocal });
+      staticHosePosTs.push({ x: ix, y: pyBase, z: pzLocal });
 
-      // Widened 3D Aluminum Topper Frame (1.12m wide) + Clean Flush Front & Back Zero-Clip Sign Planes!
+      // ALL 8 pumps render idle LCD faces on both +X and -X sides (livePumpRig overlays at ±0.416 when active!)
+      idleFaceTransforms.push(
+        { x: ix + 0.412, y: pyBase + 1.42, z: pzLocal, ry: Math.PI * 0.5 },
+        { x: ix - 0.412, y: pyBase + 1.42, z: pzLocal, ry: -Math.PI * 0.5 }
+      );
+
+      // Widened 3D Aluminum Topper Frame + Front & Back Zero-Clip Sign Planes!
       topperFrameTs.push({ x: ix, y: pyBase + 2.68, z: pzLocal });
       topperFaceTs.push(
         { x: ix + 0.075, y: pyBase + 2.68, z: pzLocal, ry: Math.PI * 0.5, sx: 1.06, sy: 0.4, sz: 1 },
         { x: ix - 0.075, y: pyBase + 2.68, z: pzLocal, ry: -Math.PI * 0.5, sx: 1.06, sy: 0.4, sz: 1 }
       );
 
-      if (isHeroPump) {
-        const pumpGroup = new THREE.Group();
-        pumpGroup.position.set(ix, pyBase, pzLocal);
+      // REGISTER EVERY SINGLE PUMP BAY AS AN INTERACTABLE (centered at pump bay lane so BOTH sides work!)
+      const pumpId = `${profile.id}_pump_${pumpCounter}`;
+      const pumpLocalPos = new THREE.Vector3(ix, pyBase, pzLocal);
+      const pumpWorldVec = pumpLocalPos.clone().applyMatrix4(stationWorldMatrix);
+      const nozzleWorldVec = new THREE.Vector3(ix, pyBase + 1.36, pzLocal + 0.63).applyMatrix4(stationWorldMatrix);
+      const hoseWorldVec = new THREE.Vector3(ix, pyBase + 2.5, pzLocal + 0.2).applyMatrix4(stationWorldMatrix);
+      const interactWorldVec = new THREE.Vector3(ix, 1.35, pzLocal).applyMatrix4(stationWorldMatrix);
 
-        const dyn = createDynamicPumpTexture(THREE, profile, pumpCounter, tracker);
-        const faceMat = new THREE.MeshStandardMaterial({
-          map: dyn.tex,
-          color: dyn.tex ? '#ffffff' : '#1e293b',
-          roughness: 0.24,
-          metalness: 0.08,
-          emissive: new THREE.Color('#ffffff'),
-          emissiveMap: dyn.tex || null,
-          emissiveIntensity: dyn.tex ? 0.38 : 0,
-        });
-        shared.matsToDispose.push(faceMat);
+      const promptText = isE15
+        ? '⚠️ Inspect Pilot [E15] Pump (15% Ethanol — DO NOT USE in 2009 F-150!)'
+        : isCostco
+          ? `💳 Scan Gold Star Card & Pump Regular 87 · $${profile.priceStr}${profile.priceFrac}`
+          : `⛽ Pump Regular 87 · $${profile.priceStr}${profile.priceFrac}${profile.netAppPrice ? ` ($${profile.netAppPrice.toFixed(3)} net!)` : ''}`;
 
-        const faceR = new THREE.Mesh(shared.pumpFaceGeo, faceMat);
-        faceR.position.set(0.412, 1.42, 0);
-        faceR.rotation.y = Math.PI * 0.5;
-        const faceL = new THREE.Mesh(shared.pumpFaceGeo, faceMat);
-        faceL.position.set(-0.412, 1.42, 0);
-        faceL.rotation.y = -Math.PI * 0.5;
+      const nozzleAnchor = {
+        x: Math.round(nozzleWorldVec.x * 1000) / 1000,
+        y: Math.round(nozzleWorldVec.y * 1000) / 1000,
+        z: Math.round(nozzleWorldVec.z * 1000) / 1000,
+      };
+      const hoseAnchor = {
+        x: Math.round(hoseWorldVec.x * 1000) / 1000,
+        y: Math.round(hoseWorldVec.y * 1000) / 1000,
+        z: Math.round(hoseWorldVec.z * 1000) / 1000,
+      };
+      const pumpWorldPos = {
+        x: Math.round(pumpWorldVec.x * 1000) / 1000,
+        y: Math.round(pumpWorldVec.y * 1000) / 1000,
+        z: Math.round(pumpWorldVec.z * 1000) / 1000,
+      };
 
-        const activeNozzle = new THREE.Group();
-        const handleMesh = new THREE.Mesh(shared.nozzleGeo, shared.blackRubberMat);
-        const accentBand = new THREE.Mesh(shared.nozzleAccentGeo, nozzleMat);
-        accentBand.position.set(0, 0.02, -0.01);
-        const spoutMesh = new THREE.Mesh(shared.nozzleSpoutGeo, shared.stainlessMat);
-        spoutMesh.rotation.x = Math.PI * 0.35;
-        spoutMesh.position.set(0, 0.14, 0.08);
-        activeNozzle.add(handleMesh, accentBand, spoutMesh);
+      const pumpInt = {
+        id: pumpId,
+        pumpId,
+        pumpNum: pumpCounter,
+        stationId: stationKey,
+        stationName: profile.shortTitle,
+        brand: profile.brand,
+        kind: isE15 ? 'pump_e15_warning' : isCostco ? 'costco_pump' : 'fuel_pump',
+        label: isE15
+          ? `Pilot [E15] Pump #${pumpCounter} (SKIP!)`
+          : `${profile.shortTitle} Pump #${pumpCounter} ($${profile.priceStr}${profile.priceFrac})`,
+        prompt: promptText,
+        action: isE15 ? 'warn_e15' : 'refuel_pump',
+        radius: 4.5,
+        regularPrice: profile.priceNum,
+        lovesDiscountedPrice: profile.brand === 'loves' ? Number((profile.priceNum - 0.1).toFixed(3)) : null,
+        isE15Trap: Boolean(isE15),
+        nozzleAnchor,
+        hoseAnchor,
+        pumpWorldPos,
+        x: Math.round(interactWorldVec.x * 100) / 100,
+        y: Math.round(interactWorldVec.y * 100) / 100,
+        z: Math.round(interactWorldVec.z * 100) / 100,
+      };
+      interactables.push(pumpInt);
 
-        const holsterLocalPos = new THREE.Vector3(0, 1.36, 0.63);
-        const hoseAnchorLocal = new THREE.Vector3(0, 2.5, 0.2);
-        activeNozzle.position.copy(holsterLocalPos);
-        activeNozzle.rotation.set(0.32, 0, 0);
-
-        const dynamicHoseGeo = createDynamicHoseGeometry(THREE);
-        shared.geosToDispose.push(dynamicHoseGeo);
-        const dynamicHoseMesh = new THREE.Mesh(dynamicHoseGeo, shared.blackRubberMat);
-        dynamicHoseMesh.frustumCulled = false;
-        updateDynamicHoseGeometry(
-          THREE,
-          dynamicHoseGeo,
-          hoseAnchorLocal,
-          new THREE.Vector3(0, 1.94, 0.8),
-          new THREE.Vector3(0, 0.96, 0.86),
-          holsterLocalPos,
-          0.024
-        );
-
-        pumpGroup.add(faceR, faceL, activeNozzle, dynamicHoseMesh);
-        stationGroup.add(pumpGroup);
-        pumpGroup.updateMatrixWorld(true);
-
-        const pumpWorldPos = new THREE.Vector3(ix, pyBase, pzLocal).applyMatrix4(stationWorldMatrix);
-        const pumpEntry = {
-          id: `${profile.id}_pump_${pumpCounter}`,
-          stationId: profile.id,
-          padId: pad.id || profile.id,
-          profile,
-          pumpNum: pumpCounter,
-          group: pumpGroup,
-          worldPos: pumpWorldPos,
-          sideSign,
-          dynamicPump: dyn,
-          faceMat,
-          activeNozzle,
-          dynamicHoseGeo,
-          holsterLocalPos,
-          hoseAnchorLocal,
-          targetNozzleLocal: new THREE.Vector3(sideSign > 0 ? -1.95 : 1.95, 1.08, 0.15),
-          hoseProgress: 0,
-          hoseTarget: 0,
-          pumping: false,
-          externalDriven: false,
-          done: false,
-          clunkTimer: 0,
-          e15FlashTimer: 0,
-          gallons: 0,
-          dollars: 0,
-          unitPrice: profile.priceNum,
-          targetGallons: profile.id === 'quartzsite' ? 32.0 : 11.0,
-          appActive: false,
-          lastRedrawTime: 0,
-        };
-        animatedPumps.push(pumpEntry);
-
-        const wp = new THREE.Vector3(ix - sideSign * 1.15, 1.35, pzLocal).applyMatrix4(stationWorldMatrix);
-        const promptText = isE15
-          ? '⚠️ Inspect Pilot [E15] Pump (15% Ethanol — DO NOT USE in 2009 F-150!)'
-          : isCostco
-            ? `💳 Scan Gold Star Card & Pump Regular 87 · $${profile.priceStr}${profile.priceFrac}`
-            : `⛽ Pump Regular 87 · $${profile.priceStr}${profile.priceFrac}${profile.netAppPrice ? ` ($${profile.netAppPrice.toFixed(3)} net!)` : ''}`;
-
-        const pumpInt = {
-          id: pumpEntry.id,
-          stationId: pad.id || profile.id,
-          kind: isE15 ? 'pump_e15_warning' : isCostco ? 'costco_pump' : 'fuel_pump',
-          label: isE15
-            ? `Pilot [E15] Pump #${pumpCounter} (SKIP!)`
-            : `${profile.shortTitle} Pump #${pumpCounter} ($${profile.priceStr}${profile.priceFrac})`,
-          prompt: promptText,
-          x: Math.round(wp.x * 100) / 100,
-          y: Math.round(wp.y * 100) / 100,
-          z: Math.round(wp.z * 100) / 100,
-          radius: 3.6,
-          action: isE15 ? 'warn_e15' : 'refuel_pump',
-          pumpNum: pumpCounter,
-        };
-        interactables.push(pumpInt);
-        faceR.userData.interactableId = pumpInt.id;
-        faceR.userData.interactable = pumpInt;
-        faceL.userData.interactableId = pumpInt.id;
-        faceL.userData.interactable = pumpInt;
-        interactiveMeshes.push(faceR, faceL);
-      } else {
-        outerFaceTs.push(
-          { x: ix + 0.412, y: pyBase + 1.42, z: pzLocal, ry: Math.PI * 0.5 },
-          { x: ix - 0.412, y: pyBase + 1.42, z: pzLocal, ry: -Math.PI * 0.5 }
-        );
-        staticNozzleTs.push({ x: ix, y: pyBase + 1.36, z: pzLocal + 0.63, rx: 0.32 });
-        staticHosePosTs.push({ x: ix, y: pyBase, z: pzLocal });
-      }
+      pumps.push({
+        id: pumpId,
+        pumpId,
+        pumpNum: pumpCounter,
+        stationId: stationKey,
+        profileId: profile.id,
+        padId: stationKey,
+        profile,
+        localPos: pumpLocalPos,
+        worldPos: pumpWorldVec,
+        sideSign,
+        nozzleAnchor,
+        hoseAnchor,
+        pumpWorldPos,
+        interactable: pumpInt,
+      });
 
       if (profile.hasStallLights) {
         const isOpen = pumpCounter % 3 !== 0;
@@ -3843,27 +4844,39 @@ function buildCompleteStation(THREE, pad, ctx) {
     }
   }
 
-  // Emit Ultra-Clean InstancedMesh Batches for the Entire Fuel Canopy & Island Complex!
-  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.islandConcreteMat, islandTs, true, true);
+  // Create 1 Shared Reusable livePumpRig for this station (snaps to ANY pump bay 1..8 on demand!)
+  const livePumpRig = createLivePumpRig(THREE, profile, nozzleMat, shared, tracker);
+  const defaultPump = pumps[2] || pumps[0];
+  if (defaultPump) {
+    livePumpRig.group.position.copy(defaultPump.localPos);
+    livePumpRig.activePumpBay = defaultPump;
+    livePumpRig.liveFacesMesh.userData.interactableId = defaultPump.pumpId;
+    livePumpRig.liveFacesMesh.userData.interactable = defaultPump.interactable;
+  }
+  stationGroup.add(livePumpRig.group);
+  excludeSet.add(livePumpRig.group);
+
+  // Emit Ultra-Clean Batches for Fuel Canopy & Island Complex (merged statically right after station assembly!)
+  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.islandConcreteMat, islandTs, false, true);
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.yellowBollardMat, islandCurbTs);
-  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.canopyColMat, colTs, true);
-  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.islandConcreteMat, colPlinthTs, true, true);
+  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.canopyColMat, colTs, false, true);
+  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.islandConcreteMat, colPlinthTs, false, true);
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, stripeMat, sleeveTs);
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.reflectiveBandMat, colBandTs);
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.darkSteelMat, colPipeTs);
   addDomedBollards(THREE, stationGroup, bollardPositions, bollardMat, shared);
 
-  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.darkSteelMat, trashBodyTs, true);
-  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.stainlessMat, trashHoodTs, true);
+  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.darkSteelMat, trashBodyTs);
+  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.stainlessMat, trashHoodTs);
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.blackRubberMat, trashSlotTs);
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.costcoBlueMat, squeegeeTs);
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.stainlessMat, squeegeeHandleTs);
 
-  addInstancedBatch(THREE, stationGroup, shared.pumpBaseGeo, shared.stainlessMat, pumpBaseTs, true, true);
-  addInstancedBatch(THREE, stationGroup, shared.pumpUpperGeo, pumpUpperMat, pumpUpperTs, true);
-  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.darkSteelMat, pumpValanceTs, true);
+  addInstancedBatch(THREE, stationGroup, shared.pumpBaseGeo, shared.stainlessMat, pumpBaseTs, false, true);
+  addInstancedBatch(THREE, stationGroup, shared.pumpUpperGeo, pumpUpperMat, pumpUpperTs);
+  addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.darkSteelMat, pumpValanceTs);
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.darkSteelMat, pumpBezelTs);
-  addInstancedBatch(THREE, stationGroup, shared.pumpHoodGeo, pumpHoodMat, pumpHoodTs, true);
+  addInstancedBatch(THREE, stationGroup, shared.pumpHoodGeo, pumpHoodMat, pumpHoodTs);
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, canopyLedMat, pumpLedStripTs);
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.darkSteelMat, pumpCardBezelTs);
   addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.nfcGreenMat, pumpNfcLedTs);
@@ -3877,8 +4890,7 @@ function buildCompleteStation(THREE, pad, ctx) {
   addInstancedBatch(THREE, stationGroup, shared.nozzleGeo, nozzleMat, staticNozzleTs);
   addInstancedBatch(THREE, stationGroup, shared.hoseGeoNeg, shared.blackRubberMat, staticHoseNegTs);
   addInstancedBatch(THREE, stationGroup, shared.hoseGeoPos, shared.blackRubberMat, staticHosePosTs);
-  addInstancedBatch(THREE, stationGroup, shared.pumpFaceGeo, sharedOuterFaceMat, outerFaceTs);
-  addInstancedBatch(THREE, stationGroup, shared.topperFrameGeo, shared.darkSteelMat, topperFrameTs, true);
+  addInstancedBatch(THREE, stationGroup, shared.topperFrameGeo, shared.darkSteelMat, topperFrameTs);
   addInstancedBatch(THREE, stationGroup, shared.unitPlaneGeo, sharedTopperMat, topperFaceTs);
 
   if (profile.hasStallLights) {
@@ -3895,9 +4907,11 @@ function buildCompleteStation(THREE, pad, ctx) {
       roughness: 0.2,
     });
     shared.matsToDispose.push(openMat, occMat);
-    addInstancedBatch(THREE, stationGroup, shared.stallPodGeo, openMat, stallOpenTs);
-    addInstancedBatch(THREE, stationGroup, shared.stallPodGeo, occMat, stallOccTs);
-    stallLights.push({ mat: openMat, phase: 0.5, isOpen: true }, { mat: occMat, phase: 2.1, isOpen: false });
+    const openBatch = addInstancedBatch(THREE, stationGroup, shared.stallPodGeo, openMat, stallOpenTs);
+    const occBatch = addInstancedBatch(THREE, stationGroup, shared.stallPodGeo, occMat, stallOccTs);
+    if (openBatch) excludeSet.add(openBatch);
+    if (occBatch) excludeSet.add(occBatch);
+    stationStallLights.push({ mat: openMat, phase: 0.5, isOpen: true }, { mat: occMat, phase: 2.1, isOpen: false });
   }
 
   // Costco Glass-Walled Gas Attendant Booth w/ Clearcoat Glazing, Corner Mullions & Overhang Roof!
@@ -3906,17 +4920,14 @@ function buildCompleteStation(THREE, pad, ctx) {
     const kz = -canD * 0.34;
     const kioskBase = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.05, 2.8), shared.costcoBlueMat);
     kioskBase.position.set(kx, 0.525, kz);
-    kioskBase.castShadow = true;
     const kioskGlass = new THREE.Mesh(new THREE.BoxGeometry(2.12, 1.35, 2.72), shared.clearcoatGlassMat);
     kioskGlass.position.set(kx, 1.72, kz);
     const kioskRoof = new THREE.Mesh(new THREE.BoxGeometry(2.68, 0.28, 3.28), shared.costcoRedMat);
     kioskRoof.position.set(kx, 2.54, kz);
-    kioskRoof.castShadow = true;
     const kioskCoping = new THREE.Mesh(new THREE.BoxGeometry(2.74, 0.08, 3.34), shared.darkSteelMat);
     kioskCoping.position.set(kx, 2.7, kz);
     stationGroup.add(kioskBase, kioskGlass, kioskRoof, kioskCoping);
 
-    // 4 Corner aluminum mullions on attendant booth
     addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.darkSteelMat, [
       { x: kx - 1.06, y: 1.72, z: kz - 1.36, sx: 0.1, sy: 1.4, sz: 0.1 },
       { x: kx + 1.06, y: 1.72, z: kz - 1.36, sx: 0.1, sy: 1.4, sz: 0.1 },
@@ -3932,7 +4943,7 @@ function buildCompleteStation(THREE, pad, ctx) {
 
   // Separate Commercial Truck Diesel Canopy on Love's & Pilot Travel Stops
   if (profile.hasTruckDieselBay) {
-    const dieselBay = buildTruckDieselBay(THREE, profile, shared, tracker, emissiveMats);
+    const dieselBay = buildTruckDieselBay(THREE, profile, shared, tracker, stationEmissiveMats);
     dieselBay.position.set(-12.5, 0, -25.5);
     stationGroup.add(dieselBay);
   }
@@ -3956,28 +4967,22 @@ function buildCompleteStation(THREE, pad, ctx) {
   const pylonZ = -23.5;
   const pylonH = profile.pylonH;
 
-  // Reinforced concrete pylon foundation plinth + structural steel mast + cabinet collar
   const pylonPlinth = new THREE.Mesh(new THREE.CylinderGeometry(0.92, 1.08, 0.85, 10), shared.islandConcreteMat);
   pylonPlinth.position.set(pylonX, 0.425, pylonZ);
-  pylonPlinth.castShadow = true;
   const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.44, 0.62, pylonH, 12), shared.pylonPoleMat);
   pole.position.set(pylonX, pylonH * 0.5, pylonZ);
-  pole.castShadow = true;
 
-  // Exact 2:3 face aspect matching 1024x1536 createPylonTexture! (Costco 5.6x8.4, Love's/Pilot 6.4x9.6)
   const faceW = isCostco ? 5.6 : 6.4;
   const faceH = isCostco ? 8.4 : 9.6;
   const cabW = faceW + 0.34;
   const cabH = faceH + 0.34;
   const cabY = pylonH - cabH * 0.34;
 
-  // Angle Pilot #328 Quartzsite pylon +36° toward Exit 17 / Love's apron & I-10 approaching traffic so "$3.09⁹ [E15]" reads head-on!
   const pylonHead = new THREE.Group();
   pylonHead.position.set(pylonX, cabY, pylonZ);
   pylonHead.rotation.y = isE15 ? (36 * Math.PI) / 180 : 0;
 
   const cabBox = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, 0.92), shared.darkSteelMat);
-  cabBox.castShadow = true;
   const cabCap = new THREE.Mesh(new THREE.BoxGeometry(cabW + 0.2, 0.18, 1.06), shared.stainlessMat);
   cabCap.position.set(0, cabH * 0.5 + 0.09, 0);
   pylonHead.add(cabBox, cabCap);
@@ -3993,7 +4998,6 @@ function buildCompleteStation(THREE, pad, ctx) {
     emissiveIntensity: 0.55,
   });
   shared.matsToDispose.push(pylonFaceMat);
-  emissiveMats.push({ mat: pylonFaceMat, day: 0.44, night: 1.25 });
 
   addInstancedBatch(THREE, pylonHead, shared.unitPlaneGeo, pylonFaceMat, [
     { x: 0, y: 0, z: -0.52, ry: Math.PI, sx: faceW, sy: faceH, sz: 1 },
@@ -4010,11 +5014,132 @@ function buildCompleteStation(THREE, pad, ctx) {
     ? buildWalkInCStoreBuilding(THREE, profile, storeX, stationGroup, stationWorldMatrix, stationCtx)
     : buildCostcoWarehouseBuilding(THREE, profile, storeX, stationGroup, stationWorldMatrix, stationCtx);
 
+  // --- D2. UNIFIED SHARED IDLE PUMP LCD (+ CHECKOUT SCREENS ON C-STORES) DYNAMIC MESH ---
+  // Combines all 16 idle pump LCD faces (1024x1536) + 4 C-store checkout POS screens (1024x512)
+  // into 1 single dynamic 1024x2048 CanvasTexture & 1 single Mesh so activateLovesApp() drops
+  // EVERY Love's pump price ($3.099 -> $2.999) AND updates checkout screens in 1 draw call!
+  const sharedIdlePumpDyn = createDynamicPumpTexture(THREE, profile, 0, tracker);
+  if (sharedIdlePumpDyn.tex) {
+    sharedIdlePumpDyn.tex.userData = { ...(sharedIdlePumpDyn.tex.userData || {}), isDynamic: true };
+  }
+
+  let sharedLcdTex = sharedIdlePumpDyn.tex;
+  let redrawSharedLcd = (pumpPatch = null) => {
+    if (pumpPatch) sharedIdlePumpDyn.redraw(pumpPatch);
+  };
+  let pumpUvRect = null;
+  let checkoutUvRect = null;
+
+  if (profile.hasWalkInCStore && checkoutScreenTransforms.length > 0) {
+    const compBundle = makeSafeCanvas(1024, 2048);
+    const compTex = compBundle.isMock
+      ? sharedIdlePumpDyn.tex
+      : (() => {
+          const t = new THREE.CanvasTexture(compBundle.canvas);
+          t.anisotropy = 16;
+          if (THREE.SRGBColorSpace) t.colorSpace = THREE.SRGBColorSpace;
+          if (THREE.ClampToEdgeWrapping) {
+            t.wrapS = THREE.ClampToEdgeWrapping;
+            t.wrapT = THREE.ClampToEdgeWrapping;
+          }
+          t.userData = { isDynamic: true };
+          tracker.push(t);
+          return t;
+        })();
+
+    const paintComposite = (appActive) => {
+      if (!compBundle.isMock) {
+        const c = compBundle.ctx;
+        c.clearRect(0, 0, 1024, 2048);
+        if (sharedIdlePumpDyn.tex?.image) {
+          try {
+            c.drawImage(sharedIdlePumpDyn.tex.image, 0, 0, 1024, 1536);
+          } catch {}
+        }
+        c.save();
+        c.translate(0, 1536);
+        drawCheckoutScreenCanvas(c, 1024, 512, profile, appActive);
+        c.restore();
+        if (compTex) compTex.needsUpdate = true;
+      }
+    };
+
+    paintComposite(false);
+    sharedLcdTex = compTex;
+    pumpUvRect = { u0: 0, u1: 1, vBot: 0.25, vTop: 1.0 };
+    checkoutUvRect = { u0: 0, u1: 1, vBot: 0.0, vTop: 0.25 };
+    redrawSharedLcd = (pumpPatch = null, checkoutAppActive = false) => {
+      if (pumpPatch) sharedIdlePumpDyn.redraw(pumpPatch);
+      paintComposite(Boolean(checkoutAppActive));
+    };
+  }
+
+  const sharedIdleLcdMat = new THREE.MeshStandardMaterial({
+    map: sharedLcdTex,
+    color: sharedLcdTex ? '#ffffff' : '#1e293b',
+    roughness: 0.24,
+    metalness: 0.08,
+    emissive: new THREE.Color('#ffffff'),
+    emissiveMap: sharedLcdTex || null,
+    emissiveIntensity: sharedLcdTex ? 0.44 : 0,
+  });
+  shared.matsToDispose.push(sharedIdleLcdMat);
+
+  const lcdGeos = [];
+  const dummyLcd = new THREE.Object3D();
+  for (let i = 0; i < idleFaceTransforms.length; i++) {
+    const t = idleFaceTransforms[i];
+    dummyLcd.position.set(t.x, t.y, t.z);
+    dummyLcd.rotation.set(0, t.ry || 0, 0);
+    dummyLcd.scale.set(1, 1, 1);
+    dummyLcd.updateMatrix();
+    const gFace = prepareGeometryForMerge(THREE, shared.pumpFaceGeo, dummyLcd.matrix, {
+      atlasRect: pumpUvRect,
+    });
+    if (gFace) lcdGeos.push(gFace);
+  }
+  for (let i = 0; i < checkoutScreenTransforms.length; i++) {
+    const t = checkoutScreenTransforms[i];
+    dummyLcd.position.set(t.x, t.y, t.z);
+    dummyLcd.rotation.set(0, t.ry || 0, 0);
+    dummyLcd.scale.set(t.sx ?? 1, t.sy ?? 1, t.sz ?? 1);
+    dummyLcd.updateMatrix();
+    const gChk = prepareGeometryForMerge(THREE, shared.unitPlaneGeo, dummyLcd.matrix, {
+      atlasRect: checkoutUvRect,
+    });
+    if (gChk) lcdGeos.push(gChk);
+  }
+  const mergedSharedLcdGeo = harmonizeAndMergeGeometries(THREE, lcdGeos, false);
+  for (let i = 0; i < lcdGeos.length; i++) lcdGeos[i].dispose();
+  if (mergedSharedLcdGeo) {
+    shared.geosToDispose.push(mergedSharedLcdGeo);
+    const sharedLcdMesh = new THREE.Mesh(mergedSharedLcdGeo, sharedIdleLcdMat);
+    sharedLcdMesh.name = `SharedStationLCDs_${profile.id}`;
+    sharedLcdMesh.castShadow = false;
+    sharedLcdMesh.receiveShadow = false;
+    if (defaultPump) {
+      sharedLcdMesh.userData.interactableId = defaultPump.pumpId;
+      sharedLcdMesh.userData.interactable = defaultPump.interactable;
+    }
+    stationGroup.add(sharedLcdMesh);
+    excludeSet.add(sharedLcdMesh);
+    interactiveMeshes.push(sharedLcdMesh);
+  }
+  interactiveMeshes.push(livePumpRig.liveFacesMesh);
+
+  // --- D3. AGGRESSIVE PER-STATION STATIC GEOMETRY MERGING (926 -> < 120 TOTAL, < 15 PER STATION!) ---
+  const disposables = {
+    geos: shared.geosToDispose,
+    mats: shared.matsToDispose,
+    textures: tracker,
+  };
+  mergeStaticStationGroup(THREE, stationGroup, excludeSet, disposables, stationEmissiveMats, sharedGeoSet);
+
   // Register this station's RectAreaLight group for distance-based GPU gating in update()!
   const canopyWorld = new THREE.Vector3(canopyX, 0, 0).applyMatrix4(stationWorldMatrix);
   if (stationRectLights.length > 0) {
     ctx.rectLightGroups.push({
-      stationId: profile.id,
+      stationId: stationKey,
       worldX: canopyWorld.x,
       worldZ: canopyWorld.z,
       lights: stationRectLights,
@@ -4025,9 +5150,12 @@ function buildCompleteStation(THREE, pad, ctx) {
   const walkWorld = anchorInfo.walkSpawnLocal.clone().applyMatrix4(stationWorldMatrix);
   const walkInsideWorld = anchorInfo.walkInsideLocal.clone().applyMatrix4(stationWorldMatrix);
   const driveWorld = new THREE.Vector3(15.2, 0, -2.0).applyMatrix4(stationWorldMatrix);
+  const doorPosObj = anchorInfo.doorWorldPos
+    ? { x: anchorInfo.doorWorldPos.x, y: py, z: anchorInfo.doorWorldPos.z }
+    : { x: walkWorld.x, y: py, z: walkWorld.z };
 
   pitStopZones.push({
-    id: pad.id || profile.id,
+    id: stationKey,
     label: pad.label || profile.title,
     x: Math.round(canopyWorld.x * 100) / 100,
     z: Math.round(canopyWorld.z * 100) / 100,
@@ -4041,7 +5169,7 @@ function buildCompleteStation(THREE, pad, ctx) {
   });
 
   ctx.stationAnchors.push({
-    id: pad.id || profile.id,
+    id: stationKey,
     profileId: profile.id,
     label: pad.label || profile.title,
     hasWalkInCStore: !!profile.hasWalkInCStore,
@@ -4064,12 +5192,30 @@ function buildCompleteStation(THREE, pad, ctx) {
       z: Math.round(driveWorld.z * 100) / 100,
       yaw: stationGroup.rotation.y,
     },
-    doorPos: anchorInfo.doorWorldPos
-      ? { x: anchorInfo.doorWorldPos.x, y: py, z: anchorInfo.doorWorldPos.z }
-      : { x: walkWorld.x, y: py, z: walkWorld.z },
+    doorPos: doorPosObj,
+    doorWorldPos: doorPosObj,
   });
 
-  return stationGroup;
+  return {
+    id: stationKey,
+    profileId: profile.id,
+    profile,
+    group: stationGroup,
+    worldX: px,
+    worldZ: pz,
+    canopyWorldX: canopyWorld.x,
+    canopyWorldZ: canopyWorld.z,
+    visible: true,
+    pumps,
+    livePumpRig,
+    redrawSharedLcd,
+    rectLights: stationRectLights,
+    pointLights: stationPointLights,
+    slidingDoors: stationSlidingDoors,
+    steamWisps: stationSteamWisps,
+    emissiveMats: stationEmissiveMats,
+    stallLights: stationStallLights,
+  };
 }
 
 // -----------------------------------------------------------------------------
@@ -4151,33 +5297,32 @@ function createSharedResources(THREE, pbr, tracker) {
     umbrellaGeo: trackGeo(new THREE.ConeGeometry(1.25, 0.46, 8)),
     steamGeo: trackGeo(new THREE.PlaneGeometry(0.28, 0.32)),
 
-    // Real Sobel Normal/Roughness/AO PBR Materials from pbr-materials.js (shared-cached — NOT pushed to matsToDispose!)
-    stainlessMat: pbr.createTiledVariant('brushedSteel', 1, 1, { color: '#dde3ea', roughness: 0.26, metalness: 0.86 }),
+    // Real Sobel Normal/Roughness/AO PBR Materials from pbr-materials.js (consolidated into clean PBR texture families!)
+    stainlessMat: pbr.createTiledVariant('brushedSteel', 1, 1, { color: '#dde3ea', roughness: 0.28, metalness: 0.84 }),
     darkSteelMat: pbr.createTiledVariant('brushedSteel', 1, 1, { color: '#2b323d', roughness: 0.44, metalness: 0.72 }),
     pylonPoleMat: pbr.createTiledVariant('brushedSteel', 1, 4, { color: '#454d58', roughness: 0.42, metalness: 0.68 }),
-    canopyColMat: pbr.createTiledVariant('stuccoStudioCity', 1, 3, { color: '#eeebe4', roughness: 0.56, metalness: 0.14 }),
+    copperRollerMat: pbr.createTiledVariant('brushedSteel', 2, 1, { color: '#d6824e', metalness: 0.82, roughness: 0.34 }),
+    canopyColMat: pbr.createTiledVariant('concreteCurb', 1, 3, { color: '#eeebe4', roughness: 0.78 }),
     islandConcreteMat: pbr.createTiledVariant('concreteCurb', 4, 1, { color: '#a8a298', roughness: 0.86 }),
     sidewalkMat: pbr.createTiledVariant('concreteCurb', 6, 2, { color: '#d8d2c8', roughness: 0.84 }),
-    apronAsphaltMat: pbr.createTiledVariant('asphaltLot', 4, 4, {
-      color: '#d8dce2',
-      roughness: 0.92,
+    apronAsphaltMat: pbr.createTiledVariant('concreteCurb', 4, 4, {
+      color: '#959ba3',
+      roughness: 0.9,
       envMapIntensity: 0.22,
-      clearcoat: 0,
       normalScale: 0.35,
     }),
-    woodTimberMat: pbr.createTiledVariant('woodTimber', 2, 1, { color: '#c8a07a', roughness: 0.54 }),
-    darkBasaltMat: pbr.createTiledVariant('darkBasalt', 2, 1, {
+    darkBasaltMat: pbr.createTiledVariant('concreteCurb', 2, 1, {
       color: '#464a52',
-      roughness: 0.62,
+      roughness: 0.68,
       envMapIntensity: 0.26,
-      clearcoat: 0,
       normalScale: 0.35,
     }),
-    copperRollerMat: pbr.createTiledVariant('brushedCopper', 2, 1, { color: '#d6824e', metalness: 0.84, roughness: 0.34 }),
+    woodTimberMat: trackMat(new THREE.MeshStandardMaterial({ color: '#bd9066', roughness: 0.72, metalness: 0.04 })),
     clearcoatGlassMat: pbr.get('clearcoatGlass', { opacity: 0.36, side: THREE.DoubleSide }),
     coolerGlassMat: pbr.get('clearcoatGlass', { color: '#e6f6ff', opacity: 0.22, roughness: 0.05, side: THREE.DoubleSide }),
 
     // Local specialized brand/accent materials (disposed cleanly by this module!)
+    liveNozzleMat: trackMat(new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.42, metalness: 0.35 })),
     hvacBodyMat: trackMat(new THREE.MeshStandardMaterial({ color: '#9aa0a8', roughness: 0.62, metalness: 0.35 })),
     reflectiveBandMat: trackMat(
       new THREE.MeshStandardMaterial({
@@ -4261,19 +5406,16 @@ export function createWalkableStations(THREE, stationPads = []) {
 
   const tracker = [];
   const shared = createSharedResources(THREE, pbr, tracker);
+  const sharedGeoSet = new Set(shared.geosToDispose);
   const colliders = [];
   const pitStopZones = [];
   const interactables = [];
   const interactiveMeshes = [];
   const stationAnchors = [];
-  const slidingDoors = [];
-  const emissiveMats = [];
-  const pointLights = [];
   const rectLightGroups = [];
-  const animatedPumps = [];
-  const stallLights = [];
-  const checkoutScreens = [];
-  const steamWisps = [];
+  const stationGroups = {};
+  const stationRecords = [];
+  const allPumps = [];
 
   const ctx = {
     shared,
@@ -4284,22 +5426,21 @@ export function createWalkableStations(THREE, stationPads = []) {
     interactables,
     interactiveMeshes,
     stationAnchors,
-    slidingDoors,
-    emissiveMats,
-    pointLights,
     rectLightGroups,
-    animatedPumps,
-    stallLights,
-    checkoutScreens,
-    steamWisps,
+    sharedGeoSet,
   };
 
   const pads = Array.isArray(stationPads) ? stationPads : [];
   for (let i = 0; i < pads.length; i++) {
     const pad = pads[i];
     if (!pad || !Number.isFinite(pad.x) || !Number.isFinite(pad.z)) continue;
-    const builtStation = buildCompleteStation(THREE, pad, ctx);
-    group.add(builtStation);
+    const rec = buildCompleteStation(THREE, pad, ctx);
+    group.add(rec.group);
+    stationGroups[rec.id] = rec.group;
+    stationRecords.push(rec);
+    for (let p = 0; p < rec.pumps.length; p++) {
+      allPumps.push({ station: rec, pump: rec.pumps[p] });
+    }
   }
 
   // Initial GPU RectAreaLight budget guard: before first update(dt, playerPos), keep ONLY nearest/first station active (<= 4 lights)!
@@ -4313,66 +5454,122 @@ export function createWalkableStations(THREE, stationPads = []) {
 
   let elapsed = 0;
   let lovesAppActivated = false;
-  let activePump = null;
+  let activeStation = null;
 
   const tmpVec = new THREE.Vector3();
   const tmpP1 = new THREE.Vector3();
   const tmpP2 = new THREE.Vector3();
   const tmpNozzle = new THREE.Vector3();
   const tmpDir = new THREE.Vector3();
+  const tmpDoorMat = new THREE.Matrix4();
+  const tmpWispDummy = new THREE.Object3D();
 
-  function matchesStationId(pump, stationId) {
-    if (!stationId) return false;
-    const s = String(stationId).toLowerCase();
-    return pump.stationId === s || pump.padId === s || pump.id === stationId || pump.id.startsWith(`${s}_`);
+  function matchesStationKey(rec, key) {
+    if (!key || !rec) return false;
+    const s = String(key).toLowerCase();
+    return rec.id.toLowerCase() === s || rec.profileId.toLowerCase() === s || s.startsWith(`${rec.profileId.toLowerCase()}_`) || s.startsWith(`${rec.id.toLowerCase()}_`);
   }
 
-  function findBestPumpForStation(stationId, refWorldPos) {
-    const candidates = animatedPumps.filter((p) => matchesStationId(p, stationId));
-    if (candidates.length === 0) return null;
+  function resolveStationAndPump(stationId, refWorldPos = null, explicitPumpId = null) {
+    // (a) explicitPumpId if passed
+    if (explicitPumpId) {
+      const targetId = String(explicitPumpId).toLowerCase();
+      const hit = allPumps.find(
+        (entry) =>
+          entry.pump.pumpId.toLowerCase() === targetId ||
+          entry.pump.id.toLowerCase() === targetId
+      );
+      if (hit) return hit;
+    }
+
+    // (b) stationId directly matches a specific pumpId (e.g. 'quartzsite_pump_3')
+    if (stationId) {
+      const targetId = String(stationId).toLowerCase();
+      const exactPump = allPumps.find(
+        (entry) =>
+          entry.pump.pumpId.toLowerCase() === targetId ||
+          entry.pump.id.toLowerCase() === targetId
+      );
+      if (exactPump) return exactPump;
+    }
+
+    // (c) Find matching station, then nearest pump bay to refWorldPos, else (d) default middle pump!
+    const rec = stationRecords.find((r) => matchesStationKey(r, stationId));
+    if (!rec || rec.pumps.length === 0) return null;
+
     if (refWorldPos && Number.isFinite(refWorldPos.x) && Number.isFinite(refWorldPos.z)) {
-      let best = candidates[0];
+      let best = rec.pumps[0];
       let bestD = Infinity;
-      for (let i = 0; i < candidates.length; i++) {
-        const p = candidates[i];
+      for (let i = 0; i < rec.pumps.length; i++) {
+        const p = rec.pumps[i];
         const d = Math.hypot(p.worldPos.x - refWorldPos.x, p.worldPos.z - refWorldPos.z);
         if (d < bestD) {
           bestD = d;
           best = p;
         }
       }
-      return best;
+      return { station: rec, pump: best };
     }
-    return candidates[2] || candidates[0];
+
+    return { station: rec, pump: rec.pumps[2] || rec.pumps[0] };
   }
 
-  function startPumping(stationId, truckFuelPortWorldPos = null) {
-    const pump = findBestPumpForStation(stationId, truckFuelPortWorldPos);
-    if (!pump) return { ok: false, reason: 'STATION_NOT_FOUND' };
+  function startPumping(stationId, truckFuelPortWorldPos = null, explicitPumpId = null) {
+    const resolved = resolveStationAndPump(stationId, truckFuelPortWorldPos, explicitPumpId);
+    if (!resolved) return { ok: false, blocked: false, reason: 'STATION_NOT_FOUND' };
+
+    const { station, pump } = resolved;
+    const rig = station.livePumpRig;
+
+    // Snap this station's reusable livePumpRig cleanly onto THAT EXACT pump bay!
+    rig.group.position.copy(pump.localPos);
+    rig.group.visible = true;
+    rig.activePumpBay = pump;
+    rig.liveFacesMesh.userData.interactableId = pump.pumpId;
+    rig.liveFacesMesh.userData.interactable = pump.interactable;
+    station.group.updateMatrixWorld(true);
+    rig.group.updateMatrixWorld(true);
 
     if (pump.profile.isE15Warning) {
-      const pilotPumps = animatedPumps.filter((p) => p.profile.isE15Warning);
-      for (let i = 0; i < pilotPumps.length; i++) {
-        pilotPumps[i].e15FlashTimer = 4.2;
-        pilotPumps[i].dynamicPump.redraw({ gallons: 0, total: 0, e15Flash: true });
-      }
+      rig.pumping = false;
+      rig.hoseProgress = 0;
+      rig.hoseTarget = 0;
+      rig.e15FlashTimer = 4.2;
+      rig.activeNozzle.position.copy(rig.holsterLocalPos);
+      rig.activeNozzle.rotation.set(0.32, 0, 0);
+      updateDynamicHoseGeometry(
+        THREE,
+        rig.dynamicHoseGeo,
+        rig.hoseAnchorLocal,
+        tmpP1.set(0, 1.94, 0.8),
+        tmpP2.set(0, 0.96, 0.86),
+        rig.holsterLocalPos,
+        0.024
+      );
+      rig.dynamicPump.redraw({ pumpNum: pump.pumpNum, gallons: 0, total: 0, e15Flash: true });
       return {
         ok: false,
         blocked: true,
         reason: 'E15_WARNING',
         stationId: pump.padId,
+        pumpId: pump.pumpId,
+        pumpNum: pump.pumpNum,
+        unitPrice: pump.profile.priceNum,
+        appActive: false,
+        nozzleAnchor: pump.nozzleAnchor,
+        hoseAnchor: pump.hoseAnchor,
+        nozzleWorldPos: pump.nozzleAnchor,
         message:
           "⛔ WARNING: Pilot #328 $3.099 is Unleaded 88 [E15] (15% Ethanol) — DO NOT PUMP in 2009 F-150! Pull into Love's #286 across Exit 17 for pure Regular 87!",
       };
     }
 
-    if (activePump && activePump !== pump) {
-      activePump.pumping = false;
-      activePump.hoseTarget = 0;
+    if (activeStation && activeStation !== station) {
+      activeStation.livePumpRig.pumping = false;
+      activeStation.livePumpRig.hoseTarget = 0;
     }
 
-    activePump = pump;
-    pump.group.updateMatrixWorld(true);
+    activeStation = station;
 
     if (
       truckFuelPortWorldPos &&
@@ -4384,7 +5581,7 @@ export function createWalkableStations(THREE, stationPads = []) {
         Number.isFinite(truckFuelPortWorldPos.y) ? truckFuelPortWorldPos.y : pump.worldPos.y + 1.08,
         truckFuelPortWorldPos.z
       );
-      pump.group.worldToLocal(tmpVec);
+      rig.group.worldToLocal(tmpVec);
       const dist = tmpVec.length();
       if (dist > 5.4) {
         tmpVec.multiplyScalar(2.6 / dist);
@@ -4392,83 +5589,121 @@ export function createWalkableStations(THREE, stationPads = []) {
       } else {
         tmpVec.y = Math.max(0.75, Math.min(1.65, tmpVec.y));
       }
-      pump.targetNozzleLocal.copy(tmpVec);
+      rig.targetNozzleLocal.copy(tmpVec);
     } else {
-      pump.targetNozzleLocal.set(pump.sideSign > 0 ? -2.05 : 2.05, 1.08, 0.12);
+      rig.targetNozzleLocal.set(pump.sideSign > 0 ? -2.05 : 2.05, 1.08, 0.12);
     }
 
-    pump.appActive = lovesAppActivated && pump.profile.brand === 'loves';
-    pump.unitPrice = pump.appActive ? pump.profile.priceNum - 0.1 : pump.profile.priceNum;
-    pump.pumping = true;
-    pump.done = false;
-    pump.externalDriven = false;
-    pump.hoseTarget = 1;
-    pump.gallons = 0.01;
-    pump.dollars = pump.gallons * pump.unitPrice;
-    pump.dynamicPump.redraw({
-      gallons: pump.gallons,
-      total: pump.dollars,
-      unitPrice: pump.unitPrice,
+    rig.appActive = lovesAppActivated && pump.profile.brand === 'loves';
+    rig.unitPrice = rig.appActive ? Number((pump.profile.priceNum - 0.1).toFixed(3)) : pump.profile.priceNum;
+    rig.pumping = true;
+    rig.done = false;
+    rig.doneDisplayTimer = 0;
+    rig.externalDriven = false;
+    rig.hoseProgress = 0;
+    rig.hoseTarget = 1;
+    rig.gallons = 0.01;
+    rig.dollars = rig.gallons * rig.unitPrice;
+    rig.dynamicPump.redraw({
+      pumpNum: pump.pumpNum,
+      gallons: rig.gallons,
+      total: rig.dollars,
+      unitPrice: rig.unitPrice,
       pumping: true,
-      appActive: pump.appActive,
+      done: false,
+      appActive: rig.appActive,
     });
 
-    const nozzleWorld = pump.targetNozzleLocal.clone().applyMatrix4(pump.group.matrixWorld);
+    // Reset hose immediately from THIS EXACT pump's hoseAnchorLocal -> holsterLocalPos
+    rig.activeNozzle.position.copy(rig.holsterLocalPos);
+    rig.activeNozzle.rotation.set(0.32, 0, 0);
+    updateDynamicHoseGeometry(
+      THREE,
+      rig.dynamicHoseGeo,
+      rig.hoseAnchorLocal,
+      tmpP1.set(0, 1.94, 0.8),
+      tmpP2.set(0, 0.96, 0.86),
+      rig.holsterLocalPos,
+      0.024
+    );
+
+    const nozzleWorld = rig.targetNozzleLocal.clone().applyMatrix4(rig.group.matrixWorld);
     return {
       ok: true,
       blocked: false,
       stationId: pump.padId,
-      pumpId: pump.id,
+      pumpId: pump.pumpId,
       pumpNum: pump.pumpNum,
-      unitPrice: pump.unitPrice,
-      appActive: pump.appActive,
+      unitPrice: rig.unitPrice,
+      appActive: rig.appActive,
+      nozzleAnchor: pump.nozzleAnchor,
+      hoseAnchor: pump.hoseAnchor,
       nozzleWorldPos: { x: nozzleWorld.x, y: nozzleWorld.y, z: nozzleWorld.z },
     };
   }
 
   function stopPumping(stationId = null) {
-    const target = stationId
-      ? animatedPumps.find((p) => matchesStationId(p, stationId) && p.hoseTarget > 0) || activePump
-      : activePump;
-    if (!target) return { ok: true, stopped: false };
+    let targetStation = null;
+    if (stationId) {
+      targetStation =
+        stationRecords.find((r) => matchesStationKey(r, stationId) && (r.livePumpRig.pumping || r.livePumpRig.hoseTarget > 0)) ||
+        (activeStation && matchesStationKey(activeStation, stationId) ? activeStation : null) ||
+        activeStation;
+    } else {
+      targetStation = activeStation;
+    }
+    if (!targetStation) return { ok: true, stopped: false };
 
-    target.pumping = false;
-    target.done = true;
-    target.clunkTimer = 0.35;
-    target.hoseTarget = 0;
-    target.dynamicPump.redraw({
-      gallons: target.gallons,
-      total: target.dollars,
-      unitPrice: target.unitPrice,
+    const rig = targetStation.livePumpRig;
+    rig.pumping = false;
+    rig.done = true;
+    rig.doneDisplayTimer = 12.0;
+    rig.clunkTimer = 0.35;
+    rig.hoseTarget = 0;
+    rig.dynamicPump.redraw({
+      pumpNum: rig.activePumpBay?.pumpNum || 1,
+      gallons: rig.gallons,
+      total: rig.dollars,
+      unitPrice: rig.unitPrice,
       pumping: false,
       done: true,
-      appActive: target.appActive,
+      appActive: rig.appActive,
     });
-    if (activePump === target) activePump = null;
-    return { ok: true, stopped: true, stationId: target.padId, gallons: target.gallons, dollars: target.dollars };
+    if (activeStation === targetStation) activeStation = null;
+    return {
+      ok: true,
+      stopped: true,
+      stationId: targetStation.id,
+      pumpId: rig.activePumpBay?.pumpId || null,
+      pumpNum: rig.activePumpBay?.pumpNum || null,
+      gallons: rig.gallons,
+      dollars: rig.dollars,
+    };
   }
 
   function updatePumpReadout(stationId, gallons, dollars, unitPrice) {
-    const pump =
-      (activePump && (!stationId || matchesStationId(activePump, stationId)) ? activePump : null) ||
-      findBestPumpForStation(stationId, null);
-    if (!pump) return false;
+    const targetStation =
+      (activeStation && (!stationId || matchesStationKey(activeStation, stationId)) ? activeStation : null) ||
+      stationRecords.find((r) => matchesStationKey(r, stationId));
+    if (!targetStation) return false;
 
-    pump.externalDriven = true;
-    if (Number.isFinite(gallons)) pump.gallons = Math.max(0, gallons);
-    if (Number.isFinite(unitPrice)) pump.unitPrice = unitPrice;
-    if (Number.isFinite(dollars)) pump.dollars = Math.max(0, dollars);
-    else pump.dollars = pump.gallons * pump.unitPrice;
+    const rig = targetStation.livePumpRig;
+    rig.externalDriven = true;
+    if (Number.isFinite(gallons)) rig.gallons = Math.max(0, gallons);
+    if (Number.isFinite(unitPrice)) rig.unitPrice = unitPrice;
+    if (Number.isFinite(dollars)) rig.dollars = Math.max(0, dollars);
+    else rig.dollars = rig.gallons * rig.unitPrice;
 
-    if (elapsed - pump.lastRedrawTime >= 0.055 || !pump.pumping) {
-      pump.lastRedrawTime = elapsed;
-      pump.dynamicPump.redraw({
-        gallons: pump.gallons,
-        total: pump.dollars,
-        unitPrice: pump.unitPrice,
-        pumping: pump.pumping,
-        done: pump.done,
-        appActive: pump.appActive,
+    if (elapsed - rig.lastRedrawTime >= 0.055 || !rig.pumping) {
+      rig.lastRedrawTime = elapsed;
+      rig.dynamicPump.redraw({
+        pumpNum: rig.activePumpBay?.pumpNum || 1,
+        gallons: rig.gallons,
+        total: rig.dollars,
+        unitPrice: rig.unitPrice,
+        pumping: rig.pumping,
+        done: rig.done,
+        appActive: rig.appActive,
       });
     }
     return true;
@@ -4476,24 +5711,35 @@ export function createWalkableStations(THREE, stationPads = []) {
 
   function activateLovesApp(stationId = 'quartzsite') {
     lovesAppActivated = true;
-    for (let i = 0; i < animatedPumps.length; i++) {
-      const p = animatedPumps[i];
-      if (p.profile.brand === 'loves') {
-        p.appActive = true;
-        p.unitPrice = p.profile.priceNum - 0.1;
-        p.dynamicPump.redraw({
-          gallons: p.gallons,
-          total: p.gallons * p.unitPrice,
-          unitPrice: p.unitPrice,
-          pumping: p.pumping,
-          done: p.done,
+    for (let i = 0; i < stationRecords.length; i++) {
+      const rec = stationRecords[i];
+      if (rec.profile.brand === 'loves') {
+        const discounted = Number((rec.profile.priceNum - 0.1).toFixed(3));
+        // 1. Redraw shared idle pump LCD texture (+ checkout POS screens!) so EVERY Love's pump drops price simultaneously!
+        rec.redrawSharedLcd(
+          {
+            gallons: 0,
+            total: 0,
+            unitPrice: discounted,
+            pumping: false,
+            done: false,
+            appActive: true,
+          },
+          true
+        );
+        // 2. Redraw reusable livePumpRig texture too!
+        const rig = rec.livePumpRig;
+        rig.appActive = true;
+        rig.unitPrice = discounted;
+        rig.dynamicPump.redraw({
+          pumpNum: rig.activePumpBay?.pumpNum || 1,
+          gallons: rig.gallons,
+          total: rig.gallons * rig.unitPrice,
+          unitPrice: rig.unitPrice,
+          pumping: rig.pumping,
+          done: rig.done,
           appActive: true,
         });
-      }
-    }
-    for (let i = 0; i < checkoutScreens.length; i++) {
-      if (checkoutScreens[i].profile.brand === 'loves') {
-        checkoutScreens[i].redraw(true);
       }
     }
     const isCoachella = String(stationId || '').toLowerCase().includes('coachella');
@@ -4509,12 +5755,16 @@ export function createWalkableStations(THREE, stationPads = []) {
   }
 
   function triggerInteractable(id, state = {}) {
-    const item = interactables.find((it) => it.id === id);
+    const item = interactables.find((it) => it.id === id || it.pumpId === id);
     if (!item) return null;
 
     if (item.action === 'activate_loves_app') return activateLovesApp(item.stationId);
-    if (item.action === 'warn_e15') return startPumping('pilot_e15', null);
-    if (item.action === 'refuel_pump') return startPumping(item.id, state?.truckFuelPortWorldPos || null);
+    if (item.action === 'warn_e15') {
+      return startPumping(item.stationId || 'pilot_e15', state?.truckFuelPortWorldPos || null, item.pumpId || item.id);
+    }
+    if (item.action === 'refuel_pump') {
+      return startPumping(item.stationId, state?.truckFuelPortWorldPos || null, item.pumpId || item.id);
+    }
     return { ok: true, action: item.action, stationId: item.stationId, message: item.prompt };
   }
 
@@ -4525,156 +5775,198 @@ export function createWalkableStations(THREE, stationPads = []) {
     const px = playerPos && Number.isFinite(playerPos.x) ? playerPos.x : null;
     const pz = playerPos && Number.isFinite(playerPos.z) ? playerPos.z : null;
 
-    // 1. Automatic Sliding Glass Double Doors (generous 6.2m approach sensor + vivid green LED only when open!)
-    for (let i = 0; i < slidingDoors.length; i++) {
-      const d = slidingDoors[i];
-      let targetOpen = 0;
-      if (px !== null && pz !== null) {
-        const dist = Math.hypot(px - d.worldPos.x, pz - d.worldPos.z);
-        if (dist < 6.2) targetOpen = 1;
-        else if (dist < 7.2 && d.openAmount > 0.35) targetOpen = 1;
-      }
-      const speed = targetOpen > d.openAmount ? 4.2 : 2.2;
-      if (d.openAmount < targetOpen) d.openAmount = Math.min(targetOpen, d.openAmount + step * speed);
-      else if (d.openAmount > targetOpen) d.openAmount = Math.max(targetOpen, d.openAmount - step * speed);
+    const camPos =
+      state?.cameraPos && Number.isFinite(state.cameraPos.x) && Number.isFinite(state.cameraPos.z)
+        ? state.cameraPos
+        : px !== null && pz !== null
+          ? { x: px, z: pz }
+          : null;
 
-      const ease = d.openAmount * d.openAmount * (3 - 2 * d.openAmount);
-      d.leftDoor.position.z = d.closedLeftZ - ease * d.slideTravel;
-      d.rightDoor.position.z = d.closedRightZ + ease * d.slideTravel;
-      if (targetOpen > 0.5) {
-        d.sensorLedMat.color.set('#22c55e');
-        d.sensorLedMat.emissive.set('#22c55e');
-        d.sensorLedMat.emissiveIntensity = 2.2;
-      } else {
-        d.sensorLedMat.color.set('#7f1d1d');
-        d.sensorLedMat.emissive.set('#991b1b');
-        d.sensorLedMat.emissiveIntensity = 0.35;
-      }
-    }
-
-    // 2. Live Animated 3D Nozzles, Dynamic Stretchy Rubber Hoses & Live LCDs
-    for (let i = 0; i < animatedPumps.length; i++) {
-      const p = animatedPumps[i];
-
-      if (p.e15FlashTimer > 0) {
-        p.e15FlashTimer = Math.max(0, p.e15FlashTimer - step);
-        p.faceMat.emissiveIntensity = Math.sin(elapsed * 16) > 0 ? 1.15 : 0.35;
-        if (p.e15FlashTimer === 0) {
-          p.faceMat.emissiveIntensity = 0.38;
-          p.dynamicPump.redraw({ gallons: 0, total: 0, e15Flash: false });
-        }
-      }
-
-      if (p.pumping && !p.externalDriven) {
-        p.gallons += step * 8.0;
-        p.dollars = p.gallons * p.unitPrice;
-        if (p.gallons >= p.targetGallons) {
-          p.gallons = p.targetGallons;
-          p.dollars = p.gallons * p.unitPrice;
-          p.pumping = false;
-          p.done = true;
-          p.clunkTimer = 0.35;
-          p.hoseTarget = 0;
-          if (activePump === p) activePump = null;
-        }
-        if (elapsed - p.lastRedrawTime >= 0.06 || !p.pumping) {
-          p.lastRedrawTime = elapsed;
-          p.dynamicPump.redraw({
-            gallons: p.gallons,
-            total: p.dollars,
-            unitPrice: p.unitPrice,
-            pumping: p.pumping,
-            done: p.done,
-            appActive: p.appActive,
-          });
-        }
-      }
-
-      const prevProg = p.hoseProgress;
-      if (p.hoseProgress < p.hoseTarget) p.hoseProgress = Math.min(p.hoseTarget, p.hoseProgress + step * 2.1);
-      else if (p.hoseProgress > p.hoseTarget) p.hoseProgress = Math.max(p.hoseTarget, p.hoseProgress - step * 1.8);
-      if (p.clunkTimer > 0) p.clunkTimer = Math.max(0, p.clunkTimer - step);
-
-      if (p.hoseProgress > 0.001 || prevProg > 0.001 || p.clunkTimer > 0) {
-        const u = p.hoseProgress;
-        const ease = u * u * (3 - 2 * u);
-        const arcY = Math.sin(ease * Math.PI) * 0.34;
-        const clunkJitter = p.clunkTimer > 0 ? Math.sin(p.clunkTimer * 48) * 0.045 : 0;
-
-        tmpNozzle.lerpVectors(p.holsterLocalPos, p.targetNozzleLocal, ease);
-        tmpNozzle.y += arcY + clunkJitter;
-        p.activeNozzle.position.copy(tmpNozzle);
-
-        if (ease > 0.05) {
-          tmpDir.subVectors(p.targetNozzleLocal, p.holsterLocalPos);
-          const yaw = Math.atan2(tmpDir.x, tmpDir.z);
-          p.activeNozzle.rotation.set(0.32 * (1 - ease) + 0.12 * ease, yaw * ease, clunkJitter * 2.2);
-        } else {
-          p.activeNozzle.rotation.set(0.32, 0, 0);
-        }
-
-        const sag = 0.42 + (1 - ease) * 0.38;
-        tmpP1.set(
-          p.hoseAnchorLocal.x + (tmpNozzle.x - p.hoseAnchorLocal.x) * 0.25,
-          p.hoseAnchorLocal.y - 0.58,
-          p.hoseAnchorLocal.z + (tmpNozzle.z - p.hoseAnchorLocal.z) * 0.35 + (1 - ease) * 0.42
-        );
-        tmpP2.set(
-          p.hoseAnchorLocal.x + (tmpNozzle.x - p.hoseAnchorLocal.x) * 0.68,
-          Math.max(0.32, Math.min(p.hoseAnchorLocal.y, tmpNozzle.y) - sag),
-          p.hoseAnchorLocal.z + (tmpNozzle.z - p.hoseAnchorLocal.z) * 0.78 + (1 - ease) * 0.24
-        );
-        updateDynamicHoseGeometry(THREE, p.dynamicHoseGeo, p.hoseAnchorLocal, tmpP1, tmpP2, tmpNozzle, 0.024);
-      }
-    }
-
-    // 3. Costco Overhead Stall Availability Indicator Pulse + Rising C-Store Coffee Steam Wisps
-    for (let i = 0; i < stallLights.length; i++) {
-      const sl = stallLights[i];
-      sl.mat.emissiveIntensity = sl.isOpen
-        ? 1.35 + Math.sin(elapsed * 2.4 + sl.phase) * 0.26
-        : 1.05 + Math.sin(elapsed * 1.4 + sl.phase) * 0.16;
-    }
-
-    for (let i = 0; i < steamWisps.length; i++) {
-      const w = steamWisps[i];
-      const cycle = (elapsed * 0.42 + w.phase) % 1;
-      w.mesh.position.set(
-        w.baseX + Math.sin(elapsed * 1.6 + w.phase * 2.3) * 0.06,
-        w.baseY + cycle * 0.65,
-        w.baseZ + Math.cos(elapsed * 1.2 + w.phase) * 0.04
-      );
-      const s = 0.55 + cycle * 0.95;
-      w.mesh.scale.set(s, s, 1);
-      w.mesh.rotation.y = elapsed * 0.35 + w.phase;
-    }
-
-    // 4. Day / Dusk / Night Emissive, PointLight & Proximity-Gated LTC RectAreaLight Scaling!
     const nightBlend = Number.isFinite(state?.nightFactor)
       ? Math.min(Math.max(state.nightFactor, 0), 1)
       : state?.isNight
         ? 1
         : 0;
 
-    for (let i = 0; i < emissiveMats.length; i++) {
-      const e = emissiveMats[i];
-      e.mat.emissiveIntensity = e.day + (e.night - e.day) * nightBlend;
-    }
-    for (let i = 0; i < pointLights.length; i++) {
-      const pl = pointLights[i];
-      pl.light.intensity = pl.day + (pl.night - pl.day) * nightBlend;
+    // 0. Per-Station < 360m Distance Chunking + Skip All Animations & Hide Lights on Far Stations!
+    for (let sIdx = 0; sIdx < stationRecords.length; sIdx++) {
+      const st = stationRecords[sIdx];
+      let visible = true;
+      if (camPos !== null) {
+        const distToStation = Math.hypot(camPos.x - st.worldX, camPos.z - st.worldZ);
+        visible = distToStation < 360;
+      }
+      st.visible = visible;
+      st.group.visible = visible;
+
+      if (!visible) {
+        // Ensure RectAreaLights & PointLights on hidden stations stay OFF!
+        for (let k = 0; k < st.rectLights.length; k++) st.rectLights[k].light.visible = false;
+        for (let k = 0; k < st.pointLights.length; k++) st.pointLights[k].light.visible = false;
+        continue;
+      }
+
+      // 1. Automatic Sliding Glass Double Doors (1 InstancedMesh of 2 panels per C-store!)
+      for (let i = 0; i < st.slidingDoors.length; i++) {
+        const d = st.slidingDoors[i];
+        let targetOpen = 0;
+        if (px !== null && pz !== null) {
+          const dist = Math.hypot(px - d.worldPos.x, pz - d.worldPos.z);
+          if (dist < 6.2) targetOpen = 1;
+          else if (dist < 7.2 && d.openAmount > 0.35) targetOpen = 1;
+        }
+        const prevOpen = d.openAmount;
+        const speed = targetOpen > d.openAmount ? 4.2 : 2.2;
+        if (d.openAmount < targetOpen) d.openAmount = Math.min(targetOpen, d.openAmount + step * speed);
+        else if (d.openAmount > targetOpen) d.openAmount = Math.max(targetOpen, d.openAmount - step * speed);
+
+        if (d.slidingMesh && Math.abs(d.openAmount - prevOpen) > 1e-5) {
+          const ease = d.openAmount * d.openAmount * (3 - 2 * d.openAmount);
+          tmpDoorMat.makeTranslation(0, 0, d.closedLeftZ - ease * d.slideTravel);
+          d.slidingMesh.setMatrixAt(0, tmpDoorMat);
+          tmpDoorMat.makeTranslation(0, 0, d.closedRightZ + ease * d.slideTravel);
+          d.slidingMesh.setMatrixAt(1, tmpDoorMat);
+          d.slidingMesh.instanceMatrix.needsUpdate = true;
+        }
+      }
+
+      // 2. Reusable Live 3D Nozzle, Dynamic Stretchy Rubber Hose & Live LCD for THIS Station
+      const rig = st.livePumpRig;
+      if (rig && rig.group.visible) {
+        if (rig.e15FlashTimer > 0) {
+          rig.e15FlashTimer = Math.max(0, rig.e15FlashTimer - step);
+          rig.faceMat.emissiveIntensity = Math.sin(elapsed * 16) > 0 ? 1.15 : 0.35;
+          if (rig.e15FlashTimer === 0) {
+            rig.faceMat.emissiveIntensity = 0.42;
+            rig.dynamicPump.redraw({ pumpNum: rig.activePumpBay?.pumpNum || 1, gallons: 0, total: 0, e15Flash: false });
+            rig.group.visible = false;
+          }
+        }
+
+        if (rig.pumping && !rig.externalDriven) {
+          rig.gallons += step * 8.0;
+          rig.dollars = rig.gallons * rig.unitPrice;
+          if (rig.gallons >= rig.targetGallons) {
+            rig.gallons = rig.targetGallons;
+            rig.dollars = rig.gallons * rig.unitPrice;
+            rig.pumping = false;
+            rig.done = true;
+            rig.doneDisplayTimer = 12.0;
+            rig.clunkTimer = 0.35;
+            rig.hoseTarget = 0;
+            if (activeStation === st) activeStation = null;
+          }
+          if (elapsed - rig.lastRedrawTime >= 0.06 || !rig.pumping) {
+            rig.lastRedrawTime = elapsed;
+            rig.dynamicPump.redraw({
+              pumpNum: rig.activePumpBay?.pumpNum || 1,
+              gallons: rig.gallons,
+              total: rig.dollars,
+              unitPrice: rig.unitPrice,
+              pumping: rig.pumping,
+              done: rig.done,
+              appActive: rig.appActive,
+            });
+          }
+        }
+
+        const prevProg = rig.hoseProgress;
+        if (rig.hoseProgress < rig.hoseTarget) rig.hoseProgress = Math.min(rig.hoseTarget, rig.hoseProgress + step * 2.1);
+        else if (rig.hoseProgress > rig.hoseTarget) rig.hoseProgress = Math.max(rig.hoseTarget, rig.hoseProgress - step * 1.8);
+        if (rig.clunkTimer > 0) rig.clunkTimer = Math.max(0, rig.clunkTimer - step);
+
+        if (rig.hoseProgress > 0.001 || prevProg > 0.001 || rig.clunkTimer > 0) {
+          const u = rig.hoseProgress;
+          const ease = u * u * (3 - 2 * u);
+          const arcY = Math.sin(ease * Math.PI) * 0.34;
+          const clunkJitter = rig.clunkTimer > 0 ? Math.sin(rig.clunkTimer * 48) * 0.045 : 0;
+
+          tmpNozzle.lerpVectors(rig.holsterLocalPos, rig.targetNozzleLocal, ease);
+          tmpNozzle.y += arcY + clunkJitter;
+          rig.activeNozzle.position.copy(tmpNozzle);
+
+          if (ease > 0.05) {
+            tmpDir.subVectors(rig.targetNozzleLocal, rig.holsterLocalPos);
+            const yaw = Math.atan2(tmpDir.x, tmpDir.z);
+            rig.activeNozzle.rotation.set(0.32 * (1 - ease) + 0.12 * ease, yaw * ease, clunkJitter * 2.2);
+          } else {
+            rig.activeNozzle.rotation.set(0.32, 0, 0);
+          }
+
+          const sag = 0.42 + (1 - ease) * 0.38;
+          tmpP1.set(
+            rig.hoseAnchorLocal.x + (tmpNozzle.x - rig.hoseAnchorLocal.x) * 0.25,
+            rig.hoseAnchorLocal.y - 0.58,
+            rig.hoseAnchorLocal.z + (tmpNozzle.z - rig.hoseAnchorLocal.z) * 0.35 + (1 - ease) * 0.42
+          );
+          tmpP2.set(
+            rig.hoseAnchorLocal.x + (tmpNozzle.x - rig.hoseAnchorLocal.x) * 0.68,
+            Math.max(0.32, Math.min(rig.hoseAnchorLocal.y, tmpNozzle.y) - sag),
+            rig.hoseAnchorLocal.z + (tmpNozzle.z - rig.hoseAnchorLocal.z) * 0.78 + (1 - ease) * 0.24
+          );
+          updateDynamicHoseGeometry(THREE, rig.dynamicHoseGeo, rig.hoseAnchorLocal, tmpP1, tmpP2, tmpNozzle, 0.024);
+        } else if (rig.done && !rig.pumping && rig.e15FlashTimer === 0) {
+          rig.doneDisplayTimer = Math.max(0, rig.doneDisplayTimer - step);
+          if (rig.doneDisplayTimer === 0) {
+            rig.done = false;
+            rig.group.visible = false;
+          }
+        }
+      }
+
+      // 3. Costco Overhead Stall Availability Indicator Pulse + Instanced Coffee Steam Wisps
+      for (let i = 0; i < st.stallLights.length; i++) {
+        const sl = st.stallLights[i];
+        sl.mat.emissiveIntensity = sl.isOpen
+          ? 1.35 + Math.sin(elapsed * 2.4 + sl.phase) * 0.26
+          : 1.05 + Math.sin(elapsed * 1.4 + sl.phase) * 0.16;
+      }
+
+      for (let i = 0; i < st.steamWisps.length; i++) {
+        const batch = st.steamWisps[i];
+        const entries = batch.entries;
+        for (let k = 0; k < entries.length; k++) {
+          const w = entries[k];
+          const cycle = (elapsed * 0.42 + w.phase) % 1;
+          tmpWispDummy.position.set(
+            w.baseX + Math.sin(elapsed * 1.6 + w.phase * 2.3) * 0.06,
+            w.baseY + cycle * 0.65,
+            w.baseZ + Math.cos(elapsed * 1.2 + w.phase) * 0.04
+          );
+          const sc = 0.55 + cycle * 0.95;
+          tmpWispDummy.scale.set(sc, sc, 1);
+          tmpWispDummy.rotation.set(0, elapsed * 0.35 + w.phase, 0);
+          tmpWispDummy.updateMatrix();
+          batch.inst.setMatrixAt(k, tmpWispDummy.matrix);
+        }
+        batch.inst.instanceMatrix.needsUpdate = true;
+      }
+
+      // 4. Day / Dusk / Night Emissive & PointLight Scaling (visible stations only!)
+      for (let i = 0; i < st.emissiveMats.length; i++) {
+        const e = st.emissiveMats[i];
+        const val = e.day + (e.night - e.day) * nightBlend;
+        if (e.isColorScale && e.mat.color) e.mat.color.setScalar(val);
+        else e.mat.emissiveIntensity = val;
+      }
+      for (let i = 0; i < st.pointLights.length; i++) {
+        const pl = st.pointLights[i];
+        pl.light.visible = true;
+        pl.light.intensity = pl.day + (pl.night - pl.day) * nightBlend;
+      }
     }
 
-    // Proximity-gate station RectAreaLights (<= 140m radius, strict global budget <= 8 active lights for 60 FPS WebGL2!)
+    // 5. Proximity-gate station RectAreaLights (visible stations <= 140m radius, strict global budget <= 8!)
     const MAX_ACTIVE_RECT_LIGHTS = 8;
     let activeRectBudget = 0;
     let closestIdx = -1;
     let closestDist = Infinity;
 
-    if (px !== null && pz !== null) {
-      for (let i = 0; i < rectLightGroups.length; i++) {
-        const gInfo = rectLightGroups[i];
-        const dist = Math.hypot(px - gInfo.worldX, pz - gInfo.worldZ);
+    if (camPos !== null) {
+      for (let i = 0; i < stationRecords.length; i++) {
+        const st = stationRecords[i];
+        if (!st.visible || st.rectLights.length === 0) continue;
+        const dist = Math.hypot(camPos.x - st.canopyWorldX, camPos.z - st.canopyWorldZ);
         if (dist < closestDist) {
           closestDist = dist;
           closestIdx = i;
@@ -4682,20 +5974,21 @@ export function createWalkableStations(THREE, stationPads = []) {
       }
     }
 
-    for (let i = 0; i < rectLightGroups.length; i++) {
-      const gInfo = rectLightGroups[i];
+    for (let i = 0; i < stationRecords.length; i++) {
+      const st = stationRecords[i];
+      if (!st.visible || st.rectLights.length === 0) continue;
       let shouldEnable = false;
-      if (px !== null && pz !== null) {
-        const dist = Math.hypot(px - gInfo.worldX, pz - gInfo.worldZ);
-        if (dist <= 140 && (i === closestIdx || activeRectBudget + gInfo.lights.length <= MAX_ACTIVE_RECT_LIGHTS)) {
+      if (camPos !== null) {
+        const dist = Math.hypot(camPos.x - st.canopyWorldX, camPos.z - st.canopyWorldZ);
+        if (dist <= 140 && (i === closestIdx || activeRectBudget + st.rectLights.length <= MAX_ACTIVE_RECT_LIGHTS)) {
           shouldEnable = true;
         }
       } else {
         shouldEnable = i === 0;
       }
 
-      for (let k = 0; k < gInfo.lights.length; k++) {
-        const rl = gInfo.lights[k];
+      for (let k = 0; k < st.rectLights.length; k++) {
+        const rl = st.rectLights[k];
         if (shouldEnable && activeRectBudget < MAX_ACTIVE_RECT_LIGHTS) {
           rl.light.visible = true;
           rl.light.intensity = rl.day + (rl.night - rl.day) * nightBlend;
@@ -4719,6 +6012,7 @@ export function createWalkableStations(THREE, stationPads = []) {
 
   return {
     group,
+    stationGroups,
     colliders,
     pitStopZones,
     interactables,

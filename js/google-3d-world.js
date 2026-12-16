@@ -233,6 +233,131 @@ const LOCATION_ALIASES = Object.freeze({
   airport: 'hie',
 });
 
+// Floating 3D destination landmark beacon layout & callouts (sibling of northAlignGroup; never raycasted)
+const BEACON_DISTANCE_M = 26.0;
+const BEACON_RING_Y = 0.25;
+const BEACON_PILLAR_BOTTOM_Y = 0.3;
+const BEACON_PILLAR_TOP_Y = 19.0;
+const BEACON_PILLAR_HEIGHT = BEACON_PILLAR_TOP_Y - BEACON_PILLAR_BOTTOM_Y;
+const BEACON_PILLAR_CENTER_Y = (BEACON_PILLAR_BOTTOM_Y + BEACON_PILLAR_TOP_Y) * 0.5;
+const BEACON_PIN_BASE_Y = 19.8;
+const BEACON_BADGE_BASE_Y = 23.5;
+const BEACON_BADGE_CANVAS_W = 1024;
+const BEACON_BADGE_CANVAS_H = 256;
+const BEACON_BADGE_SCALE_X = 14.8;
+const BEACON_BADGE_SCALE_Y = 3.7;
+const BEACON_ANIM_PERIOD = Math.PI * 20;
+
+const LANDMARK_BEACON_META = Object.freeze({
+  studio_city: Object.freeze({
+    title: 'STUDIO CITY · VENTURA BLVD',
+    sub: 'LAUREL CANYON LAUNCH · MI 0.0',
+    accent: '#10b981',
+  }),
+  burbank: Object.freeze({
+    title: 'COSTCO #677 GAS',
+    sub: 'I-5 EXIT 146B · $4.839 · SPLASH 11G',
+    accent: '#e31837',
+  }),
+  gorgonio: Object.freeze({
+    title: 'SAN GORGONIO PASS',
+    sub: 'I-10 EAST · WIND FARM · MI 105',
+    accent: '#38bdf8',
+  }),
+  palmdesert: Object.freeze({
+    title: 'COSTCO #441 GAS',
+    sub: 'EXIT 131 MONTEREY · $4.159 REG 87',
+    accent: '#e31837',
+  }),
+  coachella: Object.freeze({
+    title: "LOVE'S #207 COACHELLA",
+    sub: 'EXIT 146 DILLON · $3.989 NET W/ APP',
+    accent: '#facc15',
+  }),
+  quartzsite: Object.freeze({
+    title: "LOVE'S #286 QUARTZSITE",
+    sub: 'EXIT 17 · $3.099 ($2.849 NET) · FILL FULL',
+    accent: '#facc15',
+  }),
+  wickenburg: Object.freeze({
+    title: 'HISTORIC WICKENBURG',
+    sub: 'US-60 SCENIC CORRIDOR · FRONTIER ST',
+    accent: '#f59e0b',
+  }),
+  garage: Object.freeze({
+    title: "CENTRAL STATION 8'2\"",
+    sub: '300 N CENTRAL AVE · BOOKED GARAGE',
+    accent: '#10b981',
+  }),
+  pcc: Object.freeze({
+    title: 'PHOENIX CONVENTION CTR',
+    sub: '100 N 3RD ST · AMERICAFEST 2026',
+    accent: '#ef4444',
+  }),
+  sonesta: Object.freeze({
+    title: 'SONESTA CAMELBACK',
+    sub: '2101 E CAMELBACK · #1 BASECAMP',
+    accent: '#3b82f6',
+  }),
+  hie: Object.freeze({
+    title: 'HOLIDAY INN EXPRESS',
+    sub: '800 N 44TH ST · AIRPORT NORTH',
+    accent: '#22c55e',
+  }),
+});
+
+function parseHexRgb(hex) {
+  const cleaned = typeof hex === 'string' ? hex.trim().replace(/^#/, '') : '';
+  if (/^[0-9a-fA-F]{6}$/.test(cleaned)) {
+    const n = parseInt(cleaned, 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  return [16, 185, 129];
+}
+
+function getLandmarkBeaconMeta(loc) {
+  if (loc && typeof loc.id === 'string' && Object.prototype.hasOwnProperty.call(LANDMARK_BEACON_META, loc.id)) {
+    return LANDMARK_BEACON_META[loc.id];
+  }
+  return {
+    title: (loc && loc.name ? String(loc.name) : 'DESTINATION').toUpperCase(),
+    sub: (loc && loc.tag ? String(loc.tag) : 'REAL EARTH 3D').toUpperCase(),
+    accent: '#10b981',
+  };
+}
+
+function drawRoundedRectPath(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w * 0.5, h * 0.5);
+  ctx.beginPath();
+  if (typeof ctx.arcTo === 'function') {
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.arcTo(x + w, y, x + w, y + radius, radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.arcTo(x + w, y + h, x + w - radius, y + h, radius);
+    ctx.lineTo(x + radius, y + h);
+    ctx.arcTo(x, y + h, x, y + h - radius, radius);
+    ctx.lineTo(x, y + radius);
+    ctx.arcTo(x, y, x + radius, y, radius);
+    ctx.closePath();
+  } else {
+    ctx.rect(x, y, w, h);
+  }
+}
+
+function fitBadgeFontSize(ctx, text, startSize, minSize, weight, maxWidth) {
+  let size = startSize;
+  const family = "'Inter', 'SF Pro Display', 'Segoe UI', system-ui, -apple-system, sans-serif";
+  ctx.font = `${weight} ${size}px ${family}`;
+  if (typeof ctx.measureText === 'function') {
+    while (size > minSize && ctx.measureText(text).width > maxWidth) {
+      size -= 2;
+      ctx.font = `${weight} ${size}px ${family}`;
+    }
+  }
+  return size;
+}
+
 function detectIsMobile(options) {
   if (typeof options?.isMobile === 'boolean') {
     return options.isMobile;
@@ -425,6 +550,166 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
   northAlignGroup.rotation.y = Math.PI;
   group.add(northAlignGroup);
 
+  // Floating 3D destination landmark beacon (direct child of `group`, NOT inside `northAlignGroup` /
+  // `tiles.group` so it NEVER interferes with `raycastVerticalColumn` or `clipCameraToTiles`).
+  let landmarkBeaconGroup = new THREE.Group();
+  landmarkBeaconGroup.name = 'Google3DLandmarkBeacon';
+  landmarkBeaconGroup.visible = false;
+  group.add(landmarkBeaconGroup);
+
+  let beaconRingGeo = new THREE.RingGeometry(1.55, 2.25, 48);
+  let beaconRingMat = new THREE.MeshBasicMaterial({
+    color: 0x10b981,
+    transparent: true,
+    opacity: 0.62,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    fog: false,
+    toneMapped: false,
+  });
+  let beaconRing = new THREE.Mesh(beaconRingGeo, beaconRingMat);
+  beaconRing.name = 'LandmarkBeaconRing';
+  beaconRing.rotation.x = -Math.PI * 0.5;
+  beaconRing.position.set(0, BEACON_RING_Y, 0);
+  beaconRing.castShadow = false;
+  beaconRing.receiveShadow = false;
+  beaconRing.renderOrder = 4;
+  landmarkBeaconGroup.add(beaconRing);
+
+  let beaconPillarGeo = new THREE.CylinderGeometry(0.14, 0.52, BEACON_PILLAR_HEIGHT, 20, 8, true);
+  {
+    const pos = beaconPillarGeo.attributes.position;
+    const colors = new Float32Array(pos.count * 3);
+    const halfH = BEACON_PILLAR_HEIGHT * 0.5;
+    for (let i = 0; i < pos.count; i++) {
+      const t = Math.max(0, Math.min(1, (pos.getY(i) + halfH) / BEACON_PILLAR_HEIGHT));
+      const bottomGlow = Math.pow(1 - t, 3.0) * 0.58;
+      const topGlow = Math.pow(t, 4.0) * 0.44;
+      const intensity = Math.min(1, 0.36 + bottomGlow + topGlow);
+      const o = i * 3;
+      colors[o] = intensity;
+      colors[o + 1] = intensity;
+      colors[o + 2] = intensity;
+    }
+    beaconPillarGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
+  let beaconPillarMat = new THREE.MeshBasicMaterial({
+    color: 0x10b981,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.4,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    fog: false,
+    toneMapped: false,
+  });
+  let beaconPillar = new THREE.Mesh(beaconPillarGeo, beaconPillarMat);
+  beaconPillar.name = 'LandmarkBeaconPillar';
+  beaconPillar.position.set(0, BEACON_PILLAR_CENTER_Y, 0);
+  beaconPillar.castShadow = false;
+  beaconPillar.receiveShadow = false;
+  beaconPillar.renderOrder = 4;
+  landmarkBeaconGroup.add(beaconPillar);
+
+  let beaconPinGeo = new THREE.OctahedronGeometry(0.85, 0);
+  if (beaconPinGeo.index && typeof beaconPinGeo.toNonIndexed === 'function') {
+    const nonIdx = beaconPinGeo.toNonIndexed();
+    beaconPinGeo.dispose();
+    beaconPinGeo = nonIdx;
+  }
+  {
+    const pos = beaconPinGeo.attributes.position;
+    const pinColors = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i += 3) {
+      const cx = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3;
+      const cy = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3;
+      const cz = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
+      const isUpper = cy >= 0;
+      const isAlt = cx * cz >= 0;
+      const shade = isUpper ? (isAlt ? 1.0 : 0.88) : (isAlt ? 0.72 : 0.60);
+      for (let v = 0; v < 3; v++) {
+        const o = (i + v) * 3;
+        pinColors[o] = shade;
+        pinColors[o + 1] = shade;
+        pinColors[o + 2] = shade;
+      }
+    }
+    beaconPinGeo.setAttribute('color', new THREE.BufferAttribute(pinColors, 3));
+  }
+  let beaconPinMat = new THREE.MeshBasicMaterial({
+    color: 0x10b981,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.94,
+    fog: false,
+    toneMapped: false,
+  });
+  let beaconPin = new THREE.Mesh(beaconPinGeo, beaconPinMat);
+  beaconPin.name = 'LandmarkBeaconPin';
+  beaconPin.position.set(0, BEACON_PIN_BASE_Y, 0);
+  beaconPin.scale.set(0.85, 1.35, 0.85);
+  beaconPin.castShadow = false;
+  beaconPin.receiveShadow = false;
+  beaconPin.renderOrder = 5;
+  landmarkBeaconGroup.add(beaconPin);
+
+  let beaconBadgeCanvas = null;
+  let beaconBadgeCtx = null;
+  let beaconFallbackData = null;
+  let beaconBadgeTexture = null;
+
+  if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = BEACON_BADGE_CANVAS_W;
+      canvas.height = BEACON_BADGE_CANVAS_H;
+      const ctx = typeof canvas.getContext === 'function' ? canvas.getContext('2d') : null;
+      if (ctx) {
+        beaconBadgeCanvas = canvas;
+        beaconBadgeCtx = ctx;
+        beaconBadgeTexture = new THREE.CanvasTexture(canvas);
+        beaconBadgeTexture.minFilter = THREE.LinearMipmapLinearFilter;
+        beaconBadgeTexture.magFilter = THREE.LinearFilter;
+        beaconBadgeTexture.anisotropy = Math.min(4, getMaxAnisotropy());
+      }
+    } catch {
+      beaconBadgeCanvas = null;
+      beaconBadgeCtx = null;
+      beaconBadgeTexture = null;
+    }
+  }
+
+  if (!beaconBadgeTexture) {
+    beaconFallbackData = new Uint8Array(4 * 4 * 4);
+    beaconBadgeTexture = new THREE.DataTexture(beaconFallbackData, 4, 4, THREE.RGBAFormat);
+    beaconBadgeTexture.minFilter = THREE.LinearFilter;
+    beaconBadgeTexture.magFilter = THREE.LinearFilter;
+  }
+  if ('SRGBColorSpace' in THREE) {
+    beaconBadgeTexture.colorSpace = THREE.SRGBColorSpace;
+  }
+  beaconBadgeTexture.needsUpdate = true;
+
+  let beaconBadgeMat = new THREE.SpriteMaterial({
+    map: beaconBadgeTexture,
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+    toneMapped: false,
+  });
+  let beaconBadge = new THREE.Sprite(beaconBadgeMat);
+  beaconBadge.name = 'LandmarkBeaconBadge';
+  beaconBadge.position.set(0, BEACON_BADGE_BASE_Y, 0);
+  beaconBadge.scale.set(BEACON_BADGE_SCALE_X, BEACON_BADGE_SCALE_Y, 1);
+  beaconBadge.renderOrder = 6;
+  landmarkBeaconGroup.add(beaconBadge);
+
+  let beaconAnimTime = 0;
+  let beaconLastRenderedId = null;
+
   // Scratch objects reused every frame (zero GC in hot paths)
   const _raycaster = new THREE.Raycaster();
   const _rayOrigin = new THREE.Vector3();
@@ -538,6 +823,146 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
         children[i].updateMatrixWorld(true);
       }
     }
+  }
+
+  function renderLandmarkBadge(meta) {
+    if (!beaconBadgeTexture || !meta) return;
+    const [r, g, b] = parseHexRgb(meta.accent);
+
+    if (beaconBadgeCtx && beaconBadgeCanvas) {
+      const ctx = beaconBadgeCtx;
+      const w = BEACON_BADGE_CANVAS_W;
+      const h = BEACON_BADGE_CANVAS_H;
+      const px = 18;
+      const py = 18;
+      const pw = w - px * 2;
+      const ph = h - py * 2;
+      const pr = 30;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Dark slate glass pill with soft drop shadow
+      ctx.save();
+      ctx.shadowColor = 'rgba(2, 6, 23, 0.72)';
+      ctx.shadowBlur = 22;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 6;
+      const bgGrad = ctx.createLinearGradient(0, py, 0, py + ph);
+      bgGrad.addColorStop(0, 'rgba(15, 23, 42, 0.94)');
+      bgGrad.addColorStop(1, 'rgba(7, 11, 22, 0.92)');
+      drawRoundedRectPath(ctx, px, py, pw, ph, pr);
+      ctx.fillStyle = bgGrad;
+      ctx.fill();
+      ctx.restore();
+
+      // Clipped interior glass sheen + colored top & left accent stripes
+      ctx.save();
+      drawRoundedRectPath(ctx, px, py, pw, ph, pr);
+      ctx.clip();
+
+      const sheenGrad = ctx.createLinearGradient(0, py, 0, py + ph * 0.55);
+      sheenGrad.addColorStop(0, 'rgba(255, 255, 255, 0.09)');
+      sheenGrad.addColorStop(1, 'rgba(255, 255, 255, 0.0)');
+      ctx.fillStyle = sheenGrad;
+      ctx.fillRect(px, py, pw, ph * 0.55);
+
+      const glowGrad = ctx.createLinearGradient(px, 0, px + 260, 0);
+      glowGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.22)`);
+      glowGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0.0)`);
+      ctx.fillStyle = glowGrad;
+      ctx.fillRect(px, py, 260, ph);
+
+      // Top accent stripe
+      ctx.fillStyle = meta.accent;
+      ctx.fillRect(px, py, pw, 8);
+
+      // Left accent stripe
+      ctx.fillStyle = meta.accent;
+      ctx.fillRect(px, py, 16, ph);
+      ctx.restore();
+
+      // Crisp pill border
+      drawRoundedRectPath(ctx, px + 1, py + 1, pw - 2, ph - 2, pr - 1);
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(226, 232, 240, 0.24)';
+      ctx.stroke();
+
+      // Auto-fitted zero-clip bold typography via measureText
+      const textX = px + 48;
+      const maxTextW = pw - 84;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+
+      fitBadgeFontSize(ctx, meta.title, 66, 28, 800, maxTextW);
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.65)';
+      ctx.shadowBlur = 8;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 2;
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillText(meta.title, textX, 102, maxTextW);
+      ctx.restore();
+
+      // Subtle divider hairline
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.fillRect(textX, 144, Math.min(maxTextW, 760), 2);
+
+      fitBadgeFontSize(ctx, meta.sub, 38, 20, 600, maxTextW);
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowBlur = 6;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 1;
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(meta.sub, textX, 184, maxTextW);
+      ctx.restore();
+
+      beaconBadgeTexture.needsUpdate = true;
+      return;
+    }
+
+    // Headless-safe fallback DataTexture update (zero allocations)
+    if (beaconFallbackData) {
+      for (let row = 0; row < 4; row++) {
+        for (let col = 0; col < 4; col++) {
+          const idx = (row * 4 + col) * 4;
+          const isAccent = row === 3 || col === 0;
+          beaconFallbackData[idx] = isAccent ? r : 15;
+          beaconFallbackData[idx + 1] = isAccent ? g : 23;
+          beaconFallbackData[idx + 2] = isAccent ? b : 42;
+          beaconFallbackData[idx + 3] = isAccent ? 255 : 235;
+        }
+      }
+      beaconBadgeTexture.needsUpdate = true;
+    }
+  }
+
+  function updateLandmarkBeacon(loc) {
+    if (disposed || !landmarkBeaconGroup || !loc) return;
+    const headingDeg = Number.isFinite(loc.heading) ? loc.heading : 0;
+    const headingRad = headingDeg * DEG2RAD;
+    const dirX = Math.sin(headingRad);
+    const dirZ = -Math.cos(headingRad);
+
+    landmarkBeaconGroup.position.set(dirX * BEACON_DISTANCE_M, 0, dirZ * BEACON_DISTANCE_M);
+
+    const meta = getLandmarkBeaconMeta(loc);
+    if (beaconRingMat) beaconRingMat.color.set(meta.accent);
+    if (beaconPillarMat) beaconPillarMat.color.set(meta.accent);
+    if (beaconPinMat) beaconPinMat.color.set(meta.accent);
+
+    const renderKey = `${loc.id || ''}|${meta.title}|${meta.sub}|${meta.accent}`;
+    if (renderKey !== beaconLastRenderedId) {
+      beaconLastRenderedId = renderKey;
+      renderLandmarkBadge(meta);
+    }
+
+    if (beaconBadge) {
+      beaconBadge.userData.title = meta.title;
+      beaconBadge.userData.sub = meta.sub;
+      beaconBadge.userData.accent = meta.accent;
+    }
+    landmarkBeaconGroup.userData.locationId = loc.id || null;
   }
 
   function syncCameraResolution(cam) {
@@ -1003,6 +1428,10 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
 
     active = true;
     group.visible = true;
+    updateLandmarkBeacon(currentLocation);
+    if (landmarkBeaconGroup) {
+      landmarkBeaconGroup.visible = true;
+    }
     syncGroupMatrices();
     attributionDirty = true;
 
@@ -1022,12 +1451,21 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
       applyLocationOrientation(currentLocation, true);
     }
 
+    updateLandmarkBeacon(currentLocation);
+    if (landmarkBeaconGroup) {
+      landmarkBeaconGroup.visible = active;
+      landmarkBeaconGroup.updateMatrixWorld(true);
+    }
+
     return currentLocation;
   }
 
   function deactivate() {
     active = false;
     group.visible = false;
+    if (landmarkBeaconGroup) {
+      landmarkBeaconGroup.visible = false;
+    }
     invalidateGroundCache();
     // Pause pending downloads and flush cached sub-tile GPU VRAM cleanly so Custom World
     // runs lean & fast, while retaining `tiles.root` + the 3-hour Google auth session token
@@ -1218,6 +1656,26 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
     const safeDt = Number.isFinite(dt) && dt > 0 ? Math.min(dt, 0.25) : 0.016;
     frameIndex++;
 
+    // Gently animate the floating destination landmark beacon (zero GC allocations)
+    if (landmarkBeaconGroup && landmarkBeaconGroup.visible) {
+      beaconAnimTime += safeDt;
+      if (beaconAnimTime > BEACON_ANIM_PERIOD) {
+        beaconAnimTime -= BEACON_ANIM_PERIOD;
+      }
+      const pulsePhase = Math.sin(beaconAnimTime * 2.4);
+      const ringScale = 1 + 0.14 * pulsePhase;
+      beaconRing.scale.set(ringScale, ringScale, 1);
+      beaconRingMat.opacity = 0.42 + 0.24 * (0.5 + 0.5 * pulsePhase);
+
+      beaconPillarMat.opacity = 0.34 + 0.10 * Math.sin(beaconAnimTime * 2.4 + 0.8);
+
+      const bobOffset = Math.sin(beaconAnimTime * 2.1) * 0.45;
+      beaconPin.position.y = BEACON_PIN_BASE_Y + bobOffset;
+      beaconPin.rotation.y = (beaconPin.rotation.y + safeDt * 1.15) % (Math.PI * 2);
+
+      beaconBadge.position.y = BEACON_BADGE_BASE_Y + bobOffset * 0.65;
+    }
+
     const targetCam = cam || activeCamera;
     if (targetCam) {
       if (targetCam !== activeCamera) {
@@ -1325,6 +1783,42 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
     disposed = true;
     active = false;
     group.visible = false;
+    if (landmarkBeaconGroup) {
+      landmarkBeaconGroup.visible = false;
+      if (landmarkBeaconGroup.parent) {
+        landmarkBeaconGroup.parent.remove(landmarkBeaconGroup);
+      }
+    }
+    try {
+      if (beaconRingGeo) beaconRingGeo.dispose();
+      if (beaconRingMat) beaconRingMat.dispose();
+      if (beaconPillarGeo) beaconPillarGeo.dispose();
+      if (beaconPillarMat) beaconPillarMat.dispose();
+      if (beaconPinGeo) beaconPinGeo.dispose();
+      if (beaconPinMat) beaconPinMat.dispose();
+      if (beaconBadgeTexture) beaconBadgeTexture.dispose();
+      if (beaconBadgeMat) beaconBadgeMat.dispose();
+    } catch {
+      // Ignore beacon teardown errors
+    }
+    landmarkBeaconGroup = null;
+    beaconRingGeo = null;
+    beaconRingMat = null;
+    beaconRing = null;
+    beaconPillarGeo = null;
+    beaconPillarMat = null;
+    beaconPillar = null;
+    beaconPinGeo = null;
+    beaconPinMat = null;
+    beaconPin = null;
+    beaconBadgeCanvas = null;
+    beaconBadgeCtx = null;
+    beaconFallbackData = null;
+    beaconBadgeTexture = null;
+    beaconBadgeMat = null;
+    beaconBadge = null;
+    beaconLastRenderedId = null;
+
     invalidateGroundCache();
 
     if (tiles) {

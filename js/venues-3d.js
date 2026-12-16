@@ -32,6 +32,16 @@ try {
   importedCreateRealisticWater = null;
 }
 
+// Resiliently load BufferGeometryUtils.mergeGeometries so browser importmap & loader-backed
+// Node use genuine Three.js BufferGeometryUtils while bare headless Node falls back cleanly.
+let addonMergeGeometries = null;
+try {
+  const bgu = await import('three/addons/utils/BufferGeometryUtils.js');
+  if (typeof bgu?.mergeGeometries === 'function') addonMergeGeometries = bgu.mergeGeometries;
+} catch (_err) {
+  addonMergeGeometries = null;
+}
+
 const ARCH_PALETTE = {
   // Streetscape, Light Rail & Civic Plaza
   asphalt: 0x252428,
@@ -683,7 +693,7 @@ function createWaterSurface(THREE, width, depth, {
   const mesh = new THREE.Mesh(geo, mat);
   mesh.name = name;
   if (animHooks) {
-    animHooks.fallbackPoolWaters.push({ tex: poolTex, mat });
+    animHooks.fallbackPoolWaters.push({ tex: poolTex, mat, mesh });
   }
   return mesh;
 }
@@ -1882,10 +1892,10 @@ function createWavingFlag(THREE, texture, { poleHeight = 11.4, flagW = 3.2, flag
     new THREE.MeshStandardMaterial({ map: texture, roughness: 0.65, side: THREE.DoubleSide })
   );
   flagMesh.position.y = poleHeight - flagH * 0.55;
-  flagMesh.castShadow = true;
+  flagMesh.castShadow = false;
   g.add(flagMesh);
 
-  return { group: g, flagGeo, flagW };
+  return { group: g, flagMesh, flagGeo, flagW };
 }
 
 /**
@@ -1934,16 +1944,23 @@ function createStreetSignPost(THREE, shared, labelA, labelB) {
 
   const bladeW = 3.2;
   const bladeH = 0.70;
-  const texA = makeArchSignTexture(THREE, bladeW, bladeH, {
-    bg: '#0c5234',
-    bg2: '#083a24',
-    border: '#eef7f1',
-    bezelColor: '#093421',
-    bezelWidth: 16,
-    cornerHardware: false,
-    paddingX: 0.10,
-    lines: [{ text: labelA, color: '#ffffff', weight: '800' }]
-  });
+  const bladeCache = shared && (shared._streetBladeTexCache || (shared._streetBladeTexCache = new Map()));
+  const getBladeTex = (label) => {
+    if (bladeCache && bladeCache.has(label)) return bladeCache.get(label);
+    const tex = makeArchSignTexture(THREE, bladeW, bladeH, {
+      bg: '#0c5234',
+      bg2: '#083a24',
+      border: '#eef7f1',
+      bezelColor: '#093421',
+      bezelWidth: 16,
+      cornerHardware: false,
+      paddingX: 0.10,
+      lines: [{ text: label, color: '#ffffff', weight: '800' }]
+    });
+    if (bladeCache) bladeCache.set(label, tex);
+    return tex;
+  };
+  const texA = getBladeTex(labelA);
   const bladeA = createSignMesh(THREE, bladeW, bladeH, texA, {
     frameColor: 0x0b3a25,
     emissiveIntensity: 0.68,
@@ -1954,16 +1971,7 @@ function createStreetSignPost(THREE, shared, labelA, labelB) {
   g.add(bladeA);
 
   if (labelB) {
-    const texB = makeArchSignTexture(THREE, bladeW, bladeH, {
-      bg: '#0c5234',
-      bg2: '#083a24',
-      border: '#eef7f1',
-      bezelColor: '#093421',
-      bezelWidth: 16,
-      cornerHardware: false,
-      paddingX: 0.10,
-      lines: [{ text: labelB, color: '#ffffff', weight: '800' }]
-    });
+    const texB = getBladeTex(labelB);
     const bladeB = createSignMesh(THREE, bladeW, bladeH, texB, {
       frameColor: 0x0b3a25,
       emissiveIntensity: 0.68,
@@ -3754,7 +3762,7 @@ function buildFuentesRallyVenue(THREE, animHooks, shared) {
   groundFog.rotation.x = -Math.PI / 2;
   groundFog.position.set(0, 0.36, -0.5);
   g.add(groundFog);
-  animHooks.rallyFog = { groundFogMat };
+  animHooks.rallyFog = { groundFogMat, mesh: groundFog };
 
   const obsidianMat = pbr.createTiledVariant('darkBasalt', 3, 2, {
     color: 0x22242c,
@@ -5191,6 +5199,7 @@ function buildPhoenixStreetGrid(THREE, animHooks, shared) {
 
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(2.1, len), segMat);
     mesh.rotation.x = -Math.PI / 2;
+    animHooks.walkLegMeshes.push(mesh);
     const holder = new THREE.Group();
     holder.position.set((x1 + x2) * 0.5, 0.074, (z1 + z2) * 0.5);
     holder.rotation.y = angle + Math.PI;
@@ -5338,6 +5347,1247 @@ function buildPhoenixStreetGrid(THREE, animHooks, shared) {
 }
 
 // ============================================================================
+// AGGRESSIVE STATIC GEOMETRY MERGER, SIGN ATLAS PACKER & SHADOW CASTER BUDGETER
+// ============================================================================
+
+function fallbackMergeGeometries(THREE, geos) {
+  if (!Array.isArray(geos) || geos.length === 0) return null;
+  const prepared = [];
+  let totalVerts = 0;
+  for (let i = 0; i < geos.length; i++) {
+    const raw = geos[i];
+    if (!raw || !raw.attributes?.position || raw.attributes.position.count === 0) continue;
+    const g = raw.index ? raw.toNonIndexed() : raw;
+    prepared.push(g);
+    totalVerts += g.attributes.position.count;
+  }
+  if (prepared.length === 0 || totalVerts === 0) return null;
+  if (prepared.length === 1) {
+    const single = prepared[0].clone();
+    single.computeBoundingBox();
+    single.computeBoundingSphere();
+    return single;
+  }
+
+  const first = prepared[0];
+  const attrNames = Object.keys(first.attributes);
+  const buffers = {};
+  for (let a = 0; a < attrNames.length; a++) {
+    const name = attrNames[a];
+    const attr0 = first.attributes[name];
+    buffers[name] = {
+      itemSize: attr0.itemSize,
+      normalized: Boolean(attr0.normalized),
+      array: new Float32Array(totalVerts * attr0.itemSize)
+    };
+  }
+
+  let vertOffset = 0;
+  for (let i = 0; i < prepared.length; i++) {
+    const g = prepared[i];
+    const vCount = g.attributes.position.count;
+    for (let a = 0; a < attrNames.length; a++) {
+      const name = attrNames[a];
+      const buf = buffers[name];
+      const attr = g.attributes[name];
+      const dst = buf.array;
+      const base = vertOffset * buf.itemSize;
+      if (attr && attr.itemSize === buf.itemSize) {
+        if (attr.isInterleavedBufferAttribute || !(attr.array instanceof Float32Array)) {
+          for (let v = 0; v < vCount; v++) {
+            const o = base + v * buf.itemSize;
+            dst[o] = attr.getX(v);
+            if (buf.itemSize > 1) dst[o + 1] = attr.getY(v);
+            if (buf.itemSize > 2) dst[o + 2] = attr.getZ(v);
+            if (buf.itemSize > 3) dst[o + 3] = attr.getW(v);
+          }
+        } else {
+          dst.set(attr.array.subarray(0, vCount * buf.itemSize), base);
+        }
+      }
+    }
+    vertOffset += vCount;
+  }
+
+  for (let i = 0; i < prepared.length; i++) {
+    if (prepared[i] !== geos[i]) prepared[i].dispose();
+  }
+
+  const merged = new THREE.BufferGeometry();
+  for (let a = 0; a < attrNames.length; a++) {
+    const name = attrNames[a];
+    const buf = buffers[name];
+    merged.setAttribute(name, new THREE.BufferAttribute(buf.array, buf.itemSize, buf.normalized));
+  }
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+function mergeGeosSafe(THREE, geos) {
+  if (!Array.isArray(geos) || geos.length === 0) return null;
+  if (geos.length === 1) {
+    const single = geos[0].clone();
+    single.computeBoundingBox();
+    single.computeBoundingSphere();
+    return single;
+  }
+  if (typeof addonMergeGeometries === 'function') {
+    try {
+      const res = addonMergeGeometries(geos, false);
+      if (res && res.attributes?.position && res.attributes.position.count > 0) {
+        res.computeBoundingBox();
+        res.computeBoundingSphere();
+        return res;
+      }
+    } catch (_err) {
+      // Fall through cleanly to fallbackMergeGeometries
+    }
+  }
+  return fallbackMergeGeometries(THREE, geos);
+}
+
+function sliceNonIndexedGeometry(THREE, nonIdxGeo, start, count) {
+  const posAttr = nonIdxGeo.attributes?.position;
+  if (!posAttr || count <= 0 || start < 0 || start + count > posAttr.count) return null;
+  const sub = new THREE.BufferGeometry();
+  const attrKeys = ['position', 'normal', 'uv', 'uv1', 'color'];
+  for (let i = 0; i < attrKeys.length; i++) {
+    const k = attrKeys[i];
+    const src = nonIdxGeo.attributes[k];
+    if (!src) continue;
+    const itemSize = src.itemSize;
+    const out = new Float32Array(count * itemSize);
+    if (src.isInterleavedBufferAttribute || !(src.array instanceof Float32Array)) {
+      for (let v = 0; v < count; v++) {
+        const idx = start + v;
+        const o = v * itemSize;
+        out[o] = src.getX(idx);
+        if (itemSize > 1) out[o + 1] = src.getY(idx);
+        if (itemSize > 2) out[o + 2] = src.getZ(idx);
+        if (itemSize > 3) out[o + 3] = src.getW(idx);
+      }
+    } else {
+      out.set(src.array.subarray(start * itemSize, (start + count) * itemSize));
+    }
+    sub.setAttribute(k, new THREE.Float32BufferAttribute(out, itemSize));
+  }
+  return sub;
+}
+
+function flipGeometryWinding(geo) {
+  const pos = geo.attributes?.position;
+  if (!pos || pos.count < 3) return;
+  const attrNames = Object.keys(geo.attributes);
+  for (let a = 0; a < attrNames.length; a++) {
+    const attr = geo.attributes[attrNames[a]];
+    const arr = attr.array;
+    const stride = attr.itemSize;
+    for (let v = 0; v + 2 < pos.count; v += 3) {
+      const i1 = (v + 1) * stride;
+      const i2 = (v + 2) * stride;
+      for (let c = 0; c < stride; c++) {
+        const tmp = arr[i1 + c];
+        arr[i1 + c] = arr[i2 + c];
+        arr[i2 + c] = tmp;
+      }
+    }
+    attr.needsUpdate = true;
+  }
+}
+
+function transformAndSanitizeGeo(THREE, rawGeo, localMat) {
+  const geo = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo.clone();
+  const posAttr = geo.attributes?.position;
+  if (!posAttr || posAttr.count === 0) {
+    geo.dispose();
+    return null;
+  }
+  geo.clearGroups();
+  geo.applyMatrix4(localMat);
+
+  const det = localMat.determinant();
+  if (det < 0) {
+    flipGeometryWinding(geo);
+    geo.computeVertexNormals();
+  } else if (!geo.attributes.normal) {
+    geo.computeVertexNormals();
+  }
+
+  // Validate positions have zero NaNs/Infinities
+  const pArr = geo.attributes.position.array;
+  for (let i = 0; i < pArr.length; i++) {
+    if (!Number.isFinite(pArr[i])) {
+      geo.dispose();
+      return null;
+    }
+  }
+
+  // Ensure clean Float32Array normals with zero NaNs
+  const vCount = geo.attributes.position.count;
+  const nSrc = geo.attributes.normal;
+  const nArr = new Float32Array(vCount * 3);
+  if (nSrc && nSrc.count >= vCount) {
+    for (let v = 0; v < vCount; v++) {
+      let nx = nSrc.getX(v);
+      let ny = nSrc.getY(v);
+      let nz = nSrc.getZ(v);
+      const len = Math.hypot(nx, ny, nz);
+      if (!Number.isFinite(len) || len < 1e-6) {
+        nx = 0; ny = 1; nz = 0;
+      } else {
+        nx /= len; ny /= len; nz /= len;
+      }
+      nArr[v * 3] = nx;
+      nArr[v * 3 + 1] = ny;
+      nArr[v * 3 + 2] = nz;
+    }
+  } else {
+    for (let v = 0; v < vCount; v++) {
+      nArr[v * 3 + 1] = 1;
+    }
+  }
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(nArr, 3));
+
+  // Ensure clean Float32Array uv
+  const uSrc = geo.attributes.uv;
+  const uArr = new Float32Array(vCount * 2);
+  if (uSrc && uSrc.count >= vCount) {
+    for (let v = 0; v < vCount; v++) {
+      const u = uSrc.getX(v);
+      const vv = uSrc.getY(v);
+      uArr[v * 2] = Number.isFinite(u) ? u : 0;
+      uArr[v * 2 + 1] = Number.isFinite(vv) ? vv : 0;
+    }
+  }
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uArr, 2));
+
+  // Ensure plain Float32BufferAttribute for position
+  if (!(geo.attributes.position.array instanceof Float32Array) || geo.attributes.position.isInterleavedBufferAttribute) {
+    const pCopy = new Float32Array(vCount * 3);
+    for (let v = 0; v < vCount; v++) {
+      pCopy[v * 3] = geo.attributes.position.getX(v);
+      pCopy[v * 3 + 1] = geo.attributes.position.getY(v);
+      pCopy[v * 3 + 2] = geo.attributes.position.getZ(v);
+    }
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pCopy, 3));
+  }
+
+  // Strip any unexpected attributes (keep optional color / uv1 only when valid)
+  const keep = new Set(['position', 'normal', 'uv', 'uv1', 'color']);
+  for (const attrName of Object.keys(geo.attributes)) {
+    if (!keep.has(attrName)) geo.deleteAttribute(attrName);
+  }
+  return geo;
+}
+
+function finalizeBucketGeoAttributes(THREE, geo, { needsColor = false, bakeRgb = null, needsUv1 = false } = {}) {
+  const vCount = geo.attributes.position.count;
+  if (needsColor) {
+    const r = bakeRgb ? bakeRgb[0] : 1;
+    const g = bakeRgb ? bakeRgb[1] : 1;
+    const b = bakeRgb ? bakeRgb[2] : 1;
+    const existing = geo.attributes.color;
+    const cArr = new Float32Array(vCount * 3);
+    if (existing && existing.count >= vCount) {
+      for (let v = 0; v < vCount; v++) {
+        cArr[v * 3] = existing.getX(v) * r;
+        cArr[v * 3 + 1] = existing.getY(v) * g;
+        cArr[v * 3 + 2] = existing.getZ(v) * b;
+      }
+    } else {
+      for (let v = 0; v < vCount; v++) {
+        cArr[v * 3] = r;
+        cArr[v * 3 + 1] = g;
+        cArr[v * 3 + 2] = b;
+      }
+    }
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(cArr, 3));
+  } else if (geo.attributes.color) {
+    geo.deleteAttribute('color');
+  }
+
+  if (needsUv1) {
+    const existingUv1 = geo.attributes.uv1;
+    const uv1Arr = new Float32Array(vCount * 2);
+    const src = existingUv1 && existingUv1.count >= vCount ? existingUv1 : geo.attributes.uv;
+    for (let v = 0; v < vCount; v++) {
+      uv1Arr[v * 2] = src.getX(v);
+      uv1Arr[v * 2 + 1] = src.getY(v);
+    }
+    geo.setAttribute('uv1', new THREE.Float32BufferAttribute(uv1Arr, 2));
+  } else if (geo.attributes.uv1) {
+    geo.deleteAttribute('uv1');
+  }
+  return geo;
+}
+
+function createMaxRectsBin(atlasW, atlasH, margin) {
+  return {
+    width: atlasW,
+    height: atlasH,
+    freeRects: [{ x: margin, y: margin, w: atlasW - margin, h: atlasH - margin }]
+  };
+}
+
+function tryPlaceMaxRects(bin, slotW, slotH) {
+  let bestIdx = -1;
+  let bestShort = Infinity;
+  let bestLong = Infinity;
+  let bestX = 0;
+  let bestY = 0;
+
+  for (let i = 0; i < bin.freeRects.length; i++) {
+    const fr = bin.freeRects[i];
+    if (slotW <= fr.w && slotH <= fr.h) {
+      const remW = fr.w - slotW;
+      const remH = fr.h - slotH;
+      const shortSide = Math.min(remW, remH);
+      const longSide = Math.max(remW, remH);
+      if (shortSide < bestShort || (shortSide === bestShort && longSide < bestLong)) {
+        bestShort = shortSide;
+        bestLong = longSide;
+        bestIdx = i;
+        bestX = fr.x;
+        bestY = fr.y;
+      }
+    }
+  }
+  if (bestIdx === -1) return null;
+
+  const placed = { x: bestX, y: bestY, w: slotW, h: slotH };
+  const nextFree = [];
+  for (let i = 0; i < bin.freeRects.length; i++) {
+    const fr = bin.freeRects[i];
+    if (
+      placed.x >= fr.x + fr.w ||
+      placed.x + placed.w <= fr.x ||
+      placed.y >= fr.y + fr.h ||
+      placed.y + placed.h <= fr.y
+    ) {
+      nextFree.push(fr);
+      continue;
+    }
+    if (placed.x > fr.x) {
+      nextFree.push({ x: fr.x, y: fr.y, w: placed.x - fr.x, h: fr.h });
+    }
+    if (placed.x + placed.w < fr.x + fr.w) {
+      nextFree.push({
+        x: placed.x + placed.w,
+        y: fr.y,
+        w: (fr.x + fr.w) - (placed.x + placed.w),
+        h: fr.h
+      });
+    }
+    if (placed.y > fr.y) {
+      nextFree.push({ x: fr.x, y: fr.y, w: fr.w, h: placed.y - fr.y });
+    }
+    if (placed.y + placed.h < fr.y + fr.h) {
+      nextFree.push({
+        x: fr.x,
+        y: placed.y + placed.h,
+        w: fr.w,
+        h: (fr.y + fr.h) - (placed.y + placed.h)
+      });
+    }
+  }
+
+  const pruned = [];
+  for (let i = 0; i < nextFree.length; i++) {
+    const a = nextFree[i];
+    if (a.w <= 0 || a.h <= 0) continue;
+    let contained = false;
+    for (let j = 0; j < nextFree.length; j++) {
+      if (i === j) continue;
+      const b = nextFree[j];
+      if (
+        a.x >= b.x &&
+        a.y >= b.y &&
+        a.x + a.w <= b.x + b.w &&
+        a.y + a.h <= b.y + b.h
+      ) {
+        if (a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h && j > i) {
+          continue;
+        }
+        contained = true;
+        break;
+      }
+    }
+    if (!contained) pruned.push(a);
+  }
+  bin.freeRects = pruned;
+  return placed;
+}
+
+function packSignTilesIntoAtlases(THREE, tiles, {
+  atlasSize = 2048,
+  margin = 4,
+  extrude = 2,
+  transparent = false
+} = {}) {
+  const maxContent = atlasSize - 2 * (margin + extrude);
+  const sizedTiles = tiles.map((t) => {
+    const srcW = Math.max(1, Math.round(t.image.width));
+    const srcH = Math.max(1, Math.round(t.image.height));
+    const scale = Math.min(1, maxContent / srcW, maxContent / srcH);
+    const pw = Math.max(1, Math.floor(srcW * scale));
+    const ph = Math.max(1, Math.floor(srcH * scale));
+    return {
+      ...t,
+      srcW,
+      srcH,
+      pw,
+      ph,
+      slotW: pw + 2 * extrude + margin,
+      slotH: ph + 2 * extrude + margin
+    };
+  });
+
+  // Try 3 deterministic sort heuristics and keep the packing with the fewest atlas sheets
+  const sortComparators = [
+    (a, b) => (b.pw - a.pw) || (b.ph - a.ph),
+    (a, b) => (b.ph - a.ph) || (b.pw - a.pw),
+    (a, b) => (b.ph * b.pw) - (a.ph * a.pw) || (b.ph - a.ph)
+  ];
+  let sheets = null;
+  for (let c = 0; c < sortComparators.length; c++) {
+    const ordered = sizedTiles.slice().sort(sortComparators[c]);
+    const trialSheets = [];
+    for (let i = 0; i < ordered.length; i++) {
+      const tile = ordered[i];
+      let placedSheet = null;
+      let placedRect = null;
+      for (let s = 0; s < trialSheets.length; s++) {
+        const rect = tryPlaceMaxRects(trialSheets[s].bin, tile.slotW, tile.slotH);
+        if (rect) {
+          placedSheet = trialSheets[s];
+          placedRect = rect;
+          break;
+        }
+      }
+      if (!placedSheet) {
+        const bin = createMaxRectsBin(atlasSize, atlasSize, margin);
+        placedRect = tryPlaceMaxRects(bin, tile.slotW, tile.slotH);
+        placedSheet = { bin, items: [] };
+        trialSheets.push(placedSheet);
+      }
+      if (placedRect) {
+        placedSheet.items.push({
+          tile,
+          px: placedRect.x + extrude,
+          py: placedRect.y + extrude,
+          pw: tile.pw,
+          ph: tile.ph
+        });
+      }
+    }
+    if (!sheets || trialSheets.length < sheets.length) {
+      sheets = trialSheets;
+    }
+  }
+
+  return sheets.map((sheet) => {
+    const { canvas, ctx } = makeSafeCanvas(atlasSize, atlasSize);
+    if (transparent) {
+      if (typeof ctx.clearRect === 'function') ctx.clearRect(0, 0, atlasSize, atlasSize);
+    } else {
+      ctx.fillStyle = '#101218';
+      ctx.fillRect(0, 0, atlasSize, atlasSize);
+    }
+    if ('imageSmoothingEnabled' in ctx) ctx.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+
+    const slotMap = new Map();
+    for (let i = 0; i < sheet.items.length; i++) {
+      const { tile, px, py, pw, ph } = sheet.items[i];
+      const img = tile.image;
+      const srcW = tile.srcW;
+      const srcH = tile.srcH;
+      if (typeof ctx.drawImage === 'function' && img) {
+        try {
+          ctx.drawImage(img, 0, 0, srcW, srcH, px, py, pw, ph);
+          if (extrude > 0) {
+            ctx.drawImage(img, 0, 0, srcW, 1, px, py - extrude, pw, extrude);
+            ctx.drawImage(img, 0, srcH - 1, srcW, 1, px, py + ph, pw, extrude);
+            ctx.drawImage(img, 0, 0, 1, srcH, px - extrude, py, extrude, ph);
+            ctx.drawImage(img, srcW - 1, 0, 1, srcH, px + pw, py, extrude, ph);
+            ctx.drawImage(img, 0, 0, 1, 1, px - extrude, py - extrude, extrude, extrude);
+            ctx.drawImage(img, srcW - 1, 0, 1, 1, px + pw, py - extrude, extrude, extrude);
+            ctx.drawImage(img, 0, srcH - 1, 1, 1, px - extrude, py + ph, extrude, extrude);
+            ctx.drawImage(img, srcW - 1, srcH - 1, 1, 1, px + pw, py + ph, extrude, extrude);
+          }
+        } catch (_err) {
+          // Headless mock canvas guard
+        }
+      }
+      slotMap.set(tile.imgKey, { px, py, pw, ph });
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.anisotropy = 16;
+    if (THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
+    if (THREE.ClampToEdgeWrapping) {
+      texture.wrapS = THREE.ClampToEdgeWrapping;
+      texture.wrapT = THREE.ClampToEdgeWrapping;
+    }
+    texture.flipY = true;
+    texture.needsUpdate = true;
+
+    return { texture, atlasSize, slotMap, items: sheet.items };
+  });
+}
+
+function mergeStaticVenuesGroup(THREE, rootGroup, excludeSet) {
+  rootGroup.updateMatrixWorld(true);
+  const invRootWorld = new THREE.Matrix4().copy(rootGroup.matrixWorld).invert();
+
+  const imgKeyMap = new WeakMap();
+  let nextImgKey = 1;
+  function getTexImageKey(tex) {
+    if (!tex) return '-';
+    const src = tex.image || tex.source?.data;
+    if (src && (typeof src === 'object' || typeof src === 'function')) {
+      if (!imgKeyMap.has(src)) imgKeyMap.set(src, `I${nextImgKey++}`);
+      return imgKeyMap.get(src);
+    }
+    return `T_${tex.uuid}`;
+  }
+
+  function cloneUnitRepeatTexture(tex) {
+    if (!tex) return null;
+    if (
+      tex.wrapS === THREE.RepeatWrapping &&
+      tex.wrapT === THREE.RepeatWrapping &&
+      Math.abs((tex.repeat?.x ?? 1) - 1) < 1e-4 &&
+      Math.abs((tex.repeat?.y ?? 1) - 1) < 1e-4 &&
+      Math.abs(tex.offset?.x ?? 0) < 1e-4 &&
+      Math.abs(tex.offset?.y ?? 0) < 1e-4 &&
+      !tex.rotation
+    ) {
+      return tex;
+    }
+    const c = tex.clone();
+    c.wrapS = THREE.RepeatWrapping;
+    c.wrapT = THREE.RepeatWrapping;
+    c.repeat.set(1, 1);
+    c.offset.set(0, 0);
+    c.rotation = 0;
+    c.needsUpdate = true;
+    return c;
+  }
+
+  function quantizeColor4Bit(col) {
+    if (!col) return '000';
+    const r = Math.min(15, Math.max(0, Math.round(col.r * 15)));
+    const g = Math.min(15, Math.max(0, Math.round(col.g * 15)));
+    const b = Math.min(15, Math.max(0, Math.round(col.b * 15)));
+    return `${r.toString(16)}${g.toString(16)}${b.toString(16)}`;
+  }
+
+  function hasNonBlackEmissive(mat) {
+    return Boolean(mat?.emissive && (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0.002);
+  }
+
+  function checkUvInUnitBounds(geo) {
+    const uv = geo.attributes?.uv;
+    if (!uv || uv.count === 0) return false;
+    for (let i = 0; i < uv.count; i++) {
+      const u = uv.getX(i);
+      const v = uv.getY(i);
+      if (u < -0.02 || u > 1.02 || v < -0.02 || v > 1.02) return false;
+    }
+    return true;
+  }
+
+  // Step 1: Collect candidate static meshes
+  const candidateMeshes = [];
+  rootGroup.traverse((obj) => {
+    if (!obj.isMesh || obj.isInstancedMesh || obj.isSkinnedMesh) return;
+    if (excludeSet && excludeSet.has(obj)) return;
+    if (!obj.geometry?.attributes?.position || obj.geometry.attributes.position.count === 0) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (let i = 0; i < mats.length; i++) {
+      const mt = mats[i];
+      if (!mt || mt.isShaderMaterial || mt.blending === THREE.AdditiveBlending || mt.wireframe) return;
+    }
+    candidateMeshes.push(obj);
+  });
+
+  // Step 2: Expand & classify static mesh pieces
+  const signAtlasClasses = new Map();
+  const pbrBuckets = new Map();
+  const untexBuckets = new Map();
+  const mergedOriginals = new Set();
+
+  const tmpBox = new THREE.Box3();
+  const tmpSize = new THREE.Vector3();
+
+  for (let mIdx = 0; mIdx < candidateMeshes.length; mIdx++) {
+    const mesh = candidateMeshes[mIdx];
+    const localMat = new THREE.Matrix4().multiplyMatrices(invRootWorld, mesh.matrixWorld);
+
+    // Measure world bounding box BEFORE mutating scene graph for major-building shadow budget!
+    tmpBox.setFromObject(mesh);
+    tmpBox.getSize(tmpSize);
+    const bw = tmpSize.x;
+    const bh = tmpSize.y;
+    const bd = tmpSize.z;
+    const footprintArea = bw * bd;
+    const bboxVol = bw * bh * bd;
+    const maxHoriz = Math.max(bw, bd);
+    const primaryMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+    const primaryTextured = Boolean(primaryMat?.map || primaryMat?.normalMap);
+
+    // STRICT SHADOW CASTER BUDGET: ONLY major exterior architectural building masses!
+    // Never street furniture, benches, bollards, signs, curbs, plants, railings, awnings, or trims.
+    const isMajorBuildingMass = Boolean(
+      mesh.castShadow &&
+      primaryTextured &&
+      !primaryMat.transparent &&
+      !primaryMat.isMeshBasicMaterial &&
+      (
+        (bh >= 4.5 && footprintArea >= 20) ||
+        (bh >= 3.5 && footprintArea >= 55) ||
+        (bh >= 10.0 && maxHoriz >= 1.8 && bboxVol >= 45) ||
+        (footprintArea >= 120 && bboxVol >= 200)
+      )
+    );
+
+    // Extract single-material or multi-material pieces
+    const rawPieces = [];
+    let expansionOk = true;
+
+    if (Array.isArray(mesh.material)) {
+      const groups = mesh.geometry.groups;
+      if (!groups || groups.length === 0) {
+        expansionOk = false;
+      } else {
+        const nonIdx = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry;
+        for (let gi = 0; gi < groups.length; gi++) {
+          const grp = groups[gi];
+          const subMat = mesh.material[grp.materialIndex];
+          if (!subMat || grp.count <= 0) continue;
+          const sliced = sliceNonIndexedGeometry(THREE, nonIdx, grp.start, grp.count);
+          if (!sliced) {
+            expansionOk = false;
+            break;
+          }
+          const normGeo = transformAndSanitizeGeo(THREE, sliced, localMat);
+          sliced.dispose();
+          if (!normGeo) {
+            expansionOk = false;
+            break;
+          }
+          rawPieces.push({ geo: normGeo, mat: subMat });
+        }
+        if (nonIdx !== mesh.geometry) nonIdx.dispose();
+      }
+    } else {
+      const normGeo = transformAndSanitizeGeo(THREE, mesh.geometry, localMat);
+      if (!normGeo) {
+        expansionOk = false;
+      } else {
+        rawPieces.push({ geo: normGeo, mat: mesh.material });
+      }
+    }
+
+    if (!expansionOk || rawPieces.length === 0) {
+      for (let i = 0; i < rawPieces.length; i++) rawPieces[i].geo.dispose();
+      continue;
+    }
+
+    // Classify every piece into Category A (Sign Atlas), B (PBR / Textured), or C (Untextured)
+    for (let pi = 0; pi < rawPieces.length; pi++) {
+      const { geo, mat } = rawPieces[pi];
+      const pieceCast = Boolean(isMajorBuildingMass && !mat.transparent && !mat.isMeshBasicMaterial);
+      const pieceRecv = Boolean(mesh.receiveShadow && !mat.isMeshBasicMaterial && !mat.transparent);
+
+      const maps = [
+        mat.map,
+        mat.normalMap,
+        mat.roughnessMap,
+        mat.aoMap,
+        mat.emissiveMap,
+        mat.metalnessMap,
+        mat.clearcoatRoughnessMap
+      ].filter(Boolean);
+
+      // (a) Check Static Clamp-to-Edge CanvasTexture Sign Atlas eligibility
+      const isClampCanvasSign = Boolean(
+        mat.map &&
+        mat.map.isCanvasTexture &&
+        mat.map.image &&
+        mat.map.image.width > 0 &&
+        mat.map.image.height > 0 &&
+        !mat.normalMap &&
+        !mat.roughnessMap &&
+        !mat.aoMap &&
+        !mat.metalnessMap &&
+        !mat.alphaMap &&
+        mat.map.wrapS === THREE.ClampToEdgeWrapping &&
+        mat.map.wrapT === THREE.ClampToEdgeWrapping &&
+        Math.abs((mat.map.repeat?.x ?? 1) - 1) < 1e-4 &&
+        Math.abs((mat.map.repeat?.y ?? 1) - 1) < 1e-4 &&
+        Math.abs(mat.map.offset?.x ?? 0) < 1e-4 &&
+        Math.abs(mat.map.offset?.y ?? 0) < 1e-4 &&
+        (!mat.emissiveMap || getTexImageKey(mat.emissiveMap) === getTexImageKey(mat.map)) &&
+        checkUvInUnitBounds(geo)
+      );
+
+      if (isClampCanvasSign) {
+        const isBasic = mat.isMeshBasicMaterial ? 1 : 0;
+        const tr = mat.transparent ? 1 : 0;
+        const dw = mat.depthWrite === false ? 0 : 1;
+        const po = mat.polygonOffset ? `${mat.polygonOffsetFactor}:${mat.polygonOffsetUnits}` : '0';
+        const hasEm = Boolean(mat.emissiveMap || hasNonBlackEmissive(mat));
+        const emInt = mat.emissiveIntensity ?? 1;
+        const emBand = !hasEm ? 0 : emInt < 0.65 ? 1 : emInt < 1.25 ? 2 : 3;
+        const emCol4 = !hasEm ? '000' : emBand === 1 ? 'warm' : mat.emissive ? quantizeColor4Bit(mat.emissive) : '000';
+        const classKey = `sign|${isBasic}|${tr}|${dw}|${po}|${mat.side}|${pieceCast ? 1 : 0}|${emBand}|${emCol4}`;
+
+        if (!signAtlasClasses.has(classKey)) {
+          signAtlasClasses.set(classKey, {
+            isBasic: Boolean(isBasic),
+            transparent: Boolean(tr),
+            depthWrite: Boolean(dw),
+            polygonOffset: Boolean(mat.polygonOffset),
+            polygonOffsetFactor: mat.polygonOffsetFactor || 0,
+            polygonOffsetUnits: mat.polygonOffsetUnits || 0,
+            side: mat.side,
+            castShadow: pieceCast,
+            hasEmissive: hasEm,
+            tiles: new Map(),
+            entries: []
+          });
+        }
+        const cls = signAtlasClasses.get(classKey);
+        const imgKey = getTexImageKey(mat.map);
+        if (!cls.tiles.has(imgKey)) {
+          cls.tiles.set(imgKey, { imgKey, image: mat.map.image, texture: mat.map });
+        }
+        cls.entries.push({ geo, mat, imgKey, receiveShadow: pieceRecv });
+        continue;
+      }
+
+      // (b) PBR / Repeating Textured Meshes
+      if (maps.length > 0) {
+        const r0 = maps[0].repeat || { x: 1, y: 1 };
+        const o0 = maps[0].offset || { x: 0, y: 0 };
+        const canBakeRepeat = maps.every((t) =>
+          t.wrapS === THREE.RepeatWrapping &&
+          t.wrapT === THREE.RepeatWrapping &&
+          Math.abs((t.repeat?.x ?? 1) - r0.x) < 1e-4 &&
+          Math.abs((t.repeat?.y ?? 1) - r0.y) < 1e-4 &&
+          Math.abs((t.offset?.x ?? 0) - o0.x) < 1e-4 &&
+          Math.abs((t.offset?.y ?? 0) - o0.y) < 1e-4 &&
+          !t.rotation
+        );
+
+        if (canBakeRepeat && (Math.abs(r0.x - 1) > 1e-4 || Math.abs(r0.y - 1) > 1e-4 || Math.abs(o0.x) > 1e-4 || Math.abs(o0.y) > 1e-4)) {
+          const uvAttr = geo.attributes.uv;
+          for (let v = 0; v < uvAttr.count; v++) {
+            uvAttr.setXY(v, uvAttr.getX(v) * r0.x + o0.x, uvAttr.getY(v) * r0.y + o0.y);
+          }
+          uvAttr.needsUpdate = true;
+          if (geo.attributes.uv1) {
+            const uv1 = geo.attributes.uv1;
+            for (let v = 0; v < uv1.count; v++) {
+              uv1.setXY(v, uv1.getX(v) * r0.x + o0.x, uv1.getY(v) * r0.y + o0.y);
+            }
+            uv1.needsUpdate = true;
+          }
+        }
+
+        const matType = mat.isMeshPhysicalMaterial ? 'phys' : mat.isMeshBasicMaterial ? 'basic' : 'std';
+        const tr = mat.transparent ? 1 : 0;
+        const dw = mat.depthWrite === false ? 0 : 1;
+        const po = mat.polygonOffset ? `${mat.polygonOffsetFactor}:${mat.polygonOffsetUnits}` : '0';
+        const rBucket = mat.roughness !== undefined ? (mat.roughness < 0.35 ? 0 : 1) : 0;
+        const mBucket = mat.metalness !== undefined ? (mat.metalness < 0.45 ? 0 : 1) : 0;
+        const opBucket = tr ? ((mat.opacity ?? 1) < 0.55 ? 0 : 1) : 1;
+        const ccBucket = (mat.clearcoat || 0) > 0.2 ? 1 : 0;
+        const emKey = hasNonBlackEmissive(mat)
+          ? `${mat.emissive.getHexString()}:${Math.round((mat.emissiveIntensity ?? 1) * 4)}`
+          : '0';
+        const repKey = canBakeRepeat
+          ? 'baked'
+          : maps.map((t) => `${(t.repeat?.x ?? 1).toFixed(2)}x${(t.repeat?.y ?? 1).toFixed(2)}`).join(',');
+
+        const bucketKey = [
+          'pbr',
+          matType,
+          getTexImageKey(mat.map),
+          getTexImageKey(mat.normalMap),
+          getTexImageKey(mat.roughnessMap),
+          getTexImageKey(mat.aoMap),
+          getTexImageKey(mat.emissiveMap),
+          getTexImageKey(mat.metalnessMap),
+          repKey,
+          tr,
+          mat.side,
+          dw,
+          po,
+          pieceCast ? 1 : 0,
+          rBucket,
+          mBucket,
+          opBucket,
+          ccBucket,
+          emKey
+        ].join('|');
+
+        if (!pbrBuckets.has(bucketKey)) {
+          pbrBuckets.set(bucketKey, {
+            canBakeRepeat,
+            castShadow: pieceCast,
+            sampleMat: mat,
+            entries: []
+          });
+        }
+        pbrBuckets.get(bucketKey).entries.push({ geo, mat, receiveShadow: pieceRecv });
+        continue;
+      }
+
+      // (c) & (d) Untextured Static Meshes (Opaque PBR bands, Self-Lit Emissive/Basic, & Transparent)
+      if (mat.transparent) {
+        const opBucket = Math.round((mat.opacity ?? 1) * 4);
+        const rBucket = mat.roughness !== undefined ? (mat.roughness < 0.35 ? 0 : 1) : 0;
+        const isBasic = mat.isMeshBasicMaterial ? 1 : 0;
+        const key = `ut_tr|${isBasic}|${opBucket}|${rBucket}|${mat.side}`;
+        if (!untexBuckets.has(key)) {
+          untexBuckets.set(key, { kind: 'transparent', isBasic: Boolean(isBasic), side: mat.side, castShadow: false, entries: [] });
+        }
+        const rgb = mat.color ? [mat.color.r, mat.color.g, mat.color.b] : [1, 1, 1];
+        untexBuckets.get(key).entries.push({ geo, mat, rgb, receiveShadow: false });
+      } else if (mat.isMeshBasicMaterial || (hasNonBlackEmissive(mat) && (mat.emissiveIntensity ?? 1) >= 0.65)) {
+        const key = `ut_em|${mat.side}`;
+        if (!untexBuckets.has(key)) {
+          untexBuckets.set(key, { kind: 'emissive', side: mat.side, castShadow: false, entries: [] });
+        }
+        let rgb;
+        if (mat.isMeshBasicMaterial) {
+          rgb = mat.color ? [mat.color.r, mat.color.g, mat.color.b] : [1, 1, 1];
+        } else {
+          const emI = mat.emissiveIntensity ?? 1;
+          if (emI >= 1.2) {
+            const s = Math.min(emI, 2.2);
+            rgb = [mat.emissive.r * s, mat.emissive.g * s, mat.emissive.b * s];
+          } else {
+            const c = mat.color || { r: 0, g: 0, b: 0 };
+            rgb = [
+              c.r * 0.25 + mat.emissive.r * emI,
+              c.g * 0.25 + mat.emissive.g * emI,
+              c.b * 0.25 + mat.emissive.b * emI
+            ];
+          }
+        }
+        untexBuckets.get(key).entries.push({ geo, mat, rgb, receiveShadow: false });
+      } else {
+        let band;
+        if (mat.side === THREE.DoubleSide) {
+          band = 'foliage';
+        } else if ((mat.clearcoat || 0) > 0.2) {
+          band = 'clearcoat';
+        } else if ((mat.metalness || 0) >= 0.45) {
+          band = 'metal';
+        } else if ((mat.roughness ?? 0.8) < 0.72) {
+          band = 'semigloss';
+        } else {
+          band = 'matte';
+        }
+        const key = `ut_op|${band}|${pieceCast ? 1 : 0}`;
+        if (!untexBuckets.has(key)) {
+          untexBuckets.set(key, { kind: 'opaque', band, side: band === 'foliage' ? THREE.DoubleSide : THREE.FrontSide, castShadow: pieceCast, entries: [] });
+        }
+        const c = mat.color || { r: 1, g: 1, b: 1 };
+        let r = c.r;
+        let gCol = c.g;
+        let b = c.b;
+        if (hasNonBlackEmissive(mat)) {
+          const emBoost = (mat.emissiveIntensity ?? 1) * 0.5;
+          r = Math.min(1, r + mat.emissive.r * emBoost);
+          gCol = Math.min(1, gCol + mat.emissive.g * emBoost);
+          b = Math.min(1, b + mat.emissive.b * emBoost);
+        }
+        untexBuckets.get(key).entries.push({ geo, mat, rgb: [r, gCol, b], receiveShadow: pieceRecv });
+      }
+    }
+
+    mergedOriginals.add(mesh);
+  }
+
+  const staticMergedGroup = new THREE.Group();
+  staticMergedGroup.name = 'StaticMergedCampus';
+
+  // Step 3A: Emit Static CanvasTexture Sign Atlas Meshes
+  let atlasIdx = 0;
+  for (const [, cls] of signAtlasClasses) {
+    const uniqueTiles = Array.from(cls.tiles.values());
+    if (uniqueTiles.length === 0 || cls.entries.length === 0) continue;
+
+    // Singleton optimization: if only 1 unique CanvasTexture in this class, reuse original texture directly!
+    if (uniqueTiles.length === 1) {
+      const sampleMat = cls.entries[0].mat;
+      const anyNonWhite = cls.entries.some((e) => e.mat.color && (e.mat.color.r < 0.995 || e.mat.color.g < 0.995 || e.mat.color.b < 0.995));
+      const geos = cls.entries.map((e) =>
+        finalizeBucketGeoAttributes(THREE, e.geo, {
+          needsColor: anyNonWhite,
+          bakeRgb: e.mat.color ? [e.mat.color.r, e.mat.color.g, e.mat.color.b] : [1, 1, 1]
+        })
+      );
+      const mergedGeo = mergeGeosSafe(THREE, geos);
+      for (let i = 0; i < geos.length; i++) geos[i].dispose();
+      if (!mergedGeo) continue;
+
+      const matOut = sampleMat.clone();
+      if (anyNonWhite) {
+        matOut.color.setHex(0xffffff);
+        matOut.vertexColors = true;
+      }
+      const m = new THREE.Mesh(mergedGeo, matOut);
+      m.name = `StaticSignSingle_${atlasIdx++}`;
+      m.castShadow = cls.castShadow;
+      m.receiveShadow = cls.entries.some((e) => e.receiveShadow);
+      staticMergedGroup.add(m);
+      continue;
+    }
+
+    // Pack multiple static clamp-to-edge CanvasTexture signs 1:1 into 2048x2048 atlas sheet(s)
+    const sheets = packSignTilesIntoAtlases(THREE, uniqueTiles, {
+      atlasSize: 2048,
+      margin: 4,
+      extrude: 2,
+      transparent: cls.transparent
+    });
+
+    for (let s = 0; s < sheets.length; s++) {
+      const sheet = sheets[s];
+      const sheetEntries = cls.entries.filter((e) => sheet.slotMap.has(e.imgKey));
+      if (sheetEntries.length === 0) continue;
+
+      const anyNonWhite = sheetEntries.some((e) => e.mat.color && (e.mat.color.r < 0.995 || e.mat.color.g < 0.995 || e.mat.color.b < 0.995));
+      const AW = sheet.atlasSize;
+      const AH = sheet.atlasSize;
+      const sheetGeos = [];
+
+      let sumRough = 0;
+      let sumMetal = 0;
+      let sumEmInt = 0;
+      let sumEmR = 0;
+      let sumEmG = 0;
+      let sumEmB = 0;
+      let anyRecv = false;
+
+      for (let i = 0; i < sheetEntries.length; i++) {
+        const entry = sheetEntries[i];
+        const slot = sheet.slotMap.get(entry.imgKey);
+        const uvAttr = entry.geo.attributes.uv;
+        const u0 = slot.px / AW;
+        const u1 = (slot.px + slot.pw) / AW;
+        const vTop = 1 - slot.py / AH;
+        const vBot = 1 - (slot.py + slot.ph) / AH;
+        const uSpan = u1 - u0;
+        const vSpan = vTop - vBot;
+        for (let v = 0; v < uvAttr.count; v++) {
+          const u = Math.max(0, Math.min(1, uvAttr.getX(v)));
+          const vv = Math.max(0, Math.min(1, uvAttr.getY(v)));
+          uvAttr.setXY(v, u0 + u * uSpan, vBot + vv * vSpan);
+        }
+        uvAttr.needsUpdate = true;
+
+        finalizeBucketGeoAttributes(THREE, entry.geo, {
+          needsColor: anyNonWhite,
+          bakeRgb: entry.mat.color ? [entry.mat.color.r, entry.mat.color.g, entry.mat.color.b] : [1, 1, 1]
+        });
+        sheetGeos.push(entry.geo);
+
+        sumRough += entry.mat.roughness ?? 0.28;
+        sumMetal += entry.mat.metalness ?? 0.10;
+        sumEmInt += entry.mat.emissiveIntensity ?? 0.90;
+        if (entry.mat.emissive) {
+          sumEmR += entry.mat.emissive.r;
+          sumEmG += entry.mat.emissive.g;
+          sumEmB += entry.mat.emissive.b;
+        }
+        if (entry.receiveShadow) anyRecv = true;
+      }
+
+      const mergedGeo = mergeGeosSafe(THREE, sheetGeos);
+      for (let i = 0; i < sheetGeos.length; i++) sheetGeos[i].dispose();
+      if (!mergedGeo) continue;
+
+      const cnt = sheetEntries.length;
+      let atlasMat;
+      if (cls.isBasic) {
+        atlasMat = new THREE.MeshBasicMaterial({
+          map: sheet.texture,
+          color: 0xffffff,
+          vertexColors: anyNonWhite,
+          transparent: cls.transparent,
+          depthWrite: cls.depthWrite,
+          side: cls.side,
+          polygonOffset: cls.polygonOffset,
+          polygonOffsetFactor: cls.polygonOffsetFactor,
+          polygonOffsetUnits: cls.polygonOffsetUnits
+        });
+      } else {
+        const matParams = {
+          map: sheet.texture,
+          color: 0xffffff,
+          vertexColors: anyNonWhite,
+          roughness: sumRough / cnt,
+          metalness: sumMetal / cnt,
+          transparent: cls.transparent,
+          depthWrite: cls.depthWrite,
+          side: cls.side,
+          polygonOffset: cls.polygonOffset,
+          polygonOffsetFactor: cls.polygonOffsetFactor,
+          polygonOffsetUnits: cls.polygonOffsetUnits
+        };
+        if (cls.hasEmissive) {
+          matParams.emissiveMap = sheet.texture;
+          matParams.emissive = new THREE.Color(sumEmR / cnt, sumEmG / cnt, sumEmB / cnt);
+          matParams.emissiveIntensity = sumEmInt / cnt;
+        }
+        atlasMat = new THREE.MeshStandardMaterial(matParams);
+      }
+
+      const m = new THREE.Mesh(mergedGeo, atlasMat);
+      m.name = `StaticSignAtlas_${atlasIdx++}`;
+      m.castShadow = cls.castShadow;
+      m.receiveShadow = anyRecv && !cls.isBasic && !cls.transparent;
+      staticMergedGroup.add(m);
+    }
+  }
+
+  // Step 3B: Emit PBR / Repeating Textured Batches
+  let pbrIdx = 0;
+  for (const [, bucket] of pbrBuckets) {
+    const entries = bucket.entries;
+    if (entries.length === 0) continue;
+    const base = bucket.sampleMat;
+    const anyNonWhite = entries.some((e) => e.mat.color && (e.mat.color.r < 0.995 || e.mat.color.g < 0.995 || e.mat.color.b < 0.995));
+    const needsUv1 = Boolean(base.aoMap && base.aoMap.channel === 1);
+
+    let sumRough = 0;
+    let sumMetal = 0;
+    let sumOp = 0;
+    let sumEnv = 0;
+    let sumAo = 0;
+    let sumClearcoat = 0;
+    let sumNormalX = 0;
+    let sumNormalY = 0;
+    let anyRecv = false;
+
+    const geos = [];
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      finalizeBucketGeoAttributes(THREE, e.geo, {
+        needsColor: anyNonWhite,
+        bakeRgb: e.mat.color ? [e.mat.color.r, e.mat.color.g, e.mat.color.b] : [1, 1, 1],
+        needsUv1
+      });
+      geos.push(e.geo);
+      sumRough += e.mat.roughness ?? 0.8;
+      sumMetal += e.mat.metalness ?? 0.0;
+      sumOp += e.mat.opacity ?? 1.0;
+      sumEnv += e.mat.envMapIntensity ?? 1.0;
+      sumAo += e.mat.aoMapIntensity ?? 1.0;
+      sumClearcoat += e.mat.clearcoat ?? 0.0;
+      if (e.mat.normalScale) {
+        sumNormalX += e.mat.normalScale.x;
+        sumNormalY += e.mat.normalScale.y;
+      } else {
+        sumNormalX += 1;
+        sumNormalY += 1;
+      }
+      if (e.receiveShadow) anyRecv = true;
+    }
+
+    const mergedGeo = mergeGeosSafe(THREE, geos);
+    for (let i = 0; i < geos.length; i++) geos[i].dispose();
+    if (!mergedGeo) continue;
+
+    const cnt = entries.length;
+    const prepTex = (tex) => (bucket.canBakeRepeat ? cloneUnitRepeatTexture(tex) : tex);
+
+    let matOut;
+    if (base.isMeshBasicMaterial) {
+      matOut = new THREE.MeshBasicMaterial({
+        map: prepTex(base.map),
+        color: 0xffffff,
+        vertexColors: anyNonWhite,
+        transparent: Boolean(base.transparent),
+        opacity: sumOp / cnt,
+        depthWrite: base.depthWrite !== false,
+        side: base.side,
+        polygonOffset: Boolean(base.polygonOffset),
+        polygonOffsetFactor: base.polygonOffsetFactor || 0,
+        polygonOffsetUnits: base.polygonOffsetUnits || 0
+      });
+    } else {
+      const matParams = {
+        map: prepTex(base.map) || null,
+        normalMap: prepTex(base.normalMap) || null,
+        roughnessMap: prepTex(base.roughnessMap) || null,
+        aoMap: prepTex(base.aoMap) || null,
+        emissiveMap: prepTex(base.emissiveMap) || null,
+        metalnessMap: prepTex(base.metalnessMap) || null,
+        color: 0xffffff,
+        vertexColors: anyNonWhite,
+        roughness: sumRough / cnt,
+        metalness: sumMetal / cnt,
+        envMapIntensity: sumEnv / cnt,
+        transparent: Boolean(base.transparent),
+        opacity: sumOp / cnt,
+        depthWrite: base.depthWrite !== false,
+        side: base.side,
+        polygonOffset: Boolean(base.polygonOffset),
+        polygonOffsetFactor: base.polygonOffsetFactor || 0,
+        polygonOffsetUnits: base.polygonOffsetUnits || 0
+      };
+      if (matParams.normalMap) {
+        matParams.normalScale = new THREE.Vector2(sumNormalX / cnt, sumNormalY / cnt);
+      }
+      if (matParams.aoMap) {
+        matParams.aoMapIntensity = sumAo / cnt;
+      }
+      if (hasNonBlackEmissive(base)) {
+        matParams.emissive = base.emissive.clone();
+        matParams.emissiveIntensity = base.emissiveIntensity ?? 1.0;
+      }
+      if (base.isMeshPhysicalMaterial) {
+        matParams.clearcoat = sumClearcoat / cnt;
+        matParams.clearcoatRoughness = base.clearcoatRoughness ?? 0.08;
+        if (base.clearcoatRoughnessMap) {
+          matParams.clearcoatRoughnessMap = prepTex(base.clearcoatRoughnessMap);
+        }
+        matOut = new THREE.MeshPhysicalMaterial(matParams);
+      } else {
+        matOut = new THREE.MeshStandardMaterial(matParams);
+      }
+    }
+
+    const m = new THREE.Mesh(mergedGeo, matOut);
+    m.name = `StaticPBRBatch_${pbrIdx++}`;
+    m.castShadow = bucket.castShadow;
+    m.receiveShadow = anyRecv && !base.isMeshBasicMaterial && !base.transparent;
+    staticMergedGroup.add(m);
+  }
+
+  // Step 3C: Emit Untextured Static Meshes (4-5 PBR bands + Self-Lit Emissive + Transparent)
+  let utIdx = 0;
+  for (const [, bucket] of untexBuckets) {
+    const entries = bucket.entries;
+    if (entries.length === 0) continue;
+
+    let anyRecv = false;
+    let sumOp = 0;
+    let sumRough = 0;
+    const geos = [];
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      finalizeBucketGeoAttributes(THREE, e.geo, { needsColor: true, bakeRgb: e.rgb });
+      geos.push(e.geo);
+      if (e.receiveShadow) anyRecv = true;
+      sumOp += e.mat.opacity ?? 1;
+      sumRough += e.mat.roughness ?? 0.5;
+    }
+
+    const mergedGeo = mergeGeosSafe(THREE, geos);
+    for (let i = 0; i < geos.length; i++) geos[i].dispose();
+    if (!mergedGeo) continue;
+
+    let matOut;
+    const cnt = entries.length;
+    if (bucket.kind === 'emissive') {
+      matOut = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        side: bucket.side
+      });
+    } else if (bucket.kind === 'transparent') {
+      matOut = bucket.isBasic
+        ? new THREE.MeshBasicMaterial({
+            color: 0xffffff,
+            vertexColors: true,
+            transparent: true,
+            opacity: sumOp / cnt,
+            depthWrite: false,
+            side: bucket.side
+          })
+        : new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            vertexColors: true,
+            transparent: true,
+            opacity: sumOp / cnt,
+            roughness: sumRough / cnt,
+            metalness: 0.10,
+            depthWrite: false,
+            side: bucket.side
+          });
+    } else if (bucket.band === 'clearcoat') {
+      matOut = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.26,
+        metalness: 0.55,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.12,
+        side: bucket.side
+      });
+    } else if (bucket.band === 'metal') {
+      matOut = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.30,
+        metalness: 0.84,
+        side: bucket.side
+      });
+    } else if (bucket.band === 'semigloss') {
+      matOut = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.48,
+        metalness: 0.12,
+        side: bucket.side
+      });
+    } else if (bucket.band === 'foliage') {
+      matOut = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.65,
+        metalness: 0.02,
+        side: THREE.DoubleSide
+      });
+    } else {
+      matOut = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        vertexColors: true,
+        roughness: 0.88,
+        metalness: 0.02,
+        side: bucket.side
+      });
+    }
+
+    const m = new THREE.Mesh(mergedGeo, matOut);
+    m.name = `StaticUntex_${bucket.band || bucket.kind}_${utIdx++}`;
+    m.castShadow = bucket.castShadow;
+    m.receiveShadow = anyRecv && bucket.kind === 'opaque';
+    staticMergedGroup.add(m);
+  }
+
+  // Step 4: Remove successfully merged original static meshes from their parent groups
+  // (Leaving all Lights, named venue Groups, and excluded animated subtrees untouched!)
+  mergedOriginals.forEach((mesh) => {
+    if (mesh.parent) mesh.parent.remove(mesh);
+  });
+
+  rootGroup.add(staticMergedGroup);
+  rootGroup.updateMatrixWorld(true);
+  return staticMergedGroup;
+}
+
+// ============================================================================
 // MAIN EXPORT: createVenues(THREE, hubOrigin, options?)
 // ============================================================================
 
@@ -5413,7 +6663,8 @@ export function createVenues(THREE, hubOrigin, options = {}) {
     rallyFog: null,
     glslWaters: [],
     fallbackPoolWaters: [],
-    walkLegTexes: []
+    walkLegTexes: [],
+    walkLegMeshes: []
   };
 
   rootGroup.add(buildPhoenixStreetGrid(THREE, animHooks, shared));
@@ -5750,6 +7001,31 @@ export function createVenues(THREE, hubOrigin, options = {}) {
       });
     }
   });
+
+  // Preserve 100% of animated objects, GLSL/fallback waters, palm crowns, waving flags,
+  // pulse embers, Rally III uplights/beacons/searchlight beams/hologram/fog, and scrolling walk path!
+  const excludeSet = new Set();
+  const excludeSubtree = (obj) => {
+    if (!obj) return;
+    if (typeof obj.traverse === 'function') {
+      obj.traverse((child) => excludeSet.add(child));
+    } else {
+      excludeSet.add(obj);
+    }
+  };
+  animHooks.glslWaters.forEach((m) => excludeSubtree(m));
+  animHooks.fallbackPoolWaters.forEach((pw) => excludeSubtree(pw.mesh));
+  animHooks.palms.forEach((p) => excludeSubtree(p.crown));
+  animHooks.flags.forEach((fl) => excludeSubtree(fl.flagMesh));
+  animHooks.pulseMeshes.forEach((pm) => excludeSubtree(pm.mesh));
+  animHooks.rallyUplights.forEach((u) => excludeSubtree(u.mesh));
+  animHooks.beacons.forEach((b) => excludeSubtree(b.mesh));
+  animHooks.searchlights.forEach((sl) => excludeSubtree(sl.pivot));
+  if (animHooks.rallyHolo?.group) excludeSubtree(animHooks.rallyHolo.group);
+  if (animHooks.rallyFog?.mesh) excludeSubtree(animHooks.rallyFog.mesh);
+  animHooks.walkLegMeshes.forEach((wm) => excludeSubtree(wm));
+
+  mergeStaticVenuesGroup(THREE, rootGroup, excludeSet);
 
   // Strict 7-entry venues array consumed by game-engine.js & main.js UI!
   const venues = [

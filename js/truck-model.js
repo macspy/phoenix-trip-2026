@@ -26,8 +26,11 @@
  *     setHeadlights(on),
  *     applySpec(spec),
  *     setCabMode(inCab),
- *     setHoodOpen(open),
- *     dimensions: { length, width, height }
+ *     setHoodOpen(open, instant),
+ *     setFuelDoorOpen(open, instant),
+ *     isFuelDoorOpen(),
+ *     dimensions: { length, width, height },
+ *     dispose()
  *   }
  */
 
@@ -2303,7 +2306,7 @@ function createAllTerrainWheel(THREE, materials, geoms, side) {
   spinGroup.add(alloySpokesInst);
 
   // Black XL center hub cap + chrome beauty accent ring + center Ford emblem
-  const hubCap = new THREE.Mesh(geoms.hubCapGeom, materials.hubCap);
+  const hubCap = new THREE.Mesh(geoms.hubCapGeom, materials.matteBlack);
   hubCap.position.x = side * (halfW * 0.62);
   spinGroup.add(hubCap);
 
@@ -2317,24 +2320,21 @@ function createAllTerrainWheel(THREE, materials, geoms, side) {
   spinGroup.add(hubBadge);
 
   // 6 chrome hex lug nuts + recessed lug-seat collars — authentic Ford 6x135mm pattern
-  const lugNutsInst = new THREE.InstancedMesh(geoms.lugNutGeom, materials.chrome, 6);
-  const lugWashersInst = new THREE.InstancedMesh(geoms.lugWasherGeom, materials.matteBlack, 6);
+  // Built as static child meshes so per-wheel spinGroup batching merges them into hubRing/valveStem!
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
     const r = 0.095;
-    dummy.position.set(side * (halfW * 0.59), Math.cos(a) * r, Math.sin(a) * r);
-    dummy.rotation.set(0, 0, 0);
-    dummy.updateMatrix();
-    lugNutsInst.setMatrixAt(i, dummy.matrix);
+    const cy = Math.cos(a) * r;
+    const cz = Math.sin(a) * r;
 
-    dummy.position.set(side * (halfW * 0.525), Math.cos(a) * r, Math.sin(a) * r);
-    dummy.updateMatrix();
-    lugWashersInst.setMatrixAt(i, dummy.matrix);
+    const lugNut = new THREE.Mesh(geoms.lugNutGeom, materials.chrome);
+    lugNut.position.set(side * (halfW * 0.59), cy, cz);
+    spinGroup.add(lugNut);
+
+    const lugWasher = new THREE.Mesh(geoms.lugWasherGeom, materials.matteBlack);
+    lugWasher.position.set(side * (halfW * 0.525), cy, cz);
+    spinGroup.add(lugWasher);
   }
-  lugNutsInst.instanceMatrix.needsUpdate = true;
-  lugWashersInst.instanceMatrix.needsUpdate = true;
-  spinGroup.add(lugWashersInst);
-  spinGroup.add(lugNutsInst);
 
   // Authentic rubber valve stem sitting neatly inside outer rim lip
   const valveStem = new THREE.Mesh(geoms.valveStemGeom, materials.matteBlack);
@@ -2758,6 +2758,374 @@ function createHeadlightConeMaterial(THREE) {
       }
     `
   });
+}
+
+// ============================================================================
+// Safe Local Static Geometry Merging & Draw-Call Batching (Zero External Addons)
+// ============================================================================
+
+function flipNonIndexedWinding(geom) {
+  const posAttr = geom.getAttribute('position');
+  if (!posAttr) return;
+  const vertCount = posAttr.count;
+  const attrNames = Object.keys(geom.attributes);
+  for (let a = 0; a < attrNames.length; a++) {
+    const attr = geom.getAttribute(attrNames[a]);
+    if (!attr) continue;
+    const itemSize = attr.itemSize;
+    for (let i = 0; i + 2 < vertCount; i += 3) {
+      const v1 = i + 1;
+      const v2 = i + 2;
+      if (itemSize === 3) {
+        const x1 = attr.getX(v1);
+        const y1 = attr.getY(v1);
+        const z1 = attr.getZ(v1);
+        attr.setXYZ(v1, attr.getX(v2), attr.getY(v2), attr.getZ(v2));
+        attr.setXYZ(v2, x1, y1, z1);
+      } else if (itemSize === 2) {
+        const x1 = attr.getX(v1);
+        const y1 = attr.getY(v1);
+        attr.setXY(v1, attr.getX(v2), attr.getY(v2));
+        attr.setXY(v2, x1, y1);
+      } else if (itemSize === 4) {
+        const x1 = attr.getX(v1);
+        const y1 = attr.getY(v1);
+        const z1 = attr.getZ(v1);
+        const w1 = attr.getW(v1);
+        attr.setXYZW(v1, attr.getX(v2), attr.getY(v2), attr.getZ(v2), attr.getW(v2));
+        attr.setXYZW(v2, x1, y1, z1, w1);
+      } else if (itemSize === 1) {
+        const x1 = attr.getX(v1);
+        attr.setX(v1, attr.getX(v2));
+        attr.setX(v2, x1);
+      }
+    }
+    attr.needsUpdate = true;
+  }
+}
+
+function copyAttributeIntoFloat32(attr, dst, vertOffset, itemSize) {
+  const count = attr.count;
+  if (!attr.isInterleavedBufferAttribute && attr.array instanceof Float32Array && attr.array.length >= count * itemSize) {
+    dst.set(attr.array.subarray(0, count * itemSize), vertOffset * itemSize);
+    return;
+  }
+  let p = vertOffset * itemSize;
+  if (itemSize === 3) {
+    for (let i = 0; i < count; i++) {
+      dst[p++] = attr.getX(i);
+      dst[p++] = attr.getY(i);
+      dst[p++] = attr.getZ(i);
+    }
+  } else if (itemSize === 2) {
+    for (let i = 0; i < count; i++) {
+      dst[p++] = attr.getX(i);
+      dst[p++] = attr.getY(i);
+    }
+  }
+}
+
+/**
+ * Merges an array of already-transformed BufferGeometries into a single non-indexed
+ * BufferGeometry with normalized position, normal, uv, and uv1 attributes.
+ */
+function mergeGeometriesLocal(THREE, geos) {
+  if (!geos || geos.length === 0) return null;
+
+  const normalized = [];
+  const tempOwned = [];
+  let totalVerts = 0;
+  let hasUV = false;
+  let hasUV1 = false;
+  let hasColor = false;
+
+  for (let i = 0; i < geos.length; i++) {
+    const src = geos[i];
+    if (!src) continue;
+    const pos = src.getAttribute('position');
+    if (!pos || pos.count === 0) continue;
+
+    let g = src;
+    if (src.index) {
+      g = src.toNonIndexed();
+      tempOwned.push(g);
+    } else if (!src.getAttribute('normal')) {
+      g = src.clone();
+      tempOwned.push(g);
+    }
+    if (!g.getAttribute('normal')) {
+      g.computeVertexNormals();
+    }
+    const gPos = g.getAttribute('position');
+    if (!gPos || gPos.count === 0) continue;
+
+    if (g.getAttribute('uv')) hasUV = true;
+    if (g.getAttribute('uv1')) hasUV1 = true;
+    if (g.getAttribute('color')) hasColor = true;
+    totalVerts += gPos.count;
+    normalized.push(g);
+  }
+
+  if (normalized.length === 0 || totalVerts === 0) {
+    for (let i = 0; i < tempOwned.length; i++) tempOwned[i].dispose();
+    return null;
+  }
+
+  const posOut = new Float32Array(totalVerts * 3);
+  const nrmOut = new Float32Array(totalVerts * 3);
+  const uvOut = hasUV ? new Float32Array(totalVerts * 2) : null;
+  const uv1Out = hasUV1 ? new Float32Array(totalVerts * 2) : null;
+  const colOut = hasColor ? new Float32Array(totalVerts * 3) : null;
+
+  let vertOffset = 0;
+  for (let i = 0; i < normalized.length; i++) {
+    const g = normalized[i];
+    const posAttr = g.getAttribute('position');
+    const nrmAttr = g.getAttribute('normal');
+    const count = posAttr.count;
+
+    copyAttributeIntoFloat32(posAttr, posOut, vertOffset, 3);
+    if (nrmAttr && nrmAttr.count === count) {
+      copyAttributeIntoFloat32(nrmAttr, nrmOut, vertOffset, 3);
+    } else {
+      for (let v = 0; v < count; v++) {
+        nrmOut[(vertOffset + v) * 3 + 1] = 1;
+      }
+    }
+
+    if (uvOut) {
+      const uvAttr = g.getAttribute('uv');
+      if (uvAttr && uvAttr.count === count) {
+        copyAttributeIntoFloat32(uvAttr, uvOut, vertOffset, 2);
+      }
+    }
+    if (uv1Out) {
+      const uv1Attr = g.getAttribute('uv1');
+      if (uv1Attr && uv1Attr.count === count) {
+        copyAttributeIntoFloat32(uv1Attr, uv1Out, vertOffset, 2);
+      }
+    }
+    if (colOut) {
+      const colAttr = g.getAttribute('color');
+      if (colAttr && colAttr.count === count) {
+        copyAttributeIntoFloat32(colAttr, colOut, vertOffset, 3);
+      } else {
+        for (let v = 0; v < count; v++) {
+          const c3 = (vertOffset + v) * 3;
+          colOut[c3] = 1;
+          colOut[c3 + 1] = 1;
+          colOut[c3 + 2] = 1;
+        }
+      }
+    }
+
+    vertOffset += count;
+  }
+
+  for (let i = 0; i < tempOwned.length; i++) tempOwned[i].dispose();
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(posOut, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(nrmOut, 3));
+  if (uvOut) merged.setAttribute('uv', new THREE.BufferAttribute(uvOut, 2));
+  if (uv1Out) merged.setAttribute('uv1', new THREE.BufferAttribute(uv1Out, 2));
+  if (colOut) merged.setAttribute('color', new THREE.BufferAttribute(colOut, 3));
+  merged.computeBoundingBox();
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
+ * Merges a list of untextured solid-color static meshes inside `parentGroup` into a single
+ * vertex-colored mesh, preserving each mesh's exact linear albedo color while cutting draw calls.
+ */
+function batchVertexColoredMeshes(
+  THREE,
+  parentGroup,
+  meshes,
+  targetMaterial,
+  replacedGeomsOut = null,
+  replacedMatsOut = null,
+  batchName = 'VertexColorBatch'
+) {
+  if (!parentGroup || !meshes || meshes.length < 2) return null;
+
+  parentGroup.updateWorldMatrix(true, true);
+  const invParent = new THREE.Matrix4().copy(parentGroup.matrixWorld).invert();
+  const relMatrix = new THREE.Matrix4();
+  const preparedGeos = [];
+  const mergedOriginals = [];
+
+  for (let i = 0; i < meshes.length; i++) {
+    const m = meshes[i];
+    if (!m || !m.isMesh || !m.geometry || !m.material || Array.isArray(m.material)) continue;
+    relMatrix.multiplyMatrices(invParent, m.matrixWorld);
+    const det = relMatrix.determinant();
+    if (!Number.isFinite(det) || Math.abs(det) < 1e-10) continue;
+
+    const cloned = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+    if (!cloned.getAttribute('normal')) cloned.computeVertexNormals();
+    cloned.applyMatrix4(relMatrix);
+    if (det < 0) flipNonIndexedWinding(cloned);
+
+    const posAttr = cloned.getAttribute('position');
+    const colArr = new Float32Array(posAttr.count * 3);
+    const c = m.material.color;
+    const r = c ? c.r : 1;
+    const g = c ? c.g : 1;
+    const b = c ? c.b : 1;
+    for (let v = 0; v < posAttr.count; v++) {
+      const idx = v * 3;
+      colArr[idx] = r;
+      colArr[idx + 1] = g;
+      colArr[idx + 2] = b;
+    }
+    cloned.setAttribute('color', new THREE.BufferAttribute(colArr, 3));
+    preparedGeos.push(cloned);
+    mergedOriginals.push(m);
+  }
+
+  if (preparedGeos.length < 2) {
+    for (let i = 0; i < preparedGeos.length; i++) preparedGeos[i].dispose();
+    return null;
+  }
+
+  const mergedGeom = mergeGeometriesLocal(THREE, preparedGeos);
+  for (let i = 0; i < preparedGeos.length; i++) preparedGeos[i].dispose();
+  if (!mergedGeom) return null;
+
+  const batchedMesh = new THREE.Mesh(mergedGeom, targetMaterial);
+  batchedMesh.name = batchName;
+  batchedMesh.castShadow = false;
+  batchedMesh.receiveShadow = true;
+  parentGroup.add(batchedMesh);
+
+  for (let i = 0; i < mergedOriginals.length; i++) {
+    const orig = mergedOriginals[i];
+    if (replacedGeomsOut && orig.geometry) replacedGeomsOut.add(orig.geometry);
+    if (replacedMatsOut && orig.material) replacedMatsOut.add(orig.material);
+    if (orig.parent) orig.parent.remove(orig);
+  }
+
+  return batchedMesh;
+}
+
+/**
+ * Safely merges static same-material non-protected meshes inside `parentGroup`,
+ * preserving exact material identity, castShadow, receiveShadow, and renderOrder.
+ * Returns any original geometries removed from merged meshes so the caller can dispose
+ * unreferenced geometries once all subtrees finish batching.
+ */
+function batchStaticChildren(THREE, parentGroup, protectedSet, replacedGeomsOut = null) {
+  if (!parentGroup) return 0;
+  const protectedNodes = protectedSet instanceof Set ? protectedSet : new Set();
+
+  parentGroup.updateWorldMatrix(true, true);
+  const invParent = new THREE.Matrix4().copy(parentGroup.matrixWorld).invert();
+  const relMatrix = new THREE.Matrix4();
+
+  const buckets = new Map();
+
+  function collect(node) {
+    const children = node.children;
+    for (let i = 0; i < children.length; i++) {
+      const child = children[i];
+      if (!child || protectedNodes.has(child)) continue;
+      if (!child.visible) continue;
+
+      if (child.isMesh) {
+        if (child.isInstancedMesh || child.isSkinnedMesh) continue;
+        if (!child.geometry || !child.material || Array.isArray(child.material)) continue;
+        if (child.children && child.children.length > 0) {
+          // Only batch leaf meshes safely so child hierarchies remain intact
+          collect(child);
+          continue;
+        }
+
+        relMatrix.multiplyMatrices(invParent, child.matrixWorld);
+        const det = relMatrix.determinant();
+        if (!Number.isFinite(det) || Math.abs(det) < 1e-10) continue;
+
+        const key = `${child.material.uuid}|${child.castShadow ? 1 : 0}|${child.receiveShadow ? 1 : 0}|${child.renderOrder || 0}`;
+        let bucket = buckets.get(key);
+        if (!bucket) {
+          bucket = [];
+          buckets.set(key, bucket);
+        }
+        bucket.push({
+          mesh: child,
+          matrix: relMatrix.clone(),
+          det
+        });
+      } else if (child.isGroup || child.type === 'Object3D') {
+        collect(child);
+      }
+    }
+  }
+
+  collect(parentGroup);
+
+  let mergedMeshReduction = 0;
+  let batchIdx = 0;
+
+  for (const bucket of buckets.values()) {
+    if (bucket.length < 2) continue;
+
+    const preparedGeos = [];
+    for (let i = 0; i < bucket.length; i++) {
+      const entry = bucket[i];
+      const srcGeom = entry.mesh.geometry;
+      const cloned = srcGeom.index ? srcGeom.toNonIndexed() : srcGeom.clone();
+      if (!cloned.getAttribute('normal')) {
+        cloned.computeVertexNormals();
+      }
+      cloned.applyMatrix4(entry.matrix);
+      if (entry.det < 0) {
+        flipNonIndexedWinding(cloned);
+      }
+      preparedGeos.push(cloned);
+    }
+
+    const mergedGeom = mergeGeometriesLocal(THREE, preparedGeos);
+    for (let i = 0; i < preparedGeos.length; i++) preparedGeos[i].dispose();
+    if (!mergedGeom) continue;
+
+    const firstMesh = bucket[0].mesh;
+    const batchedMesh = new THREE.Mesh(mergedGeom, firstMesh.material);
+    batchedMesh.name = `${parentGroup.name || 'StaticSubtree'}_Batch_${batchIdx++}`;
+    batchedMesh.castShadow = firstMesh.castShadow;
+    batchedMesh.receiveShadow = firstMesh.receiveShadow;
+    batchedMesh.renderOrder = firstMesh.renderOrder || 0;
+    parentGroup.add(batchedMesh);
+
+    for (let i = 0; i < bucket.length; i++) {
+      const origMesh = bucket[i].mesh;
+      if (replacedGeomsOut && origMesh.geometry) {
+        replacedGeomsOut.add(origMesh.geometry);
+      }
+      if (origMesh.parent) {
+        origMesh.parent.remove(origMesh);
+      }
+    }
+    mergedMeshReduction += bucket.length - 1;
+  }
+
+  // Prune now-empty non-protected intermediate groups inside parentGroup
+  function pruneEmptyGroups(node) {
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      const child = node.children[i];
+      if (!child || protectedNodes.has(child)) continue;
+      if (child.isGroup) {
+        pruneEmptyGroups(child);
+        if (child.children.length === 0) {
+          node.remove(child);
+        }
+      }
+    }
+  }
+  pruneEmptyGroups(parentGroup);
+
+  return mergedMeshReduction;
 }
 
 // ============================================================================
@@ -3284,7 +3652,7 @@ export function createF150Truck(THREE, spec = {}) {
     tireLug: tireLugMat,
     rim: rimMat,
     rimFace: rimFaceMat,
-    hubCap: hubCapMat,
+    hubCap: matteBlackMat,
     chrome: chromeMat,
     fordOval: fordOvalMat,
     matteBlack: matteBlackMat,
@@ -3368,7 +3736,7 @@ export function createF150Truck(THREE, spec = {}) {
     caliperBody.position.set(-side * 0.024, 0.035, -0.14);
     pivot.add(caliperBody);
 
-    const caliperBridge = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.056, 0.046), darkGrayTrimMat);
+    const caliperBridge = new THREE.Mesh(new THREE.BoxGeometry(0.078, 0.056, 0.046), caliperMat);
     caliperBridge.position.set(-side * 0.020, 0.035, -0.155);
     pivot.add(caliperBridge);
   }
@@ -4527,29 +4895,34 @@ export function createF150Truck(THREE, spec = {}) {
   interiorGroup.add(gaugeFace);
 
   // Interior rearview mirror tucked flush near roof header (never blocks Hood Cam!)
-  const interiorMirror = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.036, 0.028), matteBlackMat);
+  const interiorMirror = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.036, 0.028), interiorDarkMat);
   interiorMirror.position.set(0, 1.908, 0.76);
   interiorGroup.add(interiorMirror);
 
   // Contoured two-tone XL seats + center armrest console + rear SuperCab jump bench
+  const interiorSeatMeshes = [];
   for (const sx of [0.44, -0.44]) {
     const seatCushion = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.16, 0.52), interiorSeatMat);
     seatCushion.position.set(sx, 0.84, 0.44);
     interiorGroup.add(seatCushion);
+    interiorSeatMeshes.push(seatCushion);
 
     const seatBack = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.62, 0.14), interiorSeatMat);
     seatBack.position.set(sx, 1.22, 0.20);
     seatBack.rotation.x = -0.16;
     interiorGroup.add(seatBack);
+    interiorSeatMeshes.push(seatBack);
 
     const seatInsert = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.46, 0.025), interiorInsertMat);
     seatInsert.position.set(sx, 1.22, 0.265);
     seatInsert.rotation.x = -0.16;
     interiorGroup.add(seatInsert);
+    interiorSeatMeshes.push(seatInsert);
 
     const headrest = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.18, 0.11), interiorSeatMat);
     headrest.position.set(sx, 1.62, 0.14);
     interiorGroup.add(headrest);
+    interiorSeatMeshes.push(headrest);
   }
 
   const centerArmrest = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.22, 0.46), interiorDarkMat);
@@ -4560,10 +4933,12 @@ export function createF150Truck(THREE, spec = {}) {
   const rearBench = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.14, 0.34), interiorSeatMat);
   rearBench.position.set(0, 0.85, -0.18);
   interiorGroup.add(rearBench);
+  interiorSeatMeshes.push(rearBench);
 
   const rearBenchBack = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.52, 0.10), interiorSeatMat);
   rearBenchBack.position.set(0, 1.18, -0.34);
   interiorGroup.add(rearBenchBack);
+  interiorSeatMeshes.push(rearBenchBack);
 
   const steeringColumn = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.34, 8), interiorDarkMat);
   steeringColumn.rotation.x = Math.PI / 2 - 0.36;
@@ -4589,6 +4964,7 @@ export function createF150Truck(THREE, spec = {}) {
 
   // Clean stylized driver silhouette (dark cap, aviator shades, collared jacket — zero PII!)
   const driverGroup = new THREE.Group();
+  driverGroup.name = 'DriverSilhouette';
   driverGroup.position.set(0.44, 0.92, 0.38);
   driverGroup.visible = activeSpec.driverVisible !== false;
   interiorGroup.add(driverGroup);
@@ -4679,22 +5055,240 @@ export function createF150Truck(THREE, spec = {}) {
   frontBulkheadInner.position.set(0, 1.02, BED_FRONT_Z - 0.07);
   bedFrontBayGroup.add(frontBulkheadInner);
 
-  // Unscaled Vermilion Red circular fuel filler door on driver (+X) forward bedside
-  // Aligned cleanly to game-engine.js getTruckFuelPortWorldPos (0.98, 1.08, -1.05) & flush to bodySideX(1.08)!
+  // Articulated Vermilion Red Fuel Door + Recessed Filler Pocket + Tethered Screw-Off Gas Cap
+  // Mounted cleanly on unscaled bedFrontBayGroup at driver (+X) fuel port (fuelDoorX, 1.08, -1.05)!
+  const FUEL_DOOR_OPEN_ANGLE = -(85 * Math.PI) / 180; // Negative Y-rotation swings rear edge outward toward +X!
   const fuelDoorX = bodySideX(1.08);
-  const fuelDoorRing = new THREE.Mesh(new THREE.RingGeometry(0.084, 0.096, 28), seamShadowMat);
-  fuelDoorRing.position.set(fuelDoorX + 0.0032, 1.08, -1.05);
+  const fuelDoorAssembly = new THREE.Group();
+  fuelDoorAssembly.name = 'FuelDoorAssembly';
+  fuelDoorAssembly.position.set(fuelDoorX, 1.08, -1.05);
+  bedFrontBayGroup.add(fuelDoorAssembly);
+
+  const fuelPocketDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x0b0c0f,
+    roughness: 0.95,
+    metalness: 0.06,
+    envMapIntensity: 0.18
+  });
+  const fillerNeckDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x22262d,
+    metalness: 0.72,
+    roughness: 0.42,
+    envMapIntensity: 0.95
+  });
+  const brushedLipMat = new THREE.MeshStandardMaterial({
+    color: 0xc8d0da,
+    metalness: 0.90,
+    roughness: 0.22,
+    normalMap: pbrBrushedSteel?.normalMap || null,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+    roughnessMap: pbrBrushedSteel?.roughnessMap || null,
+    envMapIntensity: 1.5
+  });
+  const capAccentMat = new THREE.MeshStandardMaterial({
+    color: 0xdbe2ea,
+    roughness: 0.34,
+    metalness: 0.45,
+    envMapIntensity: 0.9
+  });
+
+  // Flush perimeter shutline ring + tapered bezel wall hugging curved bedside sheet metal (zero gap, clear of ridge)
+  const fuelDoorRing = new THREE.Mesh(new THREE.RingGeometry(0.084, 0.095, 32), seamShadowMat);
+  fuelDoorRing.position.set(0.0085, 0, 0);
   fuelDoorRing.rotation.y = Math.PI / 2;
-  bedFrontBayGroup.add(fuelDoorRing);
+  fuelDoorAssembly.add(fuelDoorRing);
 
-  const fuelDoorLid = new THREE.Mesh(new THREE.CircleGeometry(0.084, 28), paintMat);
-  fuelDoorLid.position.set(fuelDoorX + 0.0046, 1.08, -1.05);
-  fuelDoorLid.rotation.y = Math.PI / 2;
-  bedFrontBayGroup.add(fuelDoorLid);
+  const fuelPocketRimWall = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.095, 0.095, 0.014, 32, 1, true),
+    seamShadowMat
+  );
+  fuelPocketRimWall.rotation.z = Math.PI / 2;
+  fuelPocketRimWall.position.set(0.0015, 0, 0);
+  fuelDoorAssembly.add(fuelPocketRimWall);
 
-  const fuelDoorNotch = new THREE.Mesh(new THREE.BoxGeometry(0.005, 0.032, 0.012), seamShadowMat);
-  fuelDoorNotch.position.set(fuelDoorX + 0.0058, 1.08, -1.125);
-  bedFrontBayGroup.add(fuelDoorNotch);
+  // Recessed dark fuel-neck pocket interior (hidden when closed so ZERO bleed-through or distance Z-fighting!)
+  const fuelPocketRecessGroup = new THREE.Group();
+  fuelPocketRecessGroup.name = 'FuelPocketRecess';
+  fuelPocketRecessGroup.visible = false;
+  fuelDoorAssembly.add(fuelPocketRecessGroup);
+
+  const pocketBackDisc = new THREE.Mesh(new THREE.CircleGeometry(0.085, 32), fuelPocketDarkMat);
+  pocketBackDisc.position.set(0.0084, 0, 0);
+  pocketBackDisc.rotation.y = Math.PI / 2;
+  fuelPocketRecessGroup.add(pocketBackDisc);
+
+  const pocketInnerWallGeom = new THREE.TorusGeometry(0.081, 0.0042, 8, 32);
+  pocketInnerWallGeom.rotateY(Math.PI / 2);
+  pocketInnerWallGeom.scale(0.55, 1, 1);
+  const pocketInnerWall = new THREE.Mesh(pocketInnerWallGeom, rubberSealMat);
+  pocketInnerWall.position.set(0.0092, 0, 0);
+  fuelPocketRecessGroup.add(pocketInnerWall);
+
+  const pocketDrainLip = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.006, 0.052), rubberSealMat);
+  pocketDrainLip.position.set(0.0094, -0.066, 0);
+  fuelPocketRecessGroup.add(pocketDrainLip);
+
+  // Dark metallic open-ended filler neck sleeve + deep dark throat + brushed-metal lip collar
+  const fillerNeckOuter = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.036, 0.046, 0.0036, 24, 1, true),
+    fillerNeckDarkMat
+  );
+  fillerNeckOuter.rotation.z = Math.PI / 2;
+  fillerNeckOuter.position.set(0.0102, 0, 0);
+  fuelPocketRecessGroup.add(fillerNeckOuter);
+
+  const fillerNeckBore = new THREE.Mesh(new THREE.CircleGeometry(0.030, 24), exhaustSootMat);
+  fillerNeckBore.position.set(0.0096, 0, 0);
+  fillerNeckBore.rotation.y = Math.PI / 2;
+  fuelPocketRecessGroup.add(fillerNeckBore);
+
+  const fillerFlapDoor = new THREE.Mesh(new THREE.CircleGeometry(0.015, 18), chassisSteelMat);
+  fillerFlapDoor.position.set(0.0105, 0, 0);
+  fillerFlapDoor.rotation.y = Math.PI / 2;
+  fuelPocketRecessGroup.add(fillerFlapDoor);
+
+  const fillerLipCollarGeom = new THREE.TorusGeometry(0.031, 0.0042, 10, 28);
+  fillerLipCollarGeom.rotateY(Math.PI / 2);
+  fillerLipCollarGeom.scale(0.65, 1, 1);
+  const fillerLipCollar = new THREE.Mesh(fillerLipCollarGeom, brushedLipMat);
+  fillerLipCollar.position.set(0.0114, 0, 0);
+  fuelPocketRecessGroup.add(fillerLipCollar);
+
+  const tetherAnchorPin = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0045, 0.0055, 0.006, 10),
+    rubberSealMat
+  );
+  tetherAnchorPin.rotation.z = Math.PI / 2;
+  tetherAnchorPin.position.set(0.0095, -0.056, -0.032);
+  fuelPocketRecessGroup.add(tetherAnchorPin);
+
+  // Hinged Vermilion Red circular fuel door pivoted cleanly at forward vertical edge (z = -1.05 + 0.088 = -0.962)
+  const fuelDoorPivot = new THREE.Group();
+  fuelDoorPivot.name = 'FuelDoorPivot';
+  fuelDoorPivot.position.set(0.005, 0, 0.088);
+  fuelDoorAssembly.add(fuelDoorPivot);
+
+  const hingePivotPin = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0045, 0.0045, 0.044, 10),
+    matteBlackMat
+  );
+  hingePivotPin.position.set(0.001, 0, 0);
+  fuelDoorPivot.add(hingePivotPin);
+
+  const hingeArm = new THREE.Mesh(new THREE.BoxGeometry(0.004, 0.028, 0.058), matteBlackMat);
+  hingeArm.position.set(0.003, 0, -0.028);
+  fuelDoorPivot.add(hingeArm);
+
+  const hingeSpringClip = new THREE.Mesh(new THREE.BoxGeometry(0.003, 0.016, 0.010), chromeMat);
+  hingeSpringClip.position.set(0.0025, 0, -0.006);
+  fuelDoorPivot.add(hingeSpringClip);
+
+  const fuelDoorLidGroup = new THREE.Group();
+  fuelDoorLidGroup.name = 'FuelDoorLid';
+  fuelDoorLidGroup.position.set(0, 0, -0.088);
+  fuelDoorPivot.add(fuelDoorLidGroup);
+
+  const fuelDoorLidShell = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.0835, 0.0845, 0.0036, 32),
+    paintMat
+  );
+  fuelDoorLidShell.rotation.z = Math.PI / 2;
+  fuelDoorLidShell.position.set(0.0054, 0, 0);
+  fuelDoorLidGroup.add(fuelDoorLidShell);
+
+  const fuelDoorLidInner = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.080, 0.080, 0.0016, 28),
+    matteBlackMat
+  );
+  fuelDoorLidInner.rotation.z = Math.PI / 2;
+  fuelDoorLidInner.position.set(0.0028, 0, 0);
+  fuelDoorLidGroup.add(fuelDoorLidInner);
+
+  const fuelDoorInnerLatch = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.018, 0.014), matteBlackMat);
+  fuelDoorInnerLatch.position.set(0.001, 0, -0.068);
+  fuelDoorLidGroup.add(fuelDoorInnerLatch);
+
+  const fuelDoorNotch = new THREE.Mesh(new THREE.BoxGeometry(0.0035, 0.032, 0.012), seamShadowMat);
+  fuelDoorNotch.position.set(0.0070, 0, -0.074);
+  fuelDoorLidGroup.add(fuelDoorNotch);
+
+  // Ribbed matte-black screw-off gas cap (unscrews outward & hangs cleanly below pocket on flexible tether!)
+  const fuelCapGroup = new THREE.Group();
+  fuelCapGroup.name = 'FuelCapGroup';
+  fuelCapGroup.visible = false;
+  fuelDoorAssembly.add(fuelCapGroup);
+
+  const capBody = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.033, 0.035, 0.015, 24),
+    matteBlackMat
+  );
+  capBody.rotation.z = Math.PI / 2;
+  capBody.position.set(0.0075, 0, 0);
+  fuelCapGroup.add(capBody);
+
+  const capInnerStem = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.025, 0.024, 0.016, 18),
+    rubberSealMat
+  );
+  capInnerStem.rotation.z = Math.PI / 2;
+  capInnerStem.position.set(-0.006, 0, 0);
+  fuelCapGroup.add(capInnerStem);
+
+  const capGripBar = new THREE.Mesh(new THREE.BoxGeometry(0.011, 0.013, 0.056), rubberSealMat);
+  capGripBar.position.set(0.018, 0, 0);
+  fuelCapGroup.add(capGripBar);
+
+  const capAccentRingGeom = new THREE.TorusGeometry(0.027, 0.0018, 6, 24);
+  capAccentRingGeom.rotateY(Math.PI / 2);
+  const capAccentRing = new THREE.Mesh(capAccentRingGeom, capAccentMat);
+  capAccentRing.position.set(0.0152, 0, 0);
+  fuelCapGroup.add(capAccentRing);
+
+  const capKnurlRingGeom = new THREE.TorusGeometry(0.0335, 0.0028, 6, 20);
+  capKnurlRingGeom.rotateY(Math.PI / 2);
+  const capKnurlRing = new THREE.Mesh(capKnurlRingGeom, rubberSealMat);
+  capKnurlRing.position.set(0.0135, 0, 0);
+  fuelCapGroup.add(capKnurlRing);
+
+  const capTetherRingGeom = new THREE.TorusGeometry(0.0275, 0.0032, 6, 18);
+  capTetherRingGeom.rotateY(Math.PI / 2);
+  const capTetherRing = new THREE.Mesh(capTetherRingGeom, rubberSealMat);
+  capTetherRing.position.set(0.001, 0, 0);
+  fuelCapGroup.add(capTetherRing);
+
+  // Curved flexible black rubber tether updated in-place with ZERO per-frame allocations!
+  const TETHER_SEGS = 14;
+  const TETHER_RAD = 6;
+  const TETHER_RADIUS = 0.0032;
+  const tetherVertCount = (TETHER_SEGS + 1) * (TETHER_RAD + 1);
+  const tetherPosArr = new Float32Array(tetherVertCount * 3);
+  const tetherNrmArr = new Float32Array(tetherVertCount * 3);
+  const tetherIdxArr = [];
+  for (let i = 0; i < TETHER_SEGS; i++) {
+    for (let j = 0; j < TETHER_RAD; j++) {
+      const a = i * (TETHER_RAD + 1) + j;
+      const b = (i + 1) * (TETHER_RAD + 1) + j;
+      const c = b + 1;
+      const d = a + 1;
+      tetherIdxArr.push(a, b, d, b, c, d);
+    }
+  }
+  const fuelTetherGeom = new THREE.BufferGeometry();
+  const fuelTetherPosAttr = new THREE.BufferAttribute(tetherPosArr, 3);
+  const fuelTetherNrmAttr = new THREE.BufferAttribute(tetherNrmArr, 3);
+  fuelTetherGeom.setAttribute('position', fuelTetherPosAttr);
+  fuelTetherGeom.setAttribute('normal', fuelTetherNrmAttr);
+  fuelTetherGeom.setIndex(tetherIdxArr);
+  fuelTetherGeom.boundingBox = new THREE.Box3(
+    new THREE.Vector3(-0.08, -0.26, -0.14),
+    new THREE.Vector3(0.18, 0.08, 0.12)
+  );
+  fuelTetherGeom.boundingSphere = new THREE.Sphere(new THREE.Vector3(0.04, -0.09, -0.02), 0.28);
+
+  const fuelTetherMesh = new THREE.Mesh(fuelTetherGeom, rubberSealMat);
+  fuelTetherMesh.name = 'FuelCapTether';
+  fuelTetherMesh.visible = false;
+  fuelDoorAssembly.add(fuelTetherMesh);
 
   const bedFrontStretch = new THREE.Group();
   bedFrontStretch.position.z = BED_FRONT_Z;
@@ -4987,10 +5581,7 @@ export function createF150Truck(THREE, spec = {}) {
   hitchReceiver.position.set(0, 0.37, -1.18);
   bedRearSectionGroup.add(hitchReceiver);
 
-  const hitchHole = new THREE.Mesh(
-    new THREE.BoxGeometry(0.056, 0.056, 0.02),
-    new THREE.MeshBasicMaterial({ color: 0x050506 })
-  );
+  const hitchHole = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.056, 0.02), exhaustSootMat);
   hitchHole.position.set(0, 0.37, -1.255);
   bedRearSectionGroup.add(hitchHole);
 
@@ -4999,8 +5590,7 @@ export function createF150Truck(THREE, spec = {}) {
   spareGroup.position.set(0, 0.45, -0.60);
   bedRearSectionGroup.add(spareGroup);
 
-  const spareTire = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.23, 20), tireLugMat);
-  spareTire.castShadow = true;
+  const spareTire = new THREE.Mesh(new THREE.CylinderGeometry(0.37, 0.37, 0.23, 20), rubberSealMat);
   spareGroup.add(spareTire);
 
   const spareRim = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.20, 0.24, 14), chassisSteelMat);
@@ -5231,9 +5821,31 @@ export function createF150Truck(THREE, spec = {}) {
   const dustSystem = createDesertDustSystem(THREE);
   rootGroup.add(dustSystem.points);
 
-  // Enable crisp CSM castShadow & receiveShadow across ALL opaque exterior body, wheel, bed,
-  // bumper, grille, mirror & chassis meshes (skipping glass, decals, shadow plane & beam cones!)
+  // Restrict CSM castShadow strictly to major exterior silhouette casters (<= 30 visible casters total!)
+  // so 2x CSM avoids ~280 wasted shadow-pass draw calls per frame on tiny trim/interior/wheel-detail bits.
   const beamConeSet = new Set(beamCones);
+  const majorSilhouetteMatSet = new Set([paintMat, bumperMat, grilleMat, flareMat, tireMat]);
+  const majorSilhouetteMeshSet = new Set([tonneauMesh, ...frameRails]);
+  const noShadowSubtreeSet = new Set([fuelDoorAssembly, interiorGroup, cargoGroup, exteriorCabGlassGroup]);
+
+  function isInSubtreeSet(node, set) {
+    let cur = node;
+    while (cur && cur !== rootGroup) {
+      if (set.has(cur)) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
+  function isDescendantOf(node, ancestor) {
+    let cur = node;
+    while (cur && cur !== rootGroup) {
+      if (cur === ancestor) return true;
+      cur = cur.parent;
+    }
+    return false;
+  }
+
   rootGroup.traverse((obj) => {
     if (!obj || !obj.isMesh) return;
     if (obj === contactShadowMesh || beamConeSet.has(obj)) {
@@ -5245,36 +5857,357 @@ export function createF150Truck(THREE, spec = {}) {
     const isTransparentOrAdditive = mats.some(
       (m) => m && (m.transparent || m.opacity < 0.98 || m.depthWrite === false || m.blending === THREE.AdditiveBlending)
     );
+    if (isTransparentOrAdditive) {
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+      return;
+    }
+    if (isInSubtreeSet(obj, noShadowSubtreeSet)) {
+      obj.castShadow = false;
+      obj.receiveShadow = true;
+      return;
+    }
     const isSeamOrDecal =
       mats.some((m) => m === seamShadowMat) ||
       obj.geometry?.type === 'PlaneGeometry' ||
       obj.geometry?.type === 'RingGeometry' ||
       obj.geometry?.type === 'CircleGeometry';
-    if (isTransparentOrAdditive) {
-      obj.castShadow = false;
-      obj.receiveShadow = false;
-    } else if (isSeamOrDecal) {
+    if (isSeamOrDecal) {
       obj.castShadow = false;
       obj.receiveShadow = true;
-    } else {
-      obj.castShadow = true;
-      obj.receiveShadow = true;
+      return;
     }
+    const isRunningBoardStep = isDescendantOf(obj, runningBoardsGroup) && obj.material === matteBlackMat;
+    const isMajorCaster =
+      majorSilhouetteMatSet.has(obj.material) ||
+      majorSilhouetteMeshSet.has(obj) ||
+      isRunningBoardStep;
+    obj.castShadow = isMajorCaster;
+    obj.receiveShadow = true;
   });
 
   // ============================================================================
-  // 5. LIVE SPEC APPLICATION (`applySpec`), `setCabMode(inCab)`, `setHoodOpen(open)` & HEADLIGHTS
+  // 4B. SAFE STATIC SUB-MESH BATCHING (Cuts draw calls dramatically w/ zero behavior change!)
+  // ============================================================================
+  bodyOrigin.name = 'SprungBodyOrigin';
+  frameGroup.name = 'ChassisFrame';
+  frontClipGroup.name = 'FrontClip';
+  cabGroup.name = 'SuperCabBody';
+  bedFrontBayGroup.name = 'BedFrontBay';
+  bedFrontStretch.name = 'BedFrontStretch';
+  bedRearSectionGroup.name = 'BedRearSection';
+  cargoGroup.name = 'BedCargo';
+  frontAxleGroup.name = 'FrontAxle';
+  rearAxleGroup.name = 'RearAxle';
+  wheelPivotFL.name = 'WheelPivotFL';
+  wheelPivotFR.name = 'WheelPivotFR';
+  steeringWheelGroup.name = 'SteeringWheel';
+  antennaPivot.name = 'WhipAntenna';
+  runningBoardsGroup.name = 'RunningBoards';
+
+  const replacedStaticGeoms = new Set();
+  const replacedStaticMats = new Set();
+
+  // Merge untextured two-tone cabin seats into 1 vertex-colored mesh inside interiorGroup
+  const interiorSeatsMergedMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.90,
+    metalness: 0.0
+  });
+  batchVertexColoredMeshes(
+    THREE,
+    interiorGroup,
+    interiorSeatMeshes,
+    interiorSeatsMergedMat,
+    replacedStaticGeoms,
+    replacedStaticMats,
+    'ExteriorCabInterior_SeatsVC'
+  );
+
+  // Merge untextured solid-color road-trip bed cargo props into 2 vertex-colored meshes (matte + metallic)
+  const cargoMatteMeshes = [];
+  const cargoMetalMeshes = [];
+  cargoGroup.traverse((o) => {
+    if (!o || !o.isMesh || !o.material || Array.isArray(o.material)) return;
+    if ((o.material.metalness || 0) >= 0.6) {
+      cargoMetalMeshes.push(o);
+    } else {
+      cargoMatteMeshes.push(o);
+    }
+  });
+  const cargoMatteVCMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.68,
+    metalness: 0.08
+  });
+  const cargoMetalVCMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    vertexColors: true,
+    roughness: 0.25,
+    metalness: 0.84,
+    envMapIntensity: 1.35
+  });
+  batchVertexColoredMeshes(
+    THREE,
+    cargoGroup,
+    cargoMatteMeshes,
+    cargoMatteVCMat,
+    replacedStaticGeoms,
+    replacedStaticMats,
+    'BedCargo_MatteVC'
+  );
+  batchVertexColoredMeshes(
+    THREE,
+    cargoGroup,
+    cargoMetalMeshes,
+    cargoMetalVCMat,
+    replacedStaticGeoms,
+    replacedStaticMats,
+    'BedCargo_MetalVC'
+  );
+
+  const protectedBatchNodes = new Set([
+    contactShadowMesh,
+    axlesGroup,
+    frontAxleGroup,
+    rearAxleGroup,
+    wheelPivotFL,
+    wheelPivotFR,
+    hoodPivot,
+    antennaPivot,
+    exteriorCabGlassGroup,
+    exteriorCabFrameHideGroup,
+    interiorGroup,
+    runningBoardsGroup,
+    steeringWheelGroup,
+    driverGroup,
+    bedFrontStretch,
+    fuelDoorAssembly,
+    fuelPocketRecessGroup,
+    fuelDoorPivot,
+    fuelDoorLidGroup,
+    fuelCapGroup,
+    fuelTetherMesh,
+    bedRearSectionGroup,
+    tonneauMesh,
+    cargoGroup,
+    lightsGroup,
+    brakeGlowLight,
+    reverseGlowLight,
+    dustSystem.points,
+    exhaustVaporSystem.points,
+    driveshaft,
+    ...frameRails,
+    ...beamCones,
+    ...spotLights
+  ]);
+  for (let i = 0; i < hoodStruts.length; i++) {
+    protectedBatchNodes.add(hoodStruts[i].cyl);
+    protectedBatchNodes.add(hoodStruts[i].rod);
+  }
+  for (let i = 0; i < allWheelObjects.length; i++) {
+    protectedBatchNodes.add(allWheelObjects[i].spinGroup);
+    protectedBatchNodes.add(allWheelObjects[i].steelSlotsGroup);
+    protectedBatchNodes.add(allWheelObjects[i].alloySpokesGroup);
+  }
+
+  // Batch unified static sprung body (frame static + frontClip + cab + bedFrontBay) while protecting all dynamic subtrees
+  batchStaticChildren(THREE, bodyOrigin, protectedBatchNodes, replacedStaticGeoms);
+  // Batch internal static children inside each independent dynamic/toggled/scaled subtree
+  batchStaticChildren(THREE, hoodPivot, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, antennaPivot, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, exteriorCabFrameHideGroup, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, exteriorCabGlassGroup, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, interiorGroup, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, steeringWheelGroup, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, driverGroup, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, runningBoardsGroup, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, bedFrontStretch, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, bedRearSectionGroup, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, cargoGroup, protectedBatchNodes, replacedStaticGeoms);
+  // Batch static same-material sub-parts inside FuelDoorAssembly subtrees (preserving pivots/groups!)
+  batchStaticChildren(THREE, fuelDoorAssembly, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, fuelPocketRecessGroup, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, fuelDoorPivot, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, fuelDoorLidGroup, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, fuelCapGroup, protectedBatchNodes, replacedStaticGeoms);
+  // Batch static axle & per-wheel spinGroup hardware (keeping steelSlotsGroup & alloySpokesGroup untouched!)
+  batchStaticChildren(THREE, frontAxleGroup, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, rearAxleGroup, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, wheelPivotFL, protectedBatchNodes, replacedStaticGeoms);
+  batchStaticChildren(THREE, wheelPivotFR, protectedBatchNodes, replacedStaticGeoms);
+  for (let i = 0; i < allWheelObjects.length; i++) {
+    allWheelObjects[i].spinGroup.name = `WheelSpin_${i}`;
+    batchStaticChildren(THREE, allWheelObjects[i].spinGroup, protectedBatchNodes, replacedStaticGeoms);
+  }
+
+  // Dispose replaced geometries & temporary inline materials only if no remaining mesh still uses them
+  const stillReferencedGeoms = new Set();
+  const stillReferencedMats = new Set();
+  rootGroup.traverse((obj) => {
+    if (!obj) return;
+    if (obj.geometry) stillReferencedGeoms.add(obj.geometry);
+    if (obj.material) {
+      const mList = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (let i = 0; i < mList.length; i++) stillReferencedMats.add(mList[i]);
+    }
+  });
+  for (const g of replacedStaticGeoms) {
+    if (g && !stillReferencedGeoms.has(g) && typeof g.dispose === 'function') {
+      g.dispose();
+    }
+  }
+  replacedStaticMats.add(hubCapMat);
+  for (const m of replacedStaticMats) {
+    if (m && !stillReferencedMats.has(m) && typeof m.dispose === 'function') {
+      m.dispose();
+    }
+  }
+
+  // ============================================================================
+  // 5. LIVE SPEC APPLICATION (`applySpec`), `setCabMode(inCab)`, `setHoodOpen`, `setFuelDoorOpen`
   // ============================================================================
   let headlightsOn = false;
   let lastIsNight = null;
   let cabModeActive = false;
   let hoodOpenTarget = 0; // 0 = closed, 1 = open (48°)
   let hoodOpenProgress = 0;
+  let fuelDoorTarget = 0; // 0 = closed, 1 = open (-85° door + unscrewed hanging gas cap)
+  let fuelDoorProgress = 0;
 
   const _strutTip = new THREE.Vector3();
   const _strutDir = new THREE.Vector3();
   const _strutMid = new THREE.Vector3();
   const _upY = new THREE.Vector3(0, 1, 0);
+
+  // Pre-allocated scratch vectors for zero-allocation curved rubber tether updates
+  const _tP0 = new THREE.Vector3();
+  const _tP1 = new THREE.Vector3();
+  const _tP2 = new THREE.Vector3();
+  const _tP3 = new THREE.Vector3();
+  const _tPt = new THREE.Vector3();
+  const _tTan = new THREE.Vector3();
+  const _tNrm = new THREE.Vector3();
+  const _tBin = new THREE.Vector3();
+  const _tRef = new THREE.Vector3();
+
+  function updateFuelTetherCurve(capX, capY, capZ, hE) {
+    // Anchor on lower-rear inside rim of pocket -> sweeping J-curve into hanging cap collar
+    _tP0.set(0.0095, -0.056, -0.032);
+    _tP3.set(
+      capX + 0.002,
+      capY + 0.024 * hE - 0.020 * (1 - hE),
+      capZ - 0.008 * (1 - hE)
+    );
+    _tP1.set(0.026 + 0.020 * hE, -0.072 - 0.020 * hE, -0.038);
+    _tP2.set(capX + 0.016, capY - 0.026 * (1 - hE) + 0.048 * hE, capZ - 0.012);
+
+    const posArr = fuelTetherPosAttr.array;
+    const nrmArr = fuelTetherNrmAttr.array;
+
+    for (let i = 0; i <= TETHER_SEGS; i++) {
+      const t = i / TETHER_SEGS;
+      const it = 1 - t;
+      const b0 = it * it * it;
+      const b1 = 3 * it * it * t;
+      const b2 = 3 * it * t * t;
+      const b3 = t * t * t;
+
+      _tPt.set(
+        b0 * _tP0.x + b1 * _tP1.x + b2 * _tP2.x + b3 * _tP3.x,
+        b0 * _tP0.y + b1 * _tP1.y + b2 * _tP2.y + b3 * _tP3.y,
+        b0 * _tP0.z + b1 * _tP1.z + b2 * _tP2.z + b3 * _tP3.z
+      );
+
+      const d0 = 3 * it * it;
+      const d1 = 6 * it * t;
+      const d2 = 3 * t * t;
+      _tTan.set(
+        d0 * (_tP1.x - _tP0.x) + d1 * (_tP2.x - _tP1.x) + d2 * (_tP3.x - _tP2.x),
+        d0 * (_tP1.y - _tP0.y) + d1 * (_tP2.y - _tP1.y) + d2 * (_tP3.y - _tP2.y),
+        d0 * (_tP1.z - _tP0.z) + d1 * (_tP2.z - _tP1.z) + d2 * (_tP3.z - _tP2.z)
+      );
+      if (_tTan.lengthSq() < 1e-10) {
+        _tTan.set(0, -1, 0);
+      } else {
+        _tTan.normalize();
+      }
+
+      if (Math.abs(_tTan.z) < 0.9) {
+        _tRef.set(0, 0, 1);
+      } else {
+        _tRef.set(1, 0, 0);
+      }
+      _tNrm.crossVectors(_tTan, _tRef).normalize();
+      _tBin.crossVectors(_tTan, _tNrm).normalize();
+
+      const ringBase = i * (TETHER_RAD + 1);
+      for (let j = 0; j <= TETHER_RAD; j++) {
+        const ang = (j / TETHER_RAD) * Math.PI * 2;
+        const cs = Math.cos(ang);
+        const sn = Math.sin(ang);
+        const nx = cs * _tNrm.x + sn * _tBin.x;
+        const ny = cs * _tNrm.y + sn * _tBin.y;
+        const nz = cs * _tNrm.z + sn * _tBin.z;
+
+        const idx3 = (ringBase + j) * 3;
+        posArr[idx3] = _tPt.x + nx * TETHER_RADIUS;
+        posArr[idx3 + 1] = _tPt.y + ny * TETHER_RADIUS;
+        posArr[idx3 + 2] = _tPt.z + nz * TETHER_RADIUS;
+
+        nrmArr[idx3] = nx;
+        nrmArr[idx3 + 1] = ny;
+        nrmArr[idx3 + 2] = nz;
+      }
+    }
+
+    fuelTetherPosAttr.needsUpdate = true;
+    fuelTetherNrmAttr.needsUpdate = true;
+  }
+
+  function syncFuelDoorGeometry(progress) {
+    const p = clamp(progress, 0, 1);
+    const doorP = clamp(p / 0.60, 0, 1);
+    const doorEase = doorP * doorP * (3 - 2 * doorP);
+    fuelDoorPivot.rotation.y = doorEase * FUEL_DOOR_OPEN_ANGLE;
+
+    // Keep pocket interior & seated gas cap hidden until door clears them (zero bleed-through at any frame!)
+    fuelPocketRecessGroup.visible = doorEase > 0.08;
+    const showCap = doorEase > 0.24;
+    fuelCapGroup.visible = showCap;
+    fuelTetherMesh.visible = showCap;
+
+    const capP = clamp((p - 0.30) / 0.70, 0, 1);
+    const unscrewP = clamp(capP / 0.42, 0, 1);
+    const uE = unscrewP * unscrewP * (3 - 2 * unscrewP);
+    const hangP = clamp((capP - 0.36) / 0.64, 0, 1);
+    const hE = hangP * hangP * (3 - 2 * hangP);
+
+    const capX = 0.0125 + uE * 0.045 + Math.sin(hE * Math.PI) * 0.024 - hE * 0.014;
+    const capY = -0.145 * hE;
+    const capZ = -0.032 * hE;
+
+    fuelCapGroup.position.set(capX, capY, capZ);
+    fuelCapGroup.rotation.set(uE * Math.PI * 4.25, hE * 0.28, -hE * 0.42);
+
+    if (showCap) {
+      updateFuelTetherCurve(capX, capY, capZ, hE);
+    }
+  }
+
+  function setFuelDoorOpen(open, instant = false) {
+    fuelDoorTarget = open ? 1 : 0;
+    if (instant) {
+      fuelDoorProgress = fuelDoorTarget;
+      syncFuelDoorGeometry(fuelDoorProgress);
+    }
+  }
+
+  function isFuelDoorOpen() {
+    return fuelDoorTarget > 0.5;
+  }
 
   function syncHoodGeometry(progress) {
     const p = clamp(progress, 0, 1);
@@ -5336,6 +6269,7 @@ export function createF150Truck(THREE, spec = {}) {
     interiorGroup.visible = !cabModeActive;
     exteriorCabGlassGroup.visible = !cabModeActive;
     exteriorCabFrameHideGroup.visible = !cabModeActive;
+    driverGroup.visible = activeSpec.driverVisible !== false;
   }
 
   function applyFinish(mat, finish, paintColorObj) {
@@ -5512,6 +6446,7 @@ export function createF150Truck(THREE, spec = {}) {
 
   applySpec(activeSpec);
   setHeadlights(false);
+  syncFuelDoorGeometry(0);
 
   // ============================================================================
   // 6. REAL-TIME ANIMATION LOOP (`update(dt, state)`)
@@ -5645,6 +6580,16 @@ export function createF150Truck(THREE, spec = {}) {
       syncHoodGeometry(hoodOpenProgress);
     }
 
+    // 6B. Smooth Articulated Vermilion Red Fuel Door Swing (0° ↔ -85°) + Tethered Screw-Off Gas Cap!
+    if (Math.abs(fuelDoorTarget - fuelDoorProgress) > 0.0005) {
+      const fuelRate = 1 - Math.exp(-5.5 * safeDt);
+      fuelDoorProgress += (fuelDoorTarget - fuelDoorProgress) * fuelRate;
+      if (Math.abs(fuelDoorTarget - fuelDoorProgress) <= 0.001) {
+        fuelDoorProgress = fuelDoorTarget;
+      }
+      syncFuelDoorGeometry(fuelDoorProgress);
+    }
+
     // 7. Off-Road Desert Dust Particle System (STRICTLY emits only when off pavement!)
     dustSystem.update(safeDt, rearAxleZ, signedSpeedMph, smoothSteer, offroadDust, headlightsOn);
 
@@ -5713,6 +6658,8 @@ export function createF150Truck(THREE, spec = {}) {
     applySpec,
     setCabMode,
     setHoodOpen,
+    setFuelDoorOpen,
+    isFuelDoorOpen,
     dimensions,
     dispose
   };

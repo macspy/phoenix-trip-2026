@@ -18,6 +18,7 @@ import {
 
 const TOTAL_MILES = 406.2;
 const BORDER_MILE = 240.6;
+const LA_METRO_REG87_PRICE = 5.255;
 const CAMERA_CYCLE = ['chase', 'cab', 'hood', 'orbit', 'bird'];
 const CAMERA_LABELS = {
   chase: 'Chase',
@@ -116,6 +117,85 @@ const FAST_TRAVEL_STATIONS = [
     crown: true,
     sub: "760 S Quartzsite Blvd · Pure Reg 87 (NO E15!) · Walk-in C-store, Subway & Chester's · Fill 100%!"
   }
+];
+
+const PUMP_STATION_CATALOG = {
+  burbank: {
+    stationId: 'burbank',
+    brand: 'costco',
+    brandBadge: 'COSTCO GASOLINE',
+    stationName: 'Costco #677 Burbank',
+    address: '1051 W Burbank Blvd · I-5 Exit 146B',
+    regularPrice: 4.839,
+    lovesDiscountedPrice: 4.839,
+    targetSplash36: 11.0,
+    targetSplash26: 11.0,
+    isE15Trap: false
+  },
+  palmdesert: {
+    stationId: 'palmdesert',
+    brand: 'costco',
+    brandBadge: 'COSTCO GASOLINE',
+    stationName: 'Costco #441 Palm Desert',
+    address: '72800 Dinah Shore Dr · I-10 Exit 131',
+    regularPrice: 4.159,
+    lovesDiscountedPrice: 4.159,
+    targetSplash36: 9.2,
+    targetSplash26: 9.2,
+    isE15Trap: false
+  },
+  coachella: {
+    stationId: 'coachella',
+    brand: 'loves',
+    brandBadge: "LOVE'S TRAVEL STOP",
+    stationName: "Love's #207 Coachella",
+    address: '45761 Dillon Rd · I-10 Exit 146',
+    regularPrice: 4.299,
+    lovesDiscountedPrice: 4.199,
+    targetSplash36: 10.0,
+    targetSplash26: 10.0,
+    isE15Trap: false
+  },
+  quartzsite: {
+    stationId: 'quartzsite',
+    brand: 'loves',
+    brandBadge: "LOVE'S TRAVEL STOP ★",
+    stationName: "Love's #286 Quartzsite",
+    address: '760 S Quartzsite Blvd · I-10 Exit 17',
+    regularPrice: 3.099,
+    lovesDiscountedPrice: 2.999,
+    targetSplash36: 32.0,
+    targetSplash26: 22.0,
+    isE15Trap: false,
+    isCrown: true
+  },
+  pilot_e15: {
+    stationId: 'pilot_e15',
+    brand: 'pilot',
+    brandBadge: 'PILOT #328 · [E15] LOCKOUT',
+    stationName: 'Pilot #328 Quartzsite',
+    address: '1201 W Main St · I-10 Exit 17',
+    regularPrice: 3.090,
+    lovesDiscountedPrice: 3.090,
+    targetSplash36: 0,
+    targetSplash26: 0,
+    isE15Trap: true
+  }
+};
+
+const FALLBACK_HIGHWAY_SEGMENTS = [
+  { maxMile: 5.5, shield: 'VENTURA BLVD', name: 'Ventura Blvd · Studio City', nextExit: 'US-101 / SR-134 E ON-RAMP' },
+  { maxMile: 6.8, shield: 'US-101 E', name: 'US-101 Ventura Freeway', nextExit: 'SR-134 E / I-5 N BURBANK' },
+  { maxMile: 12.0, shield: 'I-5 N', name: 'Golden State Fwy · Burbank', nextExit: 'EXIT 146B · COSTCO #677' },
+  { maxMile: 24.0, shield: 'SR-134 E', name: 'Ventura Fwy · Glendale / Pasadena', nextExit: 'I-210 E FOOTHILL FWY' },
+  { maxMile: 65.0, shield: 'I-210 E', name: 'Foothill Fwy · San Gabriel Valley', nextExit: 'I-10 E SAN BERNARDINO' },
+  { maxMile: 132.0, shield: 'I-10 E', name: 'I-10 East · San Gorgonio / Desert', nextExit: 'EXIT 131 · COSTCO #441' },
+  { maxMile: 148.0, shield: 'I-10 E', name: 'I-10 East · Coachella Valley', nextExit: "EXIT 146 · LOVE'S #207" },
+  { maxMile: 240.6, shield: 'I-10 E', name: 'I-10 East · Mojave / Blythe', nextExit: 'COLORADO RIVER · AZ LINE' },
+  { maxMile: 270.0, shield: 'I-10 E', name: 'I-10 East · Quartzsite, AZ', nextExit: "EXIT 17 · LOVE'S #286" },
+  { maxMile: 382.0, shield: 'US-60 E', name: 'Scenic US-60 · Salome / Wickenburg', nextExit: 'HISTORIC WICKENBURG / LOOP 303' },
+  { maxMile: 400.5, shield: 'I-10 E', name: 'I-10 East · Valley of the Sun', nextExit: 'EXIT 145A · 7TH ST / CENTRAL' },
+  { maxMile: 999, shield: 'DOWNTOWN PHX', name: 'Downtown Phoenix · Central Ave', nextExit: "CENTRAL STATION 8'2\" / PCC N" }
 ];
 
 const LOCATION_ZONES = [
@@ -358,6 +438,9 @@ const els = {
   bootStatus: $('boot-status'),
   webglFallback: $('webgl-fallback'),
   webglFallbackMsg: $('webgl-fallback-msg'),
+  webglRecoveryToast: $('webgl-recovery-toast'),
+  webglRecoveryText: $('webgl-recovery-text'),
+  btnWebglReload: $('btn-webgl-reload'),
 
   btnMode: $('btn-mode'),
   btnModeLabel: $('btn-mode-label'),
@@ -382,6 +465,8 @@ const els = {
   btnCamLabel: $('btn-cam-label'),
   btnGraphics: $('btn-graphics'),
   btnGraphicsLabel: $('btn-graphics-label'),
+  btnPointerLock: $('btn-pointer-lock'),
+  btnPointerLockLabel: $('btn-pointer-lock-label'),
   btnAudio: $('btn-audio'),
   btnTouchToggle: $('btn-touch-toggle'),
   btnHelp: $('btn-help'),
@@ -408,6 +493,8 @@ const els = {
   drivePromptText: $('drive-prompt-text'),
   cabHoverPill: $('cab-hover-pill'),
   cabHoverLabel: $('cab-hover-label'),
+  pointerLockReticle: $('pointer-lock-reticle'),
+  pointerLockPill: $('pointer-lock-pill'),
 
   minimapWrap: $('minimap-wrap'),
   minimapCanvas: $('minimap-canvas'),
@@ -423,6 +510,9 @@ const els = {
   btnFuelPill: $('btn-fuel-pill'),
   hudFuelFill: $('hud-fuel-fill'),
   hudFuelText: $('hud-fuel-text'),
+  hudHwyRow: $('hud-hwy-row'),
+  hudHwyShield: $('hud-hwy-shield'),
+  hudNextExit: $('hud-next-exit'),
   hudZone: $('hud-zone'),
   hudMile: $('hud-mile'),
   hudClock: $('hud-clock'),
@@ -527,7 +617,65 @@ const els = {
 
   lightbox: $('lightbox'),
   lbImg: $('lb-img'),
-  btnLbClose: $('btn-lb-close')
+  btnLbClose: $('btn-lb-close'),
+
+  pumpTerminalBackdrop: $('pump-terminal-backdrop'),
+  pumpTerminal: $('pump-terminal'),
+  ptBrandBadge: $('pt-brand-badge'),
+  ptPumpBay: $('pt-pump-bay'),
+  ptStationName: $('pt-station-name'),
+  ptStationAddr: $('pt-station-addr'),
+  ptTankChip: $('pt-tank-chip'),
+  btnPtClose: $('btn-pt-close'),
+  ptE15Lockout: $('pt-e15-lockout'),
+  btnPtDriveLoves: $('btn-pt-drive-loves'),
+  btnPtE15Close: $('btn-pt-e15-close'),
+  ptNormalFlow: $('pt-normal-flow'),
+  ptStep1: $('pt-step-1'),
+  ptCapStatus: $('pt-cap-status'),
+  ptCapStatusText: $('pt-cap-status-text'),
+  btnPtFuelCap: $('btn-pt-fuel-cap'),
+  ptStep2: $('pt-step-2'),
+  ptPayBadge: $('pt-pay-badge'),
+  ptRewardsCostco: $('pt-rewards-costco'),
+  btnPtCostcoCard: $('btn-pt-costco-card'),
+  ptCostcoCardSub: $('pt-costco-card-sub'),
+  btnPtPaypalCostco: $('btn-pt-paypal-costco'),
+  ptPaypalCostcoSub: $('pt-paypal-costco-sub'),
+  ptRewardsLoves: $('pt-rewards-loves'),
+  btnPtLovesApp: $('btn-pt-loves-app'),
+  ptLovesAppSub: $('pt-loves-app-sub'),
+  btnPtPaypalLoves: $('btn-pt-paypal-loves'),
+  ptPaypalLovesSub: $('pt-paypal-loves-sub'),
+  ptStripPump: $('pt-strip-pump'),
+  ptStripNet: $('pt-strip-net'),
+  ptStep3: $('pt-step-3'),
+  ptLcd: $('pt-lcd'),
+  ptLcdSale: $('pt-lcd-sale'),
+  ptLcdGallons: $('pt-lcd-gallons'),
+  ptLcdPrice: $('pt-lcd-price'),
+  ptLcdTankFill: $('pt-lcd-tank-fill'),
+  ptLcdTankText: $('pt-lcd-tank-text'),
+  ptLcdStatus: $('pt-lcd-status'),
+  ptPumpControls: $('pt-pump-controls'),
+  btnPtHoldPump: $('btn-pt-hold-pump'),
+  ptHoldLabel: $('pt-hold-label'),
+  btnPtFillSplash: $('btn-pt-fill-splash'),
+  btnPtFillFull: $('btn-pt-fill-full'),
+  ptActiveRow: $('pt-active-row'),
+  btnPtStopPump: $('btn-pt-stop-pump'),
+  btnPtPrintReceipt: $('btn-pt-print-receipt'),
+  ptStep4: $('pt-step-4'),
+  ptRecStation: $('pt-rec-station'),
+  ptRecMeta: $('pt-rec-meta'),
+  ptRecGallons: $('pt-rec-gallons'),
+  ptRecUnit: $('pt-rec-unit'),
+  ptRecTotal: $('pt-rec-total'),
+  ptRecCashback: $('pt-rec-cashback'),
+  ptRecNet: $('pt-rec-net'),
+  ptRecSaved: $('pt-rec-saved'),
+  btnPtHangup: $('btn-pt-hangup'),
+  btnPtPumpMore: $('btn-pt-pump-more')
 };
 
 // ============================================================================
@@ -574,6 +722,11 @@ const app = {
   realLocations: FALLBACK_REAL_LOCATIONS,
   realLocationId: 'studio_city',
   graphicsOpen: false,
+  pointerLocked: false,
+  webglLost: false,
+  webglReloadTimer: null,
+  pumpTerminalOpen: false,
+  pumpSession: null,
   graphicsOpts: {
     quality: 'ultra',
     timeOfDay: 'auto',
@@ -706,16 +859,16 @@ function syncDrivePromptText() {
   let text;
   if (mode === 'walk') {
     text = touchVisible
-      ? 'On Foot · Drag to look 360° · Walk inside any gas station or Phoenix lobby'
-      : 'On Foot · WASD to walk (Shift: Sprint) · Drag to look 360° · E: Interact · F: Enter F-150';
+      ? 'On Foot · Drag to look 360° · Walk up to any gas pump or inside any building'
+      : 'On Foot · WASD to walk (Shift: Sprint) · Click or L: 360° Mouse Look · E: Pump / Interact · F: Enter F-150';
   } else if (inCab) {
     text = touchVisible
       ? 'In-Cab · Drag to look around F-150 · Tap Radio, Atlas, Clipboard, Visor or Glovebox'
-      : 'In-Cab · Drag to look around F-150 · Click Radio, Atlas, Clipboard, Visor, Glovebox or Hood Latch';
+      : 'In-Cab · Drag or L: 360° Look · Click Radio, Atlas, Clipboard, Visor, Glovebox or Hood Latch';
   } else {
     text = touchVisible
       ? 'Free Drive · Steer anywhere & pull under gas canopies · Tap Walk to step out'
-      : 'WASD / Arrows to steer & reverse · Pull into gas canopies or Phoenix streets · F: Step Out';
+      : 'WASD / Arrows to drive · Drag or L: 360° Mouse Look · Pull under gas canopies · F: Step Out';
   }
   setTextCached(els.drivePromptText, 'drivePromptText', text);
 }
@@ -1449,8 +1602,10 @@ function handleWalkInteractPrompt(interactable) {
     Boolean(interactable) &&
     !app.lastState.pumping &&
     !app.openDrawer &&
-    !app.phoneOpen;
+    !app.phoneOpen &&
+    !app.pumpTerminalOpen;
   els.walkInteractPill.hidden = !shouldShow;
+  document.body.classList.toggle('has-walk-interact', shouldShow);
   if (shouldShow) {
     const label = interactable.prompt || interactable.label || 'Interact';
     const keyChar = interactable.key || 'E';
@@ -1472,10 +1627,18 @@ function triggerCurrentWalkInteract() {
 }
 
 function syncPumpHud(pumpState) {
-  if (!els.pumpHud) return;
   const active = Boolean(pumpState && pumpState.active);
   app.lastState.pumping = active;
-  els.pumpHud.hidden = !active || Boolean(app.openDrawer);
+
+  // Feed live pump updates directly into the Interactive Pay-at-Pump Terminal when open!
+  if (app.pumpTerminalOpen && app.pumpSession) {
+    updatePumpTerminalFromEngine(pumpState);
+  }
+
+  if (!els.pumpHud) return;
+  const showFloatingTicker = active && !app.openDrawer && !app.pumpTerminalOpen;
+  els.pumpHud.hidden = !showFloatingTicker;
+  document.body.classList.toggle('has-pump-hud', showFloatingTicker);
   if (active) {
     const dollars = Number.isFinite(pumpState.dollars) ? pumpState.dollars : 0;
     const gallons = Number.isFinite(pumpState.gallons) ? pumpState.gallons : 0;
@@ -1483,7 +1646,746 @@ function syncPumpHud(pumpState) {
     setTextCached(els.pumpDollars, 'pumpDollars', `$${dollars.toFixed(2)}`);
     setTextCached(els.pumpGallons, 'pumpGallons', gallons.toFixed(3));
     setTextCached(els.pumpUnitPrice, 'pumpUnit', `$${unit.toFixed(3)}`);
-    if (els.walkInteractPill) els.walkInteractPill.hidden = true;
+    if (els.walkInteractPill) {
+      els.walkInteractPill.hidden = true;
+      document.body.classList.remove('has-walk-interact');
+    }
+  }
+}
+
+// ============================================================================
+// POINTER-LOCK MOUSE LOOK, HIGHWAY SHIELD TELEMETRY & WEBGL RECOVERY
+// ============================================================================
+
+function classifyHighwayShieldType(shield) {
+  const s = String(shield || '').trim().toUpperCase();
+  if (/^I-\d+/.test(s)) return 'interstate';
+  if (/^(SR|CA|AZ)-?\d+/.test(s)) return 'ca-sr';
+  if (/^US-?\d+/.test(s)) return 'us';
+  if (s.includes('PHX') || s.includes('PHOENIX')) return 'phx';
+  return 'blvd';
+}
+
+function getFallbackHighwayInfo(mile) {
+  const m = Number.isFinite(mile) ? mile : 0;
+  for (const seg of FALLBACK_HIGHWAY_SEGMENTS) {
+    if (m < seg.maxMile) return seg;
+  }
+  return FALLBACK_HIGHWAY_SEGMENTS[FALLBACK_HIGHWAY_SEGMENTS.length - 1];
+}
+
+function syncHighwayShieldTelemetry(state = {}) {
+  if (!els.hudHwyShield) return;
+  const mile = Number.isFinite(state.mile) ? state.mile : app.lastState.mile;
+  let worldInfo = null;
+  if (!state.highwayShield && typeof app.world?.getHighwayInfo === 'function') {
+    try {
+      worldInfo = app.world.getHighwayInfo(mile);
+    } catch {}
+  }
+  const fallback = getFallbackHighwayInfo(mile);
+  const shieldRaw = state.highwayShield || worldInfo?.shield || fallback.shield || 'VENTURA BLVD';
+  const shieldText = String(shieldRaw).trim().toUpperCase();
+  const shieldType = classifyHighwayShieldType(shieldText);
+
+  setTextCached(els.hudHwyShield, 'hwyShield', shieldText);
+  if (app.domCache.hwyShieldType !== shieldType) {
+    app.domCache.hwyShieldType = shieldType;
+    els.hudHwyShield.dataset.shieldType = shieldType;
+  }
+
+  if (els.hudNextExit) {
+    const rawExit = state.nextExit || worldInfo?.nextExit || fallback.nextExit || '';
+    const exitText = rawExit
+      ? (/^NEXT[:\s]/i.test(rawExit) ? rawExit : `NEXT: ${rawExit}`)
+      : '';
+    setTextCached(els.hudNextExit, 'nextExit', exitText);
+    els.hudNextExit.hidden = !exitText;
+  }
+}
+
+function syncPointerLockUI(locked) {
+  const isLocked = Boolean(locked);
+  app.pointerLocked = isLocked;
+  const overlayOpen = Boolean(app.openDrawer) || app.phoneOpen || app.pumpTerminalOpen || app.graphicsOpen;
+  const showActiveUi = isLocked && !overlayOpen && !isTouchCapable();
+
+  document.body.classList.toggle('pointer-locked', showActiveUi);
+  if (els.btnPointerLock) {
+    els.btnPointerLock.classList.toggle('is-active', isLocked);
+    els.btnPointerLock.setAttribute('aria-pressed', String(isLocked));
+  }
+  setTextCached(els.btnPointerLockLabel, 'pointerLockLbl', isLocked ? 'Locked' : 'Mouse Look');
+  if (els.pointerLockReticle) els.pointerLockReticle.hidden = !showActiveUi;
+  if (els.pointerLockPill) els.pointerLockPill.hidden = !showActiveUi;
+}
+
+function requestPointerLockSafe() {
+  if (isTouchCapable()) return;
+  if (app.openDrawer || app.phoneOpen || app.pumpTerminalOpen || app.graphicsOpen) return;
+  if (typeof app.game?.requestPointerLock === 'function') {
+    try {
+      app.game.requestPointerLock();
+      return;
+    } catch {}
+  }
+  try {
+    els.canvas?.requestPointerLock?.();
+  } catch {}
+}
+
+function exitPointerLockSafe() {
+  if (typeof app.game?.exitPointerLock === 'function') {
+    try {
+      app.game.exitPointerLock();
+    } catch {}
+  }
+  try {
+    if (document.pointerLockElement && typeof document.exitPointerLock === 'function') {
+      document.exitPointerLock();
+    }
+  } catch {}
+  if (app.pointerLocked) syncPointerLockUI(false);
+}
+
+function togglePointerLock() {
+  const locked = Boolean(
+    (typeof app.game?.isPointerLocked === 'function' && app.game.isPointerLocked()) ||
+    document.pointerLockElement === els.canvas ||
+    app.pointerLocked
+  );
+  if (locked) {
+    exitPointerLockSafe();
+    showStatusToast('🖱️ Mouse Unlocked');
+  } else {
+    requestPointerLockSafe();
+  }
+}
+
+function handleWebGLStatus(status) {
+  if (!els.webglRecoveryToast) return;
+  const key = String(status || '').toLowerCase();
+  if (key === 'lost') {
+    app.webglLost = true;
+    exitPointerLockSafe();
+    if (els.webglRecoveryText) {
+      els.webglRecoveryText.textContent = 'Graphics context interrupted — recovering 3D viewport…';
+    }
+    if (els.btnWebglReload) els.btnWebglReload.hidden = true;
+    els.webglRecoveryToast.hidden = false;
+    clearTimeout(app.webglReloadTimer);
+    app.webglReloadTimer = setTimeout(() => {
+      if (app.webglLost && els.btnWebglReload) {
+        els.btnWebglReload.hidden = false;
+        if (els.webglRecoveryText) {
+          els.webglRecoveryText.textContent = '3D graphics context reset by GPU driver — tap Reload 3D.';
+        }
+      }
+    }, 3500);
+  } else if (key === 'restored') {
+    app.webglLost = false;
+    clearTimeout(app.webglReloadTimer);
+    els.webglRecoveryToast.hidden = true;
+    showStatusToast('✅ 3D Graphics Restored — Back on the Desert Run!', 'pine');
+  }
+}
+
+// ============================================================================
+// INTERACTIVE GTA PAY-AT-PUMP COMMERCIAL FUEL DISPENSER TERMINAL
+// ============================================================================
+
+function resolvePumpStationKey(rawId, brandHint) {
+  const s = String(rawId || '').trim().toLowerCase();
+  if (s.includes('pilot') || s.includes('e15') || s.includes('328')) return 'pilot_e15';
+  if (s.includes('burbank') || s.includes('677')) return 'burbank';
+  if (s.includes('palm') || s.includes('441')) return 'palmdesert';
+  if (s.includes('coachella') || s.includes('207')) return 'coachella';
+  if (s.includes('quartzsite') || s.includes('286')) return 'quartzsite';
+  const b = String(brandHint || '').trim().toLowerCase();
+  if (b === 'pilot') return 'pilot_e15';
+  // Fall back to nearest corridor station by current mile
+  const mile = app.lastState.mile || 0;
+  if (mile < 65) return 'burbank';
+  if (mile < 136) return 'palmdesert';
+  if (mile < 195) return 'coachella';
+  return 'quartzsite';
+}
+
+function getEffectivePumpPricing(session) {
+  if (!session) return { pumpPrice: 3.099, netPrice: 3.099 };
+  const base = Number.isFinite(session.regularPrice) ? session.regularPrice : 3.099;
+  const lovesDisc = Number.isFinite(session.lovesDiscountedPrice)
+    ? session.lovesDiscountedPrice
+    : Math.max(0.5, base - 0.10);
+  const pumpPrice = session.brand === 'loves' && session.useLovesApp ? lovesDisc : base;
+  const netPrice = session.usePayPal5 ? pumpPrice * 0.95 : pumpPrice;
+  return { pumpPrice, netPrice };
+}
+
+function cancelLocalPumpFallback() {
+  if (app.pumpSession?.localFallbackRaf) {
+    cancelAnimationFrame(app.pumpSession.localFallbackRaf);
+    app.pumpSession.localFallbackRaf = null;
+  }
+}
+
+function buildPumpReceipt(session, engineReceipt = null) {
+  const { pumpPrice } = getEffectivePumpPricing(session);
+  const gallons = Number.isFinite(engineReceipt?.gallons)
+    ? engineReceipt.gallons
+    : Math.max(0, session.sessionGallons || 0);
+  const unitPrice = Number.isFinite(engineReceipt?.pumpPrice)
+    ? engineReceipt.pumpPrice
+    : pumpPrice;
+  const pumpTotal = Number.isFinite(engineReceipt?.pumpTotal)
+    ? engineReceipt.pumpTotal
+    : gallons * unitPrice;
+  const cashback5 = Number.isFinite(engineReceipt?.cashback5)
+    ? engineReceipt.cashback5
+    : (session.usePayPal5 ? pumpTotal * 0.05 : 0);
+  const netTotal = Number.isFinite(engineReceipt?.netTotal)
+    ? engineReceipt.netTotal
+    : Math.max(0, pumpTotal - cashback5);
+  const savedVsLa = Number.isFinite(engineReceipt?.savedVsLa)
+    ? engineReceipt.savedVsLa
+    : Math.max(0, gallons * LA_METRO_REG87_PRICE - netTotal);
+  return {
+    gallons,
+    pumpPrice: unitPrice,
+    pumpTotal,
+    cashback5,
+    netTotal,
+    savedVsLa
+  };
+}
+
+function openPumpTerminal(rawInfo = {}) {
+  if (!els.pumpTerminal) return;
+  exitPointerLockSafe();
+  closeTripPhone();
+  closeDrawer();
+  closeGraphicsPopover();
+  hideLocationBanner();
+  handleCabHover(null);
+  if (els.helpPopover) {
+    els.helpPopover.hidden = true;
+    els.btnHelp?.setAttribute('aria-expanded', 'false');
+  }
+  cancelLocalPumpFallback();
+
+  const stationKey = resolvePumpStationKey(
+    rawInfo.stationId || rawInfo.id || app.activePitStop?.id,
+    rawInfo.brand
+  );
+  const catalog = PUMP_STATION_CATALOG[stationKey] || PUMP_STATION_CATALOG.quartzsite;
+  const brand = rawInfo.isE15Trap || catalog.isE15Trap
+    ? 'pilot'
+    : (rawInfo.brand || catalog.brand || 'loves').toLowerCase();
+  const tankCap = Number.isFinite(rawInfo.tankCap) && rawInfo.tankCap > 0
+    ? rawInfo.tankCap
+    : (app.lastState.tankCap || 36);
+  const fuelGal = Number.isFinite(rawInfo.fuelGal)
+    ? rawInfo.fuelGal
+    : (app.lastState.fuelGal || 2.5);
+  const regularPrice = Number.isFinite(rawInfo.regularPrice)
+    ? rawInfo.regularPrice
+    : Number.isFinite(rawInfo.price)
+      ? rawInfo.price
+      : catalog.regularPrice;
+  const lovesDiscountedPrice = Number.isFinite(rawInfo.lovesDiscountedPrice)
+    ? rawInfo.lovesDiscountedPrice
+    : (brand === 'loves' ? Number((regularPrice - 0.10).toFixed(3)) : regularPrice);
+  const defaultSplash = tankCap <= 28 ? catalog.targetSplash26 : catalog.targetSplash36;
+  const targetSplash = Number.isFinite(rawInfo.targetSplash) && rawInfo.targetSplash > 0
+    ? rawInfo.targetSplash
+    : defaultSplash;
+  const fuelDoorOpen = typeof rawInfo.fuelDoorOpen === 'boolean'
+    ? rawInfo.fuelDoorOpen
+    : typeof app.truck?.isFuelDoorOpen === 'function'
+      ? Boolean(app.truck.isFuelDoorOpen())
+      : Boolean(app.lastState.fuelDoorOpen);
+
+  app.pumpSession = {
+    stationId: rawInfo.stationId || catalog.stationId,
+    stationKey,
+    stationName: rawInfo.stationName || rawInfo.name || catalog.stationName,
+    address: rawInfo.address || catalog.address,
+    brand,
+    brandBadge: catalog.brandBadge,
+    pumpId: rawInfo.pumpId || `${stationKey}_pump_1`,
+    pumpNum: Number.isFinite(rawInfo.pumpNum) ? rawInfo.pumpNum : null,
+    regularPrice,
+    lovesDiscountedPrice,
+    isE15Trap: Boolean(rawInfo.isE15Trap || catalog.isE15Trap || brand === 'pilot'),
+    fuelDoorOpen,
+    useCostcoCard: Boolean(rawInfo.costcoCardActive),
+    useLovesApp: Boolean(rawInfo.lovesAppActive),
+    usePayPal5: Boolean(rawInfo.usePayPal5),
+    authorized: Boolean(rawInfo.authorized),
+    pumping: false,
+    holding: false,
+    pumpMode: null,
+    startFuelGal: fuelGal,
+    fuelGal,
+    tankCap,
+    targetSplash,
+    sessionGallons: 0,
+    sessionDollars: 0,
+    receipt: null,
+    localFallbackRaf: null,
+    lastLocalTs: 0
+  };
+
+  app.pumpTerminalOpen = true;
+  els.pumpTerminal.dataset.brand = brand;
+  els.pumpTerminalBackdrop.hidden = false;
+  els.pumpTerminal.hidden = false;
+  els.pitstopToast.hidden = true;
+  document.body.classList.remove('has-pitstop-toast');
+  document.body.classList.add('pump-terminal-open');
+
+  renderPumpTerminal();
+  syncHudChrome();
+}
+
+function renderPumpTerminal() {
+  const s = app.pumpSession;
+  if (!s || !els.pumpTerminal) return;
+
+  const { pumpPrice, netPrice } = getEffectivePumpPricing(s);
+  const remaining = Math.max(0, s.tankCap - s.fuelGal);
+  const pumpNumMatch = String(s.pumpId || '').match(/(\d+)$/);
+  const bayNum = Number.isFinite(s.pumpNum) ? String(s.pumpNum) : (pumpNumMatch ? pumpNumMatch[1] : '1');
+
+  // Header
+  if (els.ptBrandBadge) els.ptBrandBadge.textContent = s.brandBadge;
+  if (els.ptPumpBay) {
+    els.ptPumpBay.textContent = s.isE15Trap ? '⛔ E15 HAZARD' : `PUMP #${bayNum} · REG 87`;
+  }
+  if (els.ptStationName) els.ptStationName.textContent = s.stationName;
+  if (els.ptStationAddr) els.ptStationAddr.textContent = s.address;
+  if (els.ptTankChip) els.ptTankChip.textContent = `${s.fuelGal.toFixed(1)} / ${s.tankCap.toFixed(0)}g`;
+
+  // Pilot #328 [E15] Hazard Lockout vs Normal Flow
+  if (els.ptE15Lockout) els.ptE15Lockout.hidden = !s.isE15Trap;
+  if (els.ptNormalFlow) els.ptNormalFlow.hidden = s.isE15Trap;
+  if (s.isE15Trap) return;
+
+  // Step 1: F-150 Fuel Cap Status
+  if (els.ptStep1) els.ptStep1.classList.toggle('is-complete', s.fuelDoorOpen);
+  if (els.ptCapStatus) els.ptCapStatus.classList.toggle('is-open', s.fuelDoorOpen);
+  if (els.ptCapStatusText) els.ptCapStatusText.textContent = s.fuelDoorOpen ? 'OPEN ✓' : 'CLOSED';
+  if (els.btnPtFuelCap) {
+    els.btnPtFuelCap.classList.toggle('is-open', s.fuelDoorOpen);
+    els.btnPtFuelCap.textContent = s.fuelDoorOpen ? '🔒 Fuel Cap Open ✓' : '🔓 Open Fuel Cap';
+  }
+
+  // Step 2: Rewards & Payment
+  const isCostco = s.brand === 'costco';
+  if (els.ptRewardsCostco) els.ptRewardsCostco.hidden = !isCostco;
+  if (els.ptRewardsLoves) els.ptRewardsLoves.hidden = isCostco;
+  if (els.ptStep2) els.ptStep2.classList.toggle('is-complete', s.authorized);
+  if (els.ptPayBadge) {
+    els.ptPayBadge.classList.toggle('is-auth', s.authorized);
+    els.ptPayBadge.textContent = s.authorized
+      ? 'AUTHORIZED ✓'
+      : isCostco && s.useCostcoCard
+        ? 'MEMBER OK · TAP PAY'
+        : !isCostco && s.useLovesApp
+          ? '-10¢ APPLIED · TAP PAY'
+          : 'TAP TO AUTHORIZE';
+  }
+
+  if (isCostco) {
+    els.btnPtCostcoCard?.classList.toggle('is-selected', s.useCostcoCard);
+    if (els.ptCostcoCardSub) {
+      els.ptCostcoCardSub.textContent = s.useCostcoCard
+        ? 'Gold Star Membership verified ✓'
+        : 'Required for Costco Gas';
+    }
+    els.btnPtPaypalCostco?.classList.toggle('is-selected', s.usePayPal5);
+    if (els.ptPaypalCostcoSub) {
+      els.ptPaypalCostcoSub.textContent = s.usePayPal5
+        ? `Authorized ✓ · $${(s.regularPrice * 0.95).toFixed(3)}/gal net`
+        : `PIN Debit · $${(s.regularPrice * 0.95).toFixed(3)}/gal net (-5%)`;
+    }
+  } else {
+    els.btnPtLovesApp?.classList.toggle('is-selected', s.useLovesApp);
+    if (els.ptLovesAppSub) {
+      els.ptLovesAppSub.textContent = s.useLovesApp
+        ? `Active ✓ · Dropped $${s.regularPrice.toFixed(3)} → $${s.lovesDiscountedPrice.toFixed(3)}`
+        : `Drops $${s.regularPrice.toFixed(3)} → $${s.lovesDiscountedPrice.toFixed(3)} pump!`;
+    }
+    els.btnPtPaypalLoves?.classList.toggle('is-selected', s.usePayPal5);
+    if (els.ptPaypalLovesSub) {
+      const previewNet = (s.useLovesApp ? s.lovesDiscountedPrice : s.regularPrice) * 0.95;
+      els.ptPaypalLovesSub.textContent = s.usePayPal5
+        ? `Authorized ✓ · $${previewNet.toFixed(3)}/gal net`
+        : `Drops to $${previewNet.toFixed(3)}/gal net after 5% back`;
+    }
+  }
+
+  // Price comparison strip
+  if (els.ptStripPump) {
+    if (s.brand === 'loves' && s.useLovesApp) {
+      els.ptStripPump.innerHTML = `<s>$${s.regularPrice.toFixed(3)}</s>$${pumpPrice.toFixed(3)}`;
+    } else {
+      els.ptStripPump.textContent = `$${pumpPrice.toFixed(3)}`;
+    }
+  }
+  if (els.ptStripNet) {
+    els.ptStripNet.textContent = `$${netPrice.toFixed(3)}`;
+  }
+
+  // Step 3: Digital LCD & Pumping Controls
+  if (els.ptLcd) els.ptLcd.classList.toggle('is-pumping', s.pumping);
+  if (els.ptLcdSale) els.ptLcdSale.textContent = `$${s.sessionDollars.toFixed(2).padStart(5, '0')}`;
+  if (els.ptLcdGallons) els.ptLcdGallons.textContent = s.sessionGallons.toFixed(3).padStart(6, '0');
+  if (els.ptLcdPrice) els.ptLcdPrice.textContent = `$${pumpPrice.toFixed(3)}`;
+
+  const tankPct = Math.max(0, Math.min(100, (s.fuelGal / s.tankCap) * 100));
+  if (els.ptLcdTankFill) els.ptLcdTankFill.style.width = `${tankPct.toFixed(1)}%`;
+  if (els.ptLcdTankText) {
+    els.ptLcdTankText.textContent = `TANK: ${s.fuelGal.toFixed(1)} / ${s.tankCap.toFixed(0)} GAL`;
+  }
+  if (els.ptLcdStatus) {
+    els.ptLcdStatus.textContent = s.pumping
+      ? 'PUMPING 87 REG…'
+      : remaining < 0.08
+        ? 'TANK FULL ✓'
+        : s.sessionGallons > 0.01
+          ? 'PAUSED'
+          : s.authorized
+            ? 'READY TO PUMP'
+            : 'HOLD OR QUICK FILL';
+  }
+
+  const splashAmt = Math.min(remaining, Math.max(1, s.targetSplash || 10));
+  const showReceiptStep = Boolean(s.receipt);
+  if (els.ptStep3) els.ptStep3.classList.toggle('is-complete', showReceiptStep);
+  if (els.ptPumpControls) els.ptPumpControls.hidden = showReceiptStep;
+
+  if (els.btnPtHoldPump) {
+    els.btnPtHoldPump.classList.toggle('is-holding', s.holding);
+    els.btnPtHoldPump.disabled = remaining < 0.05 || (s.pumping && !s.holding);
+  }
+  if (els.ptHoldLabel) {
+    els.ptHoldLabel.textContent = s.holding
+      ? 'Pumping 87 Regular… (Release to Pause)'
+      : remaining < 0.05
+        ? 'Tank 100% Full ✓'
+        : 'Hold to Pump 87 Regular';
+  }
+  if (els.btnPtFillSplash) {
+    const canSplash = remaining > 0.25 && splashAmt < remaining - 0.4;
+    els.btnPtFillSplash.hidden = !canSplash;
+    els.btnPtFillSplash.disabled = s.pumping;
+    els.btnPtFillSplash.textContent = `⚡ Fill ${splashAmt.toFixed(1)}g Splash`;
+  }
+  if (els.btnPtFillFull) {
+    els.btnPtFillFull.disabled = s.pumping || remaining < 0.05;
+    els.btnPtFillFull.textContent = `🔋 Fill Tank Full (${s.tankCap.toFixed(0)}g)`;
+  }
+
+  const showStop = s.pumping && !s.holding;
+  const showPrint = !s.pumping && s.sessionGallons > 0.01 && !showReceiptStep;
+  if (els.ptActiveRow) els.ptActiveRow.hidden = !(showStop || showPrint);
+  if (els.btnPtStopPump) els.btnPtStopPump.hidden = !showStop;
+  if (els.btnPtPrintReceipt) els.btnPtPrintReceipt.hidden = !showPrint;
+
+  // Step 4: Digital Receipt
+  if (els.ptStep4) els.ptStep4.hidden = !showReceiptStep;
+  if (showReceiptStep && s.receipt) {
+    const r = s.receipt;
+    if (els.ptRecStation) els.ptRecStation.textContent = s.stationName.toUpperCase();
+    if (els.ptRecMeta) {
+      const lovesTag = s.brand === 'loves' && s.useLovesApp ? " · LOVE'S APP -10¢" : '';
+      els.ptRecMeta.textContent = `PUMP #${bayNum} · REGULAR 87${lovesTag}`;
+    }
+    if (els.ptRecGallons) els.ptRecGallons.textContent = `${r.gallons.toFixed(3)} GAL`;
+    if (els.ptRecUnit) els.ptRecUnit.textContent = `$${r.pumpPrice.toFixed(3)} / gal`;
+    if (els.ptRecTotal) els.ptRecTotal.textContent = `$${r.pumpTotal.toFixed(2)}`;
+    if (els.ptRecCashback) {
+      els.ptRecCashback.textContent = r.cashback5 > 0.005 ? `-$${r.cashback5.toFixed(2)}` : '$0.00';
+    }
+    if (els.ptRecNet) {
+      const effPerGal = r.gallons > 0.001 ? r.netTotal / r.gallons : r.pumpPrice;
+      els.ptRecNet.textContent = `$${r.netTotal.toFixed(2)} ($${effPerGal.toFixed(3)}/g)`;
+    }
+    if (els.ptRecSaved) {
+      els.ptRecSaved.textContent = `SAVED $${r.savedVsLa.toFixed(2)} vs LA ($${LA_METRO_REG87_PRICE.toFixed(3)}/gal)`;
+    }
+    if (els.btnPtPumpMore) {
+      els.btnPtPumpMore.hidden = remaining < 0.2;
+    }
+  }
+}
+
+function togglePumpFuelDoor(forceOpen) {
+  const s = app.pumpSession;
+  if (!s) return;
+  const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : !s.fuelDoorOpen;
+  s.fuelDoorOpen = nextOpen;
+  if (typeof app.game?.openTruckFuelDoor === 'function') {
+    try {
+      app.game.openTruckFuelDoor(nextOpen);
+    } catch {}
+  } else if (typeof app.truck?.setFuelDoorOpen === 'function') {
+    try {
+      app.truck.setFuelDoorOpen(nextOpen);
+    } catch {}
+  }
+  renderPumpTerminal();
+}
+
+function syncPumpPaymentToEngine() {
+  const s = app.pumpSession;
+  if (!s || s.isE15Trap) return;
+  const authReady = s.brand === 'costco'
+    ? (s.useCostcoCard && s.usePayPal5) || s.usePayPal5
+    : s.usePayPal5;
+  if (authReady) s.authorized = true;
+  if (typeof app.game?.payAtPump === 'function') {
+    try {
+      const res = app.game.payAtPump({
+        stationId: s.stationId,
+        pumpId: s.pumpId,
+        useLovesApp: s.useLovesApp,
+        useCostcoCard: s.useCostcoCard,
+        usePayPal5: s.usePayPal5
+      });
+      if (res && res.ok) {
+        if (s.brand === 'loves' && res.lovesAppActive) s.useLovesApp = true;
+      }
+    } catch {}
+  }
+  renderPumpTerminal();
+}
+
+function ensurePumpAuthorizedAndCapOpen() {
+  const s = app.pumpSession;
+  if (!s || s.isE15Trap) return;
+  if (!s.fuelDoorOpen) {
+    togglePumpFuelDoor(true);
+  }
+  if (!s.authorized) {
+    if (s.brand === 'costco') s.useCostcoCard = true;
+    s.usePayPal5 = true;
+    s.authorized = true;
+    syncPumpPaymentToEngine();
+  }
+}
+
+function runLocalPumpFallback(mode, targetGallons) {
+  const s = app.pumpSession;
+  if (!s) return;
+  cancelLocalPumpFallback();
+  const startSessGal = s.sessionGallons;
+  const goalSessGal = startSessGal + Math.max(0, targetGallons);
+  s.lastLocalTs = performance.now();
+
+  const step = (now) => {
+    if (!app.pumpSession || !app.pumpSession.pumping) return;
+    const dt = Math.min(0.1, Math.max(0.008, (now - s.lastLocalTs) / 1000));
+    s.lastLocalTs = now;
+    const rateGps = mode === 'hold' ? 3.2 : 5.5;
+    const add = rateGps * dt;
+    const nextSess = Math.min(goalSessGal, s.sessionGallons + add);
+    const delta = nextSess - s.sessionGallons;
+    const { pumpPrice } = getEffectivePumpPricing(s);
+    s.sessionGallons = nextSess;
+    s.sessionDollars = s.sessionGallons * pumpPrice;
+    s.fuelGal = Math.min(s.tankCap, s.startFuelGal + s.sessionGallons);
+    app.lastState.fuelGal = s.fuelGal;
+    renderPumpTerminal();
+
+    if (s.sessionGallons >= goalSessGal - 0.002 || s.fuelGal >= s.tankCap - 0.01) {
+      s.pumping = false;
+      s.holding = false;
+      cancelLocalPumpFallback();
+      app.game?.refuelNow?.();
+      s.receipt = buildPumpReceipt(s);
+      renderPumpTerminal();
+      return;
+    }
+    s.localFallbackRaf = requestAnimationFrame(step);
+  };
+  s.localFallbackRaf = requestAnimationFrame(step);
+}
+
+function startTerminalPump(mode) {
+  const s = app.pumpSession;
+  if (!s || s.isE15Trap) return;
+  const remaining = Math.max(0, s.tankCap - s.fuelGal);
+  if (remaining < 0.05) {
+    showStatusToast('✓ 2009 F-150 tank is already 100% full!', 'pine');
+    return;
+  }
+
+  ensurePumpAuthorizedAndCapOpen();
+  s.receipt = null;
+  s.pumping = true;
+  s.holding = mode === 'hold';
+  s.pumpMode = mode;
+
+  const targetGallons = mode === 'splash'
+    ? Math.min(remaining, Math.max(1, s.targetSplash || 10))
+    : remaining;
+  const { pumpPrice } = getEffectivePumpPricing(s);
+
+  renderPumpTerminal();
+
+  if (typeof app.game?.startAuthorizedPump === 'function') {
+    try {
+      const res = app.game.startAuthorizedPump({
+        stationId: s.stationId,
+        pumpId: s.pumpId,
+        mode,
+        targetGallons,
+        useLovesApp: s.useLovesApp,
+        useCostcoCard: s.useCostcoCard,
+        usePayPal5: s.usePayPal5,
+        unitPrice: pumpPrice
+      });
+      if (res && typeof res.then === 'function') {
+        res.then((receipt) => {
+          if (app.pumpSession !== s) return;
+          if (receipt && typeof receipt === 'object' && Number.isFinite(receipt.gallons)) {
+            s.pumping = false;
+            s.holding = false;
+            s.sessionGallons = receipt.gallons;
+            s.sessionDollars = Number.isFinite(receipt.pumpTotal) ? receipt.pumpTotal : receipt.gallons * pumpPrice;
+            s.receipt = buildPumpReceipt(s, receipt);
+            renderPumpTerminal();
+          }
+        }).catch(() => {});
+      } else if (res && typeof res === 'object' && Number.isFinite(res.gallons) && res.done) {
+        s.pumping = false;
+        s.holding = false;
+        s.sessionGallons = res.gallons;
+        s.sessionDollars = Number.isFinite(res.pumpTotal) ? res.pumpTotal : res.gallons * pumpPrice;
+        s.receipt = buildPumpReceipt(s, res);
+        renderPumpTerminal();
+      }
+      return;
+    } catch (err) {
+      console.warn('startAuthorizedPump fallback:', err);
+    }
+  }
+  runLocalPumpFallback(mode, targetGallons);
+}
+
+function stopTerminalPump({ showReceiptIfDone = false } = {}) {
+  const s = app.pumpSession;
+  if (!s) return;
+  const wasPumping = s.pumping;
+  s.pumping = false;
+  s.holding = false;
+  cancelLocalPumpFallback();
+
+  if (wasPumping) {
+    if (s.pumpMode === 'hold' && typeof app.game?.pauseAuthorizedPump === 'function') {
+      try {
+        app.game.pauseAuthorizedPump();
+      } catch {}
+    } else if (typeof app.game?.stopPumping === 'function') {
+      try {
+        app.game.stopPumping();
+      } catch {}
+    }
+  }
+
+  const tankFull = s.fuelGal >= s.tankCap - 0.08;
+  if ((showReceiptIfDone || tankFull) && s.sessionGallons > 0.01) {
+    s.receipt = buildPumpReceipt(s);
+  }
+  renderPumpTerminal();
+}
+
+function updatePumpTerminalFromEngine(pumpState) {
+  const s = app.pumpSession;
+  if (!s || !pumpState) return;
+  if (pumpState.finished) return;
+  const { pumpPrice } = getEffectivePumpPricing(s);
+  const active = Boolean(pumpState.active);
+  const isPaused = Boolean(pumpState.paused);
+
+  if (Number.isFinite(pumpState.gallons)) {
+    s.sessionGallons = Math.max(s.sessionGallons, pumpState.gallons);
+  }
+  if (Number.isFinite(pumpState.dollars)) {
+    s.sessionDollars = Math.max(s.sessionDollars, pumpState.dollars);
+  } else {
+    s.sessionDollars = s.sessionGallons * pumpPrice;
+  }
+  if (Number.isFinite(pumpState.fuelGal)) {
+    s.fuelGal = pumpState.fuelGal;
+  } else if (Number.isFinite(app.lastState.fuelGal)) {
+    s.fuelGal = app.lastState.fuelGal;
+  }
+
+  const finishedAuto =
+    (Boolean(pumpState.done) && !active && !isPaused) ||
+    (s.pumping && !active && !isPaused && s.pumpMode !== 'hold' && s.sessionGallons > 0.01);
+
+  if (finishedAuto) {
+    s.pumping = false;
+    s.holding = false;
+    s.receipt = buildPumpReceipt(s, pumpState.receipt || null);
+  } else if (active) {
+    s.pumping = true;
+  } else if (!s.holding || isPaused) {
+    s.pumping = false;
+    s.holding = false;
+    if (s.fuelGal >= s.tankCap - 0.08 && s.sessionGallons > 0.01) {
+      s.receipt = buildPumpReceipt(s, pumpState.receipt || null);
+    }
+  }
+  renderPumpTerminal();
+}
+
+function hangUpAndClosePumpTerminal({ quiet = false } = {}) {
+  const s = app.pumpSession;
+  if (!app.pumpTerminalOpen) return;
+  cancelLocalPumpFallback();
+
+  let receipt = s?.receipt || null;
+  if (!receipt && s && s.sessionGallons > 0.01) {
+    receipt = buildPumpReceipt(s);
+  }
+
+  if (typeof app.game?.finishPumpSession === 'function') {
+    try {
+      const engineRes = app.game.finishPumpSession();
+      const engineRec = engineRes?.receipt || engineRes;
+      if (engineRec && typeof engineRec === 'object' && Number.isFinite(engineRec.gallons) && engineRec.gallons > 0) {
+        receipt = buildPumpReceipt(s, engineRec);
+      }
+    } catch {}
+  } else {
+    app.game?.stopPumping?.();
+    if (s?.fuelDoorOpen) {
+      app.game?.openTruckFuelDoor?.(false);
+      app.truck?.setFuelDoorOpen?.(false);
+    }
+  }
+
+  if (receipt && receipt.gallons > 0.05 && app.activePitStop) {
+    app.dismissedStopId = app.activePitStop.id || app.activePitStop.label || 'stop';
+  }
+
+  app.pumpTerminalOpen = false;
+  app.pumpSession = null;
+  els.pumpTerminalBackdrop.hidden = true;
+  els.pumpTerminal.hidden = true;
+  document.body.classList.remove('pump-terminal-open');
+  syncHudChrome();
+
+  if (!quiet && receipt && receipt.gallons > 0.05) {
+    showStatusToast(
+      `✅ +${receipt.gallons.toFixed(1)}g · Net $${receipt.netTotal.toFixed(2)} · Saved $${receipt.savedVsLa.toFixed(2)} vs LA`,
+      'pine'
+    );
   }
 }
 
@@ -1877,8 +2779,10 @@ function syncGraphicsControlsFromEngine() {
 
 function openGraphicsPopover() {
   if (!els.graphicsPopover) return;
+  exitPointerLockSafe();
   closeTripPhone();
   closeDrawer();
+  hangUpAndClosePumpTerminal({ quiet: true });
   if (els.helpPopover) {
     els.helpPopover.hidden = true;
     els.btnHelp?.setAttribute('aria-expanded', 'false');
@@ -1921,7 +2825,7 @@ function syncHudChrome() {
   const inCab = camView === 'cab' && !inWalk && !inEngine && !app.activeVenueId && mode !== 'orbit';
   const inOrbit = Boolean(app.activeVenueId) || mode === 'orbit';
   const inReal3d = app.worldMode === 'real3d';
-  const overlayOpen = Boolean(app.openDrawer) || app.phoneOpen;
+  const overlayOpen = Boolean(app.openDrawer) || app.phoneOpen || app.pumpTerminalOpen;
   const compact = window.innerWidth <= 640;
 
   // Mode Switcher Active States
@@ -1957,6 +2861,10 @@ function syncHudChrome() {
   els.btnGraphics?.classList.toggle('is-active', app.graphicsOpen);
   els.btnGraphics?.setAttribute('aria-expanded', String(app.graphicsOpen));
   setTextCached(els.btnGraphicsLabel, 'gfxLbl', compact ? 'GFX' : 'Graphics');
+
+  if (els.btnPointerLock) {
+    els.btnPointerLock.hidden = isTouchCapable() || compact;
+  }
 
   els.btnPhone?.classList.toggle('is-active', app.phoneOpen);
 
@@ -2006,10 +2914,13 @@ function syncHudChrome() {
   }
   if (overlayOpen || app.lastState.pumping) {
     if (els.walkInteractPill) els.walkInteractPill.hidden = true;
+    document.body.classList.remove('has-walk-interact');
   } else if (app.nearbyInteractable && els.walkInteractPill) {
     els.walkInteractPill.hidden = false;
+    document.body.classList.add('has-walk-interact');
   }
 
+  syncPointerLockUI(app.pointerLocked);
   syncDrivePromptVisibility();
 }
 
@@ -2072,7 +2983,8 @@ function handleHudUpdate(state = {}) {
   setTextCached(els.hudCompassDir, 'compassDir', dir);
   setTextCached(els.hudCompassDeg, 'compassDeg', degStr);
 
-  // Zone, road name, milepost, clock & GTA Location Title Card
+  // Zone, road name, milepost, highway shield, clock & GTA Location Title Card
+  syncHighwayShieldTelemetry(state);
   const zoneRec = getZoneRecord(mile);
   const roadLabel = state.interiorName || state.locationTitle || state.streetName || state.biomeLabel || zoneRec.title;
   setTextCached(els.hudZone, 'zone', roadLabel);
@@ -2156,6 +3068,20 @@ function handleHudUpdate(state = {}) {
   }
   setTextCached(els.hudFuelText, 'fuelTxt', `${fuel.toFixed(1)} / ${tankCap.toFixed(0)}g`);
 
+  // Keep open Pay-at-Pump Terminal synced with live tank & fuel door state
+  if (app.pumpTerminalOpen && app.pumpSession) {
+    let changed = false;
+    if (Math.abs(app.pumpSession.fuelGal - fuel) > 0.01) {
+      app.pumpSession.fuelGal = fuel;
+      changed = true;
+    }
+    if (typeof state.fuelDoorOpen === 'boolean' && state.fuelDoorOpen !== app.pumpSession.fuelDoorOpen) {
+      app.pumpSession.fuelDoorOpen = state.fuelDoorOpen;
+      changed = true;
+    }
+    if (changed) renderPumpTerminal();
+  }
+
   // Camera label
   setTextCached(els.btnCamLabel, 'camLbl', CAMERA_LABELS[camView] || 'Chase');
 
@@ -2213,7 +3139,7 @@ function handlePitStop(stopObj) {
   const stopId = stopObj.id || stopObj.label || 'stop';
   app.activePitStop = stopObj;
 
-  if (app.dismissedStopId === stopId || app.openDrawer || app.phoneOpen || app.activeVenueId || app.lastState.mode === 'walk' || app.lastState.hoodOpen) {
+  if (app.dismissedStopId === stopId || app.openDrawer || app.phoneOpen || app.pumpTerminalOpen || app.activeVenueId || app.lastState.mode === 'walk' || app.lastState.hoodOpen) {
     els.pitstopToast.hidden = true;
     document.body.classList.remove('has-pitstop-toast');
     return;
@@ -2234,32 +3160,46 @@ function handlePitStop(stopObj) {
   els.pitstopTag.textContent = isCrown ? '★ CROWN PIT STOP' : stopObj.kind === 'reserve' ? 'LOW RESERVE' : 'PIT STOP';
   els.pitstopPrice.textContent = price ? `$${price.toFixed(3)}/gal` : 'Reserve Top-Up';
   els.pitstopTitle.textContent = stopObj.label || stopObj.name || 'Desert Fuel Stop';
-  els.pitstopNote.textContent = stopObj.note || 'Fill from truck or step out to pump & walk inside.';
-  els.btnRefuelLabel.textContent =
-    stopObj.actionLabel ||
-    (isCrown ? `⛽ Fill Full ${Number(buyGal).toFixed(1)}g` : `⛽ Fill ${Number(buyGal).toFixed(1)}g`);
+  els.pitstopNote.textContent = stopObj.note || 'Open Pay-at-Pump terminal or step out to walk inside.';
+  els.btnRefuelLabel.textContent = isCrown
+    ? `⛽ Pay & Pump (${Number(buyGal).toFixed(0)}g)`
+    : `⛽ Pay & Pump`;
 
   els.pitstopToast.hidden = false;
   document.body.classList.add('has-pitstop-toast');
 }
 
 function triggerRefuel() {
-  if (!app.game) return;
   const stop = app.activePitStop;
-  const ok = app.game.refuelNow?.();
-  if (!ok) return;
-  els.pitstopToast.hidden = true;
-  document.body.classList.remove('has-pitstop-toast');
-  if (stop) {
-    app.dismissedStopId = stop.id || stop.label || 'stop';
-    const galVal = stop.gallons ?? stop.recommendedGallons;
-    const galStr = Number.isFinite(galVal) ? `+${Number(galVal).toFixed(1)} gal ` : '';
-    const priceStr = Number.isFinite(stop.price) ? `@ $${stop.price.toFixed(3)}` : '';
-    const savedStr = Number.isFinite(stop.savedVsLa) && stop.savedVsLa >= 1 ? ` · Saved $${stop.savedVsLa.toFixed(2)} vs LA` : '';
-    showStatusToast(`✓ Filled ${galStr}${priceStr}${savedStr}`, 'pine');
-  } else {
-    showStatusToast('✓ Fuel tank topped up', 'pine');
+  const stationKey = resolvePumpStationKey(stop?.id || stop?.stationId || stop?.label);
+  const catalog = PUMP_STATION_CATALOG[stationKey] || PUMP_STATION_CATALOG.quartzsite;
+
+  if (typeof app.game?.openPumpTerminal === 'function') {
+    app.game.openPumpTerminal(catalog.stationId);
+    return;
   }
+
+  const tankCap = app.lastState.tankCap || 36;
+  const fuelGal = app.lastState.fuelGal || 0;
+  const targetSplash =
+    stop?.gallons ??
+    stop?.recommendedGallons ??
+    stop?.buyGal ??
+    (tankCap <= 28 ? catalog.targetSplash26 : catalog.targetSplash36);
+
+  openPumpTerminal({
+    stationId: catalog.stationId,
+    stationName: stop?.label || stop?.name || catalog.stationName,
+    brand: catalog.brand,
+    pumpId: `${catalog.stationId}_pump_1`,
+    regularPrice: Number.isFinite(stop?.price) ? stop.price : catalog.regularPrice,
+    lovesDiscountedPrice: catalog.lovesDiscountedPrice,
+    isE15Trap: catalog.isE15Trap,
+    fuelGal,
+    tankCap,
+    targetSplash,
+    fuelDoorOpen: typeof app.truck?.isFuelDoorOpen === 'function' ? app.truck.isFuelDoorOpen() : Boolean(app.lastState.fuelDoorOpen)
+  });
 }
 
 // ============================================================================
@@ -2511,8 +3451,10 @@ function openTripPhone() {
     closeTripPhone();
     return;
   }
+  exitPointerLockSafe();
   closeDrawer();
   closeGraphicsPopover();
+  hangUpAndClosePumpTerminal({ quiet: true });
   hideLocationBanner();
   els.helpPopover.hidden = true;
   els.btnHelp?.setAttribute('aria-expanded', 'false');
@@ -2534,6 +3476,7 @@ function closeOverlays() {
   closeTripPhone();
   closeDrawer();
   closeGraphicsPopover();
+  hangUpAndClosePumpTerminal({ quiet: true });
 }
 
 function handleFlyTo(target) {
@@ -2658,8 +3601,10 @@ function openDrawer(key) {
     return;
   }
 
+  exitPointerLockSafe();
   closeTripPhone();
   closeGraphicsPopover();
+  hangUpAndClosePumpTerminal({ quiet: true });
   hideLocationBanner();
   clearTimeout(app.cabInteractTimer);
   handleCabHover(null);
@@ -2888,6 +3833,127 @@ function wireEvents() {
   });
   els.btnGraphicsClose?.addEventListener('click', closeGraphicsPopover);
   els.graphicsPopover?.addEventListener('click', (e) => e.stopPropagation());
+
+  // Pointer-Lock Mouse Look HUD Toggle & Native Pointer-Lock Sync
+  els.btnPointerLock?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    togglePointerLock();
+  });
+  document.addEventListener('pointerlockchange', () => {
+    syncPointerLockUI(Boolean(document.pointerLockElement));
+  });
+  document.addEventListener('pointerlockerror', () => {
+    syncPointerLockUI(false);
+  });
+
+  // WebGL Context-Lost Recovery Listeners
+  els.canvas?.addEventListener('webglcontextlost', () => handleWebGLStatus('lost'));
+  els.canvas?.addEventListener('webglcontextrestored', () => handleWebGLStatus('restored'));
+  els.btnWebglReload?.addEventListener('click', () => window.location.reload());
+
+  // Interactive GTA Pay-at-Pump Terminal Controls
+  els.btnPtClose?.addEventListener('click', () => hangUpAndClosePumpTerminal());
+  els.pumpTerminalBackdrop?.addEventListener('click', () => hangUpAndClosePumpTerminal());
+  els.btnPtE15Close?.addEventListener('click', () => hangUpAndClosePumpTerminal({ quiet: true }));
+  els.btnPtDriveLoves?.addEventListener('click', () => {
+    hangUpAndClosePumpTerminal({ quiet: true });
+    driveToStationById('quartzsite');
+    showStatusToast("★ Driven across Exit 17 to Love's #286 (Pure Reg 87 · $2.849* Net!)", 'pine');
+  });
+
+  els.btnPtFuelCap?.addEventListener('click', () => {
+    togglePumpFuelDoor();
+    if (app.pumpSession?.fuelDoorOpen) {
+      showStatusToast('🔓 2009 F-150 Fuel Door & Tethered Cap Opened!', 'pine');
+    }
+  });
+
+  els.btnPtCostcoCard?.addEventListener('click', () => {
+    if (!app.pumpSession) return;
+    app.pumpSession.useCostcoCard = !app.pumpSession.useCostcoCard;
+    syncPumpPaymentToEngine();
+    if (app.pumpSession.useCostcoCard) {
+      showStatusToast('💳 Costco Gold Star Membership Verified!', 'pine');
+    }
+  });
+
+  els.btnPtPaypalCostco?.addEventListener('click', () => {
+    if (!app.pumpSession) return;
+    app.pumpSession.useCostcoCard = true;
+    app.pumpSession.usePayPal5 = !app.pumpSession.usePayPal5;
+    app.pumpSession.authorized = app.pumpSession.usePayPal5;
+    syncPumpPaymentToEngine();
+    if (app.pumpSession.usePayPal5) {
+      showStatusToast('💳 PayPal Debit (5% Cashback) Authorized!', 'pine');
+    }
+  });
+
+  els.btnPtLovesApp?.addEventListener('click', () => {
+    if (!app.pumpSession) return;
+    app.pumpSession.useLovesApp = !app.pumpSession.useLovesApp;
+    syncPumpPaymentToEngine();
+    if (app.pumpSession.useLovesApp) {
+      const s = app.pumpSession;
+      const netPreview = (s.lovesDiscountedPrice * 0.95).toFixed(3);
+      showStatusToast(
+        `📱 Love's App -10¢/gal Active! $${s.regularPrice.toFixed(3)} → $${s.lovesDiscountedPrice.toFixed(3)} ($${netPreview} net w/ PayPal 5%)`,
+        'pine'
+      );
+    }
+  });
+
+  els.btnPtPaypalLoves?.addEventListener('click', () => {
+    if (!app.pumpSession) return;
+    app.pumpSession.usePayPal5 = !app.pumpSession.usePayPal5;
+    app.pumpSession.authorized = app.pumpSession.usePayPal5;
+    syncPumpPaymentToEngine();
+    if (app.pumpSession.usePayPal5) {
+      const { netPrice } = getEffectivePumpPricing(app.pumpSession);
+      showStatusToast(`💳 PayPal 5% Authorized · Net $${netPrice.toFixed(3)}/gal!`, 'pine');
+    }
+  });
+
+  // Press-and-Hold Real Pumping Button
+  const beginHoldPump = (e) => {
+    e.preventDefault();
+    if (!app.pumpSession || app.pumpSession.pumping) return;
+    try { els.btnPtHoldPump?.setPointerCapture?.(e.pointerId); } catch {}
+    startTerminalPump('hold');
+  };
+  const endHoldPump = () => {
+    if (app.pumpSession?.holding) {
+      stopTerminalPump({ showReceiptIfDone: false });
+    }
+  };
+  els.btnPtHoldPump?.addEventListener('pointerdown', beginHoldPump);
+  els.btnPtHoldPump?.addEventListener('pointerup', endHoldPump);
+  els.btnPtHoldPump?.addEventListener('pointercancel', endHoldPump);
+  els.btnPtHoldPump?.addEventListener('lostpointercapture', endHoldPump);
+  els.btnPtHoldPump?.addEventListener('keydown', (e) => {
+    if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+      e.preventDefault();
+      if (!app.pumpSession?.pumping) startTerminalPump('hold');
+    }
+  });
+  els.btnPtHoldPump?.addEventListener('keyup', (e) => {
+    if (e.key === ' ' || e.key === 'Enter') {
+      endHoldPump();
+    }
+  });
+
+  els.btnPtFillSplash?.addEventListener('click', () => startTerminalPump('splash'));
+  els.btnPtFillFull?.addEventListener('click', () => startTerminalPump('full'));
+  els.btnPtStopPump?.addEventListener('click', () => stopTerminalPump({ showReceiptIfDone: false }));
+  els.btnPtPrintReceipt?.addEventListener('click', () => {
+    if (!app.pumpSession) return;
+    stopTerminalPump({ showReceiptIfDone: true });
+  });
+  els.btnPtHangup?.addEventListener('click', () => hangUpAndClosePumpTerminal());
+  els.btnPtPumpMore?.addEventListener('click', () => {
+    if (!app.pumpSession) return;
+    app.pumpSession.receipt = null;
+    renderPumpTerminal();
+  });
 
   els.graphicsPopover?.querySelectorAll('[data-gfx-quality]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -3167,15 +4233,27 @@ function wireEvents() {
   els.canvas?.addEventListener('pointerup', () => { dragStart = null; });
   els.canvas?.addEventListener('pointercancel', () => { dragStart = null; });
 
-  // Keyboard Escape & steering-prompt dismissal
+  // Keyboard Shortcuts: L (Pointer Lock), Escape & steering-prompt dismissal
   window.addEventListener('keydown', (e) => {
     const tag = (e.target?.tagName || '').toUpperCase();
     const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
     if (!isTyping && (e.code === 'KeyA' || e.code === 'KeyD' || e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
       noteUserSteeringInput();
     }
+    if (!isTyping && !e.metaKey && !e.ctrlKey && !e.altKey && e.code === 'KeyL') {
+      if (app.openDrawer || app.phoneOpen || app.pumpTerminalOpen || app.graphicsOpen) {
+        // Block engine's KeyL handler while any UI modal/drawer/terminal is open
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      } else if (typeof app.game?.requestPointerLock !== 'function') {
+        e.preventDefault();
+        togglePointerLock();
+      }
+      return;
+    }
     if (e.key !== 'Escape') return;
     if (!els.lightbox.hidden) closeLightbox();
+    else if (app.pumpTerminalOpen) hangUpAndClosePumpTerminal();
     else if (app.graphicsOpen) closeGraphicsPopover();
     else if (!els.helpPopover.hidden) {
       els.helpPopover.hidden = true;
@@ -3258,6 +4336,18 @@ function bootstrap() {
       onInteractPrompt: handleWalkInteractPrompt,
       onWalkInteract: (item) => {
         if (!item) return;
+        if (item.openPumpTerminal && !app.pumpTerminalOpen) {
+          openPumpTerminal(item);
+          return;
+        }
+        if (typeof item.fuelDoorOpen === 'boolean') {
+          app.lastState.fuelDoorOpen = item.fuelDoorOpen;
+          showStatusToast(
+            item.fuelDoorOpen ? '🔓 F-150 Fuel Door & Tethered Cap Opened' : '🔒 F-150 Fuel Door Closed',
+            item.fuelDoorOpen ? 'pine' : ''
+          );
+          return;
+        }
         if (item.blocked && item.warning) {
           showStatusToast(`⚠️ ${item.warning}`, 'amber');
           return;
@@ -3280,6 +4370,9 @@ function bootstrap() {
         }
       },
       onPumpUpdate: syncPumpHud,
+      onOpenPumpTerminal: openPumpTerminal,
+      onPointerLockChange: syncPointerLockUI,
+      onWebGLStatus: handleWebGLStatus,
       onLocationChange: (loc) => {
         if (loc && loc.title) showLocationBanner(loc.kicker, loc.title, loc.sub);
       }

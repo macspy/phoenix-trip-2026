@@ -6,13 +6,15 @@
  * - Real Spherical Harmonics LightProbe GI + PMREM Sky IBL with safe VRAM disposal & fallback
  * - Linearly Transformed Cosines (LTC) RectAreaLight initialization for canopies & interiors
  * - Full HDR EffectComposer Post-Processing Stack:
- *     RenderPass -> GTAOPass (Poisson-denoised contact AO) -> UnrealBloomPass
- *     -> optional BokehPass (DoF) -> Custom Linear HDR Southwest Cinematic Grade Pass
- *     (Eye Adaptation Auto-Exposure, Dynamic Speed Radial Motion Blur, Southwest Split-Tone,
- *      Selective Vibrance, Edge-Only Chromatic Aberration, Gentle Vignette, Luminance-Weighted Film Grain)
+ *     RenderPass -> Lazy GTAOPass (half-res Poisson-denoised contact AO) -> UnrealBloomPass
+ *     -> optional BokehPass (DoF) -> Custom Linear HDR Photographic Filmic Grade Pass
+ *     (Eye Adaptation Auto-Exposure, Dynamic Speed Radial Motion Blur, Anti-Haze Shadow Toe,
+ *      Filmic S-Curve Contrast, Photographic Split-Tone, Anti-Cartoon Chroma Control,
+ *      Elliptical Cinema Lens Vignette, Zero-Banding TPDF Dither/Film Grain)
  *     -> OutputPass (AgX / ACESFilmic tone mapping + sRGB) -> SMAAPass (subpixel edge AA)
- * - Adaptive Quality Profiles ('ultra' | 'high' | 'mobile') + per-pass runtime toggles
- * - Zero per-frame heap allocations, zero NaNs, bulletproof WebGL fallback (never black screen)
+ * - 60 FPS Performance Presets ('ultra' | 'high' | 'mobile') + Automatic Dynamic Quality Governor
+ * - Zero-Crash WebGL Context Loss/Restore + Render Circuit-Breaker + Bulletproof Fallback
+ * - Zero per-frame heap allocations, zero NaNs
  *
  * Strictly uses importmap alias 'three/addons/...' (Three.js r170 ESM).
  */
@@ -34,34 +36,34 @@ let _csmUidCounter = 1;
 
 const QUALITY_PRESETS = Object.freeze({
   ultra: Object.freeze({
-    pixelRatioCap: 1.25,
+    pixelRatioCap: 1.5,
     cascades: 2,
     shadowMapSize: 1024,
-    maxFar: 130,
+    maxFar: 115,
     gtao: true,
-    gtaoBlend: 0.52,
+    gtaoBlend: 0.44,
     gtaoHalfRes: true,
     gtaoParams: Object.freeze({
-      radius: 0.36,
+      radius: 0.34,
       distanceExponent: 1.8,
       thickness: 1.0,
       scale: 1.0,
-      samples: 8,
+      samples: 6,
     }),
     pdParams: Object.freeze({
       lumaPhi: 10,
       depthPhi: 2,
       normalPhi: 3,
-      radius: 3,
+      radius: 2.5,
       radiusExponent: 1,
       rings: 1,
-      samples: 8,
+      samples: 4,
     }),
     bloom: true,
-    bloomStrength: 0.24,
-    bloomStrengthNight: 0.36,
-    bloomRadius: 0.42,
-    bloomThreshold: 1.62,
+    bloomStrength: 0.22,
+    bloomStrengthNight: 0.34,
+    bloomRadius: 0.40,
+    bloomThreshold: 1.65,
     bloomThresholdNight: 1.08,
     csm: true,
     smaa: true,
@@ -73,9 +75,9 @@ const QUALITY_PRESETS = Object.freeze({
     pixelRatioCap: 1.0,
     cascades: 2,
     shadowMapSize: 1024,
-    maxFar: 120,
-    gtao: true,
-    gtaoBlend: 0.45,
+    maxFar: 110,
+    gtao: false,
+    gtaoBlend: 0.42,
     gtaoHalfRes: true,
     gtaoParams: Object.freeze({
       radius: 0.32,
@@ -88,16 +90,16 @@ const QUALITY_PRESETS = Object.freeze({
       lumaPhi: 10,
       depthPhi: 2,
       normalPhi: 3,
-      radius: 3,
+      radius: 2.5,
       radiusExponent: 1,
       rings: 1,
-      samples: 6,
+      samples: 4,
     }),
     bloom: true,
-    bloomStrength: 0.24,
-    bloomStrengthNight: 0.36,
-    bloomRadius: 0.42,
-    bloomThreshold: 1.62,
+    bloomStrength: 0.22,
+    bloomStrengthNight: 0.34,
+    bloomRadius: 0.38,
+    bloomThreshold: 1.65,
     bloomThresholdNight: 1.08,
     csm: true,
     smaa: true,
@@ -109,12 +111,12 @@ const QUALITY_PRESETS = Object.freeze({
     pixelRatioCap: 1.25,
     cascades: 2,
     shadowMapSize: 1024,
-    maxFar: 130,
+    maxFar: 105,
     gtao: false,
-    gtaoBlend: 0.4,
+    gtaoBlend: 0.38,
     gtaoHalfRes: true,
     gtaoParams: Object.freeze({
-      radius: 0.3,
+      radius: 0.30,
       distanceExponent: 1.8,
       thickness: 1.0,
       scale: 1.0,
@@ -124,16 +126,16 @@ const QUALITY_PRESETS = Object.freeze({
       lumaPhi: 10,
       depthPhi: 2,
       normalPhi: 3,
-      radius: 3,
+      radius: 2.5,
       radiusExponent: 1,
       rings: 1,
-      samples: 6,
+      samples: 4,
     }),
     bloom: true,
-    bloomStrength: 0.22,
-    bloomStrengthNight: 0.34,
-    bloomRadius: 0.38,
-    bloomThreshold: 1.62,
+    bloomStrength: 0.20,
+    bloomStrengthNight: 0.32,
+    bloomRadius: 0.36,
+    bloomThreshold: 1.65,
     bloomThresholdNight: 1.08,
     csm: true,
     smaa: false,
@@ -144,7 +146,7 @@ const QUALITY_PRESETS = Object.freeze({
 });
 
 /**
- * Custom Linear-HDR Southwest Cinematic Grade Shader.
+ * Custom Linear-HDR Photographic Filmic Grade Shader.
  * Runs immediately BEFORE OutputPass (which performs final AgX/ACES tone mapping & sRGB transfer)
  * so there is ZERO double-tonemapping.
  */
@@ -156,7 +158,7 @@ const CinematicGradeShader = {
     uSpeedFactor: { value: 0.0 },
     uMotionBlur: { value: 0.014 },
     uChromatic: { value: 0.0009 },
-    uVignette: { value: 0.24 },
+    uVignette: { value: 0.28 },
     uGrain: { value: 0.014 },
     uTime: { value: 0.0 },
     uGradeMix: { value: 1.0 },
@@ -224,47 +226,58 @@ const CinematicGradeShader = {
       // 3. Auto-Exposure Eye Adaptation (linear HDR space)
       col *= uExposure;
 
-      // 4. Subtle Southwest Color Grading (linear HDR, before AgX/ACES OutputPass)
+      // 4. Photographic Filmic Color Grading (linear HDR, strictly before AgX OutputPass)
       if ( uGradeMix > 0.001 ) {
         float luma = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
 
-        vec3 hiTint = mix( vec3( 1.038, 1.006, 0.962 ), vec3( 1.015, 1.010, 0.995 ), uNightFactor );
-        vec3 shTint = mix( vec3( 0.958, 0.986, 1.048 ), vec3( 0.940, 0.975, 1.060 ), uNightFactor );
-
-        float hiWeight = smoothstep( 0.28, 1.35, luma );
-        float shWeight = 1.0 - smoothstep( 0.0, 0.34, luma );
-
-        vec3 graded = col;
-        graded *= mix( vec3( 1.0 ), hiTint, hiWeight * 0.85 );
-        graded *= mix( vec3( 1.0 ), shTint, shWeight * 0.65 );
-
-        // Gentle linear S-curve contrast preserving open desert shadow detail
+        // 4a. Anti-haze shadow toe + richer midtone-to-highlight filmic S-curve
+        float toeMask = 1.0 - smoothstep( 0.0, 0.22, luma );
+        float toe = mix( 1.0, 0.84, toeMask * ( 1.0 - 0.35 * uNightFactor ) );
         float softLuma = luma / ( 1.0 + luma );
-        float contrastGain = mix( 0.965, 1.065, smoothstep( 0.06, 0.72, softLuma ) );
-        graded *= contrastGain;
+        float lowGain = mix( 0.88, 0.93, uNightFactor );
+        float highGain = mix( 1.15, 1.10, uNightFactor );
+        float contrastGain = mix( lowGain, highGain, smoothstep( 0.05, 0.76, softLuma ) ) * toe;
 
-        // Subtle selective vibrance (lifts muted tones without clipping vivid neon)
+        // 4b. Clean photographic split-tone: warm sunlit highlights, crisp cool slate-blue shadows
+        vec3 hiTint = mix( vec3( 1.045, 1.010, 0.948 ), vec3( 1.005, 1.002, 0.998 ), uNightFactor );
+        vec3 shTint = mix( vec3( 0.935, 0.972, 1.055 ), vec3( 0.925, 0.968, 1.062 ), uNightFactor );
+
+        float hiWeight = smoothstep( 0.24, 1.25, luma );
+        float shWeight = 1.0 - smoothstep( 0.0, 0.32, luma );
+
+        vec3 graded = col * contrastGain;
+        graded *= mix( vec3( 1.0 ), hiTint, hiWeight * 0.90 );
+        graded *= mix( vec3( 1.0 ), shTint, shWeight * 0.75 );
+
+        // 4c. Anti-cartoon photographic chroma control:
+        // gently compress garish high-chroma tones (> 0.65) while keeping muted earthy tones crisp
         float maxC = max( graded.r, max( graded.g, graded.b ) );
         float minC = min( graded.r, min( graded.g, graded.b ) );
-        float sat = ( maxC > 1e-4 ) ? ( maxC - minC ) / ( maxC + 1e-4 ) : 0.0;
-        float vibBoost = 0.095 * ( 1.0 - clamp( sat, 0.0, 1.0 ) );
+        float sat = ( maxC > 0.0001 ) ? clamp( ( maxC - minC ) / ( maxC + 0.0001 ), 0.0, 1.0 ) : 0.0;
         float gradedLuma = dot( graded, vec3( 0.2126, 0.7152, 0.0722 ) );
-        graded = mix( vec3( gradedLuma ), graded, 1.0 + vibBoost );
+        float lowSatLift = 0.085 * ( 1.0 - smoothstep( 0.10, 0.58, sat ) ) * smoothstep( 0.015, 0.12, gradedLuma );
+        float highSatExcess = smoothstep( 0.65, 1.0, sat );
+        float chromaTame = mix( 0.22, 0.12, uNightFactor ) * highSatExcess;
+        float satScale = 1.0 + lowSatLift - chromaTame;
+        graded = mix( vec3( gradedLuma ), graded, satScale );
 
         col = mix( col, max( graded, vec3( 0.0 ) ), uGradeMix );
       }
 
-      // 5. Subtle Cinematic Vignette (gentle corner framing, never claustrophobic)
-      float vig = 1.0 - smoothstep( 0.22, 0.78, distSq ) * uVignette;
+      // 5. Refined Elliptical Cinema Lens Vignette (natural optical corner framing)
+      vec2 vigCoord = centered * vec2( 1.06, 0.94 );
+      float vigDistSq = dot( vigCoord, vigCoord );
+      float vig = 1.0 - smoothstep( 0.18, 0.76, vigDistSq ) * uVignette;
       col *= vig;
 
-      // 6. Subtle Animated Luminance-Weighted Film Grain (eliminates sky banding)
+      // 6. Zero-Banding TPDF Micro-Dither + Subtle Luminance-Weighted Filmic Grain
       if ( uGrain > 0.0001 ) {
         vec2 seed = gl_FragCoord.xy + vec2( fract( uTime * 1.37 ) * 517.3, fract( uTime * 0.73 ) * 389.1 );
-        float n = hash12( seed ) - 0.5;
+        float tpdf = hash12( seed ) - hash12( seed + vec2( 37.1, 91.7 ) );
         float lumaNow = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
-        float grainMask = smoothstep( 0.005, 0.08, lumaNow ) * ( 1.0 / ( 1.0 + lumaNow * 1.6 ) );
-        col += vec3( n * uGrain * ( 0.35 + 0.95 * grainMask ) );
+        float grainMask = smoothstep( 0.004, 0.08, lumaNow ) * ( 1.0 / ( 1.0 + lumaNow * 1.5 ) );
+        float ditherAmp = 0.0018 + uGrain * ( 0.22 + 0.62 * grainMask );
+        col += vec3( tpdf * ditherAmp );
         col = max( col, vec3( 0.0 ) );
       }
 
@@ -457,7 +470,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   }
   const hasSceneEnvIntensity = 'environmentIntensity' in scene;
   const prevSceneEnvIntensity = hasSceneEnvIntensity ? scene.environmentIntensity : undefined;
-  let currentEnvIntensity = 0.58;
+  let currentEnvIntensity = 0.50;
   if (hasSceneEnvIntensity) {
     try {
       scene.environmentIntensity = currentEnvIntensity;
@@ -599,16 +612,33 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     dofAperture: clamp(finiteOr(options.dofAperture, 0.00022), 0.00001, 0.02),
     dofMaxBlur: clamp(finiteOr(options.dofMaxBlur, 0.006), 0, 0.05),
     exposureBias: clamp(finiteOr(options.exposureBias, 1.0), 0.4, 2.2),
-    vignette: clamp(finiteOr(options.vignette, 0.24), 0, 0.8),
+    vignette: clamp(finiteOr(options.vignette, 0.28), 0, 0.8),
     grain: clamp(finiteOr(options.grain, 0.014), 0, 0.08),
     motionBlur: clamp(finiteOr(options.motionBlur, 0.014), 0, 0.05),
   };
 
+  // Dynamic Quality Governor state (45-60 FPS lock — scalar fields only, zero per-frame GC)
+  const GOVERNOR_PIXEL_STEPS = Object.freeze([1.0, 0.85, 0.75]);
+  let governorWarmupSec = 2.5;
+  let governorGtaoSuspended = false;
+  let governorGtaoReenableCount = 0;
+  let governorPixelStepIndex = 0;
+  let governorPixelScale = GOVERNOR_PIXEL_STEPS[0];
+  let governorLowGtaoSec = 0.0;
+  let governorLowScaleSec = 0.0;
+  let governorHighScaleSec = 0.0;
+  let governorHighGtaoSec = 0.0;
+
+  function computeEffectivePixelRatio(preset) {
+    const baseRatio = Math.min(getDevicePixelRatio(), preset.pixelRatioCap);
+    return Math.max(0.5, Math.round(baseRatio * governorPixelScale * 1000) / 1000);
+  }
+
   let activeCamera = camera;
-  let currentPixelRatio = Math.min(getDevicePixelRatio(), initPreset.pixelRatioCap);
-  let sunIntensity = 1.95;
+  let currentPixelRatio = computeEffectivePixelRatio(initPreset);
+  let sunIntensity = 2.05;
   let derivedNightFactor = 0.0;
-  let currentExposure = 0.94;
+  let currentExposure = 0.95;
   let currentBloomStrength = optsState.bloomStrength;
   let currentBloomThreshold = optsState.bloomThreshold;
   let currentSpeedFactor = 0.0;
@@ -617,10 +647,16 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   let gtaoViewMode = 'normal'; // 'normal' | 'cab' | 'engine'
 
   let disposed = false;
+  let contextLost = false;
   let useFallbackRenderer = false;
   let warnedFallback = false;
   let warnedCsm = false;
   let warnedGtao = false;
+  let gtaoFailed = false;
+  let consecutiveRenderErrors = 0;
+  let circuitTripped = false;
+  let circuitCooldownSec = 0.0;
+  let warnedCircuitBreaker = false;
 
   // Camera frustum tracking for CSM auto-updates (debounced to avoid per-frame thrash)
   let lastCamFov = finiteOr(activeCamera.fov, 60);
@@ -631,8 +667,8 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   // ============================================================================
   // 3. SPHERICAL HARMONICS LIGHTPROBE GI + PMREM SKY IBL
   // ============================================================================
-  const lightProbeIntensity = clamp(finiteOr(options.lightProbeIntensity, 0.38), 0, 2.0);
-  const indoorLightProbeIntensity = Math.min(lightProbeIntensity, 0.18);
+  const lightProbeIntensity = clamp(finiteOr(options.lightProbeIntensity, 0.30), 0, 2.0);
+  const indoorLightProbeIntensity = Math.min(lightProbeIntensity, 0.17);
   let currentLightProbeIntensity = lightProbeIntensity;
   let lightProbe = null;
   let pmremGenerator = null;
@@ -655,8 +691,39 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     lightProbe = null;
   }
 
+  function disposeIblResources() {
+    if (currentPmremRT) {
+      try {
+        if (scene.environment === currentPmremRT.texture) {
+          scene.environment = null;
+        }
+        currentPmremRT.dispose();
+      } catch {
+        // Ignore
+      }
+      currentPmremRT = null;
+    }
+    if (pmremGenerator) {
+      try {
+        pmremGenerator.dispose();
+      } catch {
+        // Ignore
+      }
+      pmremGenerator = null;
+    }
+    if (cubeRT) {
+      try {
+        cubeRT.dispose();
+      } catch {
+        // Ignore
+      }
+      cubeRT = null;
+    }
+    cubeCamera = null;
+  }
+
   function ensureIBLResources() {
-    if (disposed) return false;
+    if (disposed || contextLost) return false;
     if (!pmremGenerator && typeof THREE.PMREMGenerator === 'function') {
       try {
         pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -723,7 +790,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   }
 
   function updateIBL(skyScene) {
-    if (disposed || !skyScene) return Promise.resolve(false);
+    if (disposed || contextLost || !skyScene) return Promise.resolve(false);
 
     // Check WebGL context validity before offscreen bakes
     try {
@@ -776,7 +843,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
         if (probePromise && typeof probePromise.then === 'function') {
           return probePromise
             .then((generatedProbe) => {
-              if (disposed || jobId !== iblProbeJobId) return false;
+              if (disposed || contextLost || jobId !== iblProbeJobId) return false;
               if (generatedProbe && applySHCoefficientsSafe(generatedProbe.sh)) {
                 return true;
               }
@@ -853,14 +920,14 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
 
   function calibrateHemisphereLights(isIndoors, nightFactor) {
     if (trackedHemiLights.size === 0) return;
-    const outdoorCap = 0.54 * (1 - nightFactor) + 0.42 * nightFactor;
+    const outdoorCap = 0.44 * (1 - nightFactor) + 0.36 * nightFactor;
     trackedHemiLights.forEach((entry, light) => {
       if (!light) return;
       const cur = finiteOr(light.intensity, entry.origIntensity);
       if (Math.abs(cur - entry.lastApplied) > 1e-4) {
         entry.origIntensity = cur;
       }
-      const targetCap = isIndoors ? 0.28 : outdoorCap;
+      const targetCap = isIndoors ? 0.26 : outdoorCap;
       const desired = Math.min(entry.origIntensity, targetCap);
       if (Math.abs(cur - desired) > 1e-4) {
         light.intensity = desired;
@@ -915,7 +982,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     if (!csm || !Array.isArray(csm.lights)) return;
     const enabled = Boolean(optsState.csm);
     const effectiveIntensity =
-      _sunDir.y < -0.02 ? Math.min(sunIntensity, 0.65) : Math.min(sunIntensity, 2.2);
+      _sunDir.y < -0.02 ? Math.min(sunIntensity, 0.65) : Math.min(sunIntensity, 2.35);
 
     for (let i = 0; i < csm.lights.length; i++) {
       const light = csm.lights[i];
@@ -1190,7 +1257,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
         gtaoPass.blendIntensity = preset.gtaoBlend;
         gtaoPass.updateGtaoMaterial(preset.gtaoParams);
         gtaoPass.updatePdMaterial(preset.pdParams);
-        gtaoPass.enabled = Boolean(optsState.gtao);
+        gtaoPass.enabled = Boolean(optsState.gtao) && !governorGtaoSuspended && gtaoViewMode !== 'cab';
       } catch (err) {
         gtaoPass.enabled = false;
         if (!warnedGtao) {
@@ -1230,16 +1297,103 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     }
   }
 
+  function ensureGtaoPass() {
+    if (gtaoPass) return true;
+    if (disposed || contextLost || gtaoFailed || !composer || useFallbackRenderer) return false;
+    try {
+      const preset = QUALITY_PRESETS[currentQuality];
+      const physW = Math.max(32, Math.round(viewportWidth * currentPixelRatio));
+      const physH = Math.max(32, Math.round(viewportHeight * currentPixelRatio));
+      const aoScale = preset.gtaoHalfRes ? 0.5 : 1.0;
+      const aoW = Math.max(32, Math.floor(physW * aoScale));
+      const aoH = Math.max(32, Math.floor(physH * aoScale));
+
+      const nextGtao = new GTAOPass(scene, activeCamera, aoW, aoH);
+      nextGtao.output = GTAOPass.OUTPUT.Default;
+      nextGtao.blendIntensity = preset.gtaoBlend;
+      nextGtao.updateGtaoMaterial(preset.gtaoParams);
+      nextGtao.updatePdMaterial(preset.pdParams);
+      if (nextGtao.gtaoMaterial && nextGtao.gtaoMaterial.defines) {
+        const isPersp = activeCamera && activeCamera.isPerspectiveCamera ? 1 : 0;
+        if (nextGtao.gtaoMaterial.defines.PERSPECTIVE_CAMERA !== isPersp) {
+          nextGtao.gtaoMaterial.defines.PERSPECTIVE_CAMERA = isPersp;
+          nextGtao.gtaoMaterial.needsUpdate = true;
+        }
+      }
+      gtaoViewMode = 'normal';
+      nextGtao.enabled = Boolean(optsState.gtao) && !governorGtaoSuspended;
+
+      const insertIdx =
+        Array.isArray(composer.passes) && renderPass
+          ? Math.max(1, composer.passes.indexOf(renderPass) + 1)
+          : 1;
+      if (typeof composer.insertPass === 'function') {
+        composer.insertPass(nextGtao, insertIdx);
+      } else if (Array.isArray(composer.passes)) {
+        composer.passes.splice(insertIdx, 0, nextGtao);
+      } else {
+        composer.addPass(nextGtao);
+      }
+
+      gtaoPass = nextGtao;
+      // Restore half-res GTAO targets immediately (EffectComposer.insertPass sets full res)
+      syncGtaoResolution();
+      return true;
+    } catch (err) {
+      gtaoPass = null;
+      gtaoFailed = true;
+      if (!warnedGtao) {
+        warnedGtao = true;
+        console.warn('[aaa-pipeline] GTAOPass unavailable, skipping AO:', err?.message || err);
+      }
+      return false;
+    }
+  }
+
+  function disposeComposerResources() {
+    const passesToDispose = [renderPass, gtaoPass, bloomPass, bokehPass, gradePass, outputPass, smaaPass];
+    for (let i = 0; i < passesToDispose.length; i++) {
+      const p = passesToDispose[i];
+      if (!p) continue;
+      try {
+        if (typeof p.dispose === 'function') {
+          p.dispose();
+        }
+        // Clean up GTAOPass materials omitted by r170 GTAOPass.dispose()
+        if (p === gtaoPass) {
+          if (p.gtaoMaterial && typeof p.gtaoMaterial.dispose === 'function') p.gtaoMaterial.dispose();
+          if (p.blendMaterial && typeof p.blendMaterial.dispose === 'function') p.blendMaterial.dispose();
+        }
+      } catch {
+        // Ignore individual pass disposal errors
+      }
+    }
+    renderPass = null;
+    gtaoPass = null;
+    bloomPass = null;
+    bokehPass = null;
+    gradePass = null;
+    outputPass = null;
+    smaaPass = null;
+
+    if (composer) {
+      try {
+        composer.dispose();
+      } catch {
+        // Ignore
+      }
+      composer = null;
+    }
+  }
+
   function initComposer() {
     // Always sync backing WebGL canvas size FIRST so it NEVER stays stuck at HTML 300x150 default
     syncRendererBackingSize();
 
     try {
+      const preset = QUALITY_PRESETS[currentQuality];
       const physW = Math.max(32, Math.round(viewportWidth * currentPixelRatio));
       const physH = Math.max(32, Math.round(viewportHeight * currentPixelRatio));
-      const aoScale = initPreset.gtaoHalfRes ? 0.5 : 1.0;
-      const aoW = Math.max(32, Math.floor(physW * aoScale));
-      const aoH = Math.max(32, Math.floor(physH * aoScale));
 
       const rtType =
         THREE.HalfFloatType !== undefined ? THREE.HalfFloatType : THREE.UnsignedByteType;
@@ -1264,18 +1418,24 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       renderPass = new RenderPass(scene, activeCamera);
       composer.addPass(renderPass);
 
-      // Pass 2: Ground-Truth Ambient Occlusion (half-res GTAO + Poisson Denoise composited onto full-res HDR)
-      try {
-        gtaoPass = new GTAOPass(scene, activeCamera, aoW, aoH);
-        gtaoPass.output = GTAOPass.OUTPUT.Default;
-        gtaoPass.blendIntensity = initPreset.gtaoBlend;
-        gtaoPass.updateGtaoMaterial(initPreset.gtaoParams);
-        gtaoPass.updatePdMaterial(initPreset.pdParams);
-        gtaoPass.enabled = Boolean(optsState.gtao);
-        composer.addPass(gtaoPass);
-      } catch (err) {
-        gtaoPass = null;
-        console.warn('[aaa-pipeline] GTAOPass unavailable, skipping AO:', err?.message || err);
+      // Pass 2: Lazy Ground-Truth Ambient Occlusion — skip instantiation when disabled (saves VRAM & depth/normal RTs)
+      if (optsState.gtao && !gtaoFailed) {
+        try {
+          const aoScale = preset.gtaoHalfRes ? 0.5 : 1.0;
+          const aoW = Math.max(32, Math.floor(physW * aoScale));
+          const aoH = Math.max(32, Math.floor(physH * aoScale));
+          gtaoPass = new GTAOPass(scene, activeCamera, aoW, aoH);
+          gtaoPass.output = GTAOPass.OUTPUT.Default;
+          gtaoPass.blendIntensity = preset.gtaoBlend;
+          gtaoPass.updateGtaoMaterial(preset.gtaoParams);
+          gtaoPass.updatePdMaterial(preset.pdParams);
+          gtaoPass.enabled = Boolean(optsState.gtao) && !governorGtaoSuspended && gtaoViewMode !== 'cab';
+          composer.addPass(gtaoPass);
+        } catch (err) {
+          gtaoPass = null;
+          gtaoFailed = true;
+          console.warn('[aaa-pipeline] GTAOPass unavailable, skipping AO:', err?.message || err);
+        }
       }
 
       // Pass 3: Crisp HDR Unreal Bloom
@@ -1307,7 +1467,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
         console.warn('[aaa-pipeline] BokehPass unavailable, skipping DoF:', err?.message || err);
       }
 
-      // Pass 5: Linear HDR Southwest Cinematic Grade + Eye Adaptation + Speed Motion Blur
+      // Pass 5: Linear HDR Photographic Filmic Grade + Eye Adaptation + Speed Motion Blur
       try {
         gradePass = new ShaderPass(CinematicGradeShader);
         gradePass.enabled = Boolean(optsState.grade);
@@ -1340,7 +1500,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       composer.setPixelRatio(currentPixelRatio);
       composer.setSize(viewportWidth, viewportHeight);
       syncGtaoResolution();
-      applyPresetToPasses(initPreset);
+      applyPresetToPasses(preset);
     } catch (err) {
       useFallbackRenderer = true;
       composer = null;
@@ -1354,7 +1514,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   initComposer();
 
   // ============================================================================
-  // 6. TELEMETRY STATS (PRE-ALLOCATED — ZERO PER-FRAME GC)
+  // 6. TELEMETRY STATS & AUTOMATIC DYNAMIC QUALITY GOVERNOR (ZERO PER-FRAME GC)
   // ============================================================================
   let emaFrameMs = 16.67;
   let hasFrameSample = false;
@@ -1372,7 +1532,13 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     quality: currentQuality,
     pixelRatio: currentPixelRatio,
     fallback: useFallbackRenderer,
+    contextLost: contextLost,
+    circuitTripped: circuitTripped,
     exposure: currentExposure,
+    governor: {
+      gtaoSuspended: governorGtaoSuspended,
+      pixelScale: governorPixelScale,
+    },
     passes: {
       csm: Boolean(csm && optsState.csm),
       gtao: Boolean(gtaoPass && gtaoPass.enabled),
@@ -1384,7 +1550,151 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     },
   };
 
-  function updateStats(safeDt) {
+  function applyGovernorPixelScale() {
+    const preset = QUALITY_PRESETS[currentQuality];
+    const nextRatio = computeEffectivePixelRatio(preset);
+    if (Math.abs(nextRatio - currentPixelRatio) < 1e-4) return;
+    currentPixelRatio = nextRatio;
+    syncRendererBackingSize();
+    if (composer && !useFallbackRenderer) {
+      try {
+        composer.setPixelRatio(currentPixelRatio);
+        composer.setSize(viewportWidth, viewportHeight);
+        syncGtaoResolution();
+      } catch {
+        // Ignore transient resize error
+      }
+    }
+  }
+
+  function resetGovernorState(resetReenableCount) {
+    governorGtaoSuspended = false;
+    governorPixelStepIndex = 0;
+    governorPixelScale = GOVERNOR_PIXEL_STEPS[0];
+    governorWarmupSec = 2.5;
+    governorLowGtaoSec = 0.0;
+    governorLowScaleSec = 0.0;
+    governorHighScaleSec = 0.0;
+    governorHighGtaoSec = 0.0;
+    if (resetReenableCount) {
+      governorGtaoReenableCount = 0;
+    }
+  }
+
+  function stepGovernor(safeDt, rollingFps) {
+    if (governorWarmupSec > 0) {
+      governorWarmupSec = Math.max(0, governorWarmupSec - safeDt);
+      governorLowGtaoSec = 0.0;
+      governorLowScaleSec = 0.0;
+      governorHighScaleSec = 0.0;
+      governorHighGtaoSec = 0.0;
+      return;
+    }
+
+    // 1. Auto-suspend GTAOPass if FPS stays below 34 continuously for 1.6s
+    const gtaoCanSuspend = Boolean(
+      optsState.gtao && gtaoPass && !governorGtaoSuspended && gtaoPass.enabled && !useFallbackRenderer
+    );
+    if (gtaoCanSuspend) {
+      if (rollingFps < 34) {
+        governorLowGtaoSec += safeDt;
+        if (governorLowGtaoSec >= 1.6) {
+          governorGtaoSuspended = true;
+          gtaoPass.enabled = false;
+          governorLowGtaoSec = 0.0;
+          governorLowScaleSec = 0.0;
+          governorHighGtaoSec = 0.0;
+          return;
+        }
+      } else {
+        governorLowGtaoSec = 0.0;
+      }
+    } else {
+      governorLowGtaoSec = 0.0;
+    }
+
+    // 2. Even without active GTAO, step pixel scale down (1.0 -> 0.85 -> 0.75) if FPS < 26 for 2.0s
+    if (!gtaoCanSuspend && governorPixelScale > 0.78 && governorPixelStepIndex < GOVERNOR_PIXEL_STEPS.length - 1) {
+      if (rollingFps < 26) {
+        governorLowScaleSec += safeDt;
+        if (governorLowScaleSec >= 2.0) {
+          governorPixelStepIndex += 1;
+          governorPixelScale = GOVERNOR_PIXEL_STEPS[governorPixelStepIndex];
+          governorLowScaleSec = 0.0;
+          governorHighScaleSec = 0.0;
+          applyGovernorPixelScale();
+          return;
+        }
+      } else {
+        governorLowScaleSec = 0.0;
+      }
+    } else {
+      governorLowScaleSec = 0.0;
+    }
+
+    // 3. Calm hysteresis recovery when headroom returns (> 54 FPS continuously)
+    if (governorPixelScale < 1.0 && governorPixelStepIndex > 0) {
+      governorHighGtaoSec = 0.0;
+      if (rollingFps > 54) {
+        governorHighScaleSec += safeDt;
+        if (governorHighScaleSec >= 4.5) {
+          governorPixelStepIndex -= 1;
+          governorPixelScale = GOVERNOR_PIXEL_STEPS[governorPixelStepIndex];
+          governorHighScaleSec = 0.0;
+          applyGovernorPixelScale();
+          return;
+        }
+      } else {
+        governorHighScaleSec = 0.0;
+      }
+    } else {
+      governorHighScaleSec = 0.0;
+      if (
+        governorGtaoSuspended &&
+        optsState.gtao &&
+        gtaoPass &&
+        !useFallbackRenderer &&
+        governorGtaoReenableCount < 2
+      ) {
+        if (rollingFps > 54) {
+          governorHighGtaoSec += safeDt;
+          if (governorHighGtaoSec >= 5.0) {
+            governorGtaoSuspended = false;
+            governorGtaoReenableCount += 1;
+            governorHighGtaoSec = 0.0;
+            governorLowGtaoSec = 0.0;
+            gtaoPass.enabled = Boolean(optsState.gtao) && gtaoViewMode !== 'cab';
+            return;
+          }
+        } else {
+          governorHighGtaoSec = 0.0;
+        }
+      } else {
+        governorHighGtaoSec = 0.0;
+      }
+    }
+  }
+
+  function syncStatsSnapshot() {
+    _stats.quality = currentQuality;
+    _stats.pixelRatio = currentPixelRatio;
+    _stats.fallback = useFallbackRenderer;
+    _stats.contextLost = contextLost;
+    _stats.circuitTripped = circuitTripped;
+    _stats.exposure = Math.round(currentExposure * 1000) / 1000;
+    _stats.governor.gtaoSuspended = governorGtaoSuspended;
+    _stats.governor.pixelScale = governorPixelScale;
+
+    _stats.passes.csm = Boolean(csm && optsState.csm);
+    _stats.passes.gtao = Boolean(gtaoPass && gtaoPass.enabled && !useFallbackRenderer);
+    _stats.passes.bloom = Boolean(bloomPass && bloomPass.enabled && !useFallbackRenderer);
+    _stats.passes.dof = Boolean(bokehPass && bokehPass.enabled && !useFallbackRenderer);
+    _stats.passes.grade = Boolean(gradePass && gradePass.enabled && !useFallbackRenderer);
+    _stats.passes.smaa = Boolean(smaaPass && smaaPass.enabled && !useFallbackRenderer);
+    _stats.passes.output = Boolean(outputPass && outputPass.enabled && !useFallbackRenderer);
+  }
+
+  function updateStats(safeDt, allowGovernor = true) {
     const instMs = safeDt * 1000;
     if (!hasFrameSample) {
       emaFrameMs = instMs;
@@ -1393,6 +1703,10 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       emaFrameMs = emaFrameMs * 0.9 + instMs * 0.1;
     }
     const fps = emaFrameMs > 0.001 ? 1000 / emaFrameMs : 60;
+
+    if (allowGovernor && !contextLost && !circuitTripped) {
+      stepGovernor(safeDt, fps);
+    }
 
     _stats.frameTimeMs = Math.round(clamp(emaFrameMs, 0.1, 1000) * 100) / 100;
     _stats.fps = Math.round(clamp(fps, 0, 240) * 10) / 10;
@@ -1408,18 +1722,105 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     _stats.geometries = memInfo ? memInfo.geometries || 0 : 0;
     _stats.programs = info && Array.isArray(info.programs) ? info.programs.length : 0;
 
-    _stats.quality = currentQuality;
-    _stats.pixelRatio = currentPixelRatio;
-    _stats.fallback = useFallbackRenderer;
-    _stats.exposure = Math.round(currentExposure * 1000) / 1000;
+    syncStatsSnapshot();
+  }
 
-    _stats.passes.csm = Boolean(csm && optsState.csm);
-    _stats.passes.gtao = Boolean(gtaoPass && gtaoPass.enabled && !useFallbackRenderer);
-    _stats.passes.bloom = Boolean(bloomPass && bloomPass.enabled && !useFallbackRenderer);
-    _stats.passes.dof = Boolean(bokehPass && bokehPass.enabled && !useFallbackRenderer);
-    _stats.passes.grade = Boolean(gradePass && gradePass.enabled && !useFallbackRenderer);
-    _stats.passes.smaa = Boolean(smaaPass && smaaPass.enabled && !useFallbackRenderer);
-    _stats.passes.output = Boolean(outputPass && outputPass.enabled && !useFallbackRenderer);
+  // ============================================================================
+  // 6b. WEBGL CONTEXT LOSS / RESTORE PROTECTION
+  // ============================================================================
+  function handleContextLost(event) {
+    if (disposed) return;
+    if (event && typeof event.preventDefault === 'function') {
+      event.preventDefault();
+    }
+    contextLost = true;
+    iblProbeJobId++;
+    _stats.contextLost = true;
+    console.warn('[aaa-pipeline] WebGL context lost — pausing rendering and IBL bakes');
+    if (typeof options.onContextLost === 'function') {
+      try {
+        options.onContextLost(event);
+      } catch (err) {
+        console.warn('[aaa-pipeline] onContextLost callback error:', err?.message || err);
+      }
+    }
+  }
+
+  function handleContextRestored(event) {
+    if (disposed) return;
+    contextLost = false;
+    consecutiveRenderErrors = 0;
+    circuitTripped = false;
+    circuitCooldownSec = 0.0;
+    warnedCircuitBreaker = false;
+    useFallbackRenderer = false;
+    warnedFallback = false;
+    csmFailed = false;
+    warnedCsm = false;
+    gtaoFailed = false;
+    warnedGtao = false;
+    iblHalfFloatFailed = false;
+    governorWarmupSec = 2.5;
+    governorLowGtaoSec = 0.0;
+    governorLowScaleSec = 0.0;
+    governorHighScaleSec = 0.0;
+    governorHighGtaoSec = 0.0;
+    _stats.contextLost = false;
+    _stats.circuitTripped = false;
+    _stats.fallback = false;
+
+    console.warn('[aaa-pipeline] WebGL context restored — rebuilding GPU resources');
+    try {
+      disposeIblResources();
+      disposeComposerResources();
+      destroyCsm();
+      restoreExternalDirectionalLights();
+
+      try {
+        renderer.toneMapping =
+          THREE.AgXToneMapping !== undefined ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
+        renderer.toneMappingExposure = baseExposure;
+        if ('outputColorSpace' in renderer && THREE.SRGBColorSpace) {
+          renderer.outputColorSpace = THREE.SRGBColorSpace;
+        }
+        if (renderer.shadowMap) {
+          renderer.shadowMap.enabled = true;
+          if (THREE.PCFSoftShadowMap !== undefined) {
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+          }
+        }
+      } catch {
+        // Ignore renderer re-init warnings
+      }
+
+      const preset = QUALITY_PRESETS[currentQuality];
+      currentPixelRatio = computeEffectivePixelRatio(preset);
+      syncRendererBackingSize();
+      buildCsm(preset);
+      initComposer();
+      syncMaterials(scene);
+    } catch (err) {
+      useFallbackRenderer = true;
+      console.warn('[aaa-pipeline] Context restore rebuild warning:', err?.message || err);
+    }
+    syncStatsSnapshot();
+
+    if (typeof options.onContextRestored === 'function') {
+      try {
+        options.onContextRestored(event);
+      } catch (err) {
+        console.warn('[aaa-pipeline] onContextRestored callback error:', err?.message || err);
+      }
+    }
+  }
+
+  const domEl =
+    renderer && renderer.domElement && typeof renderer.domElement.addEventListener === 'function'
+      ? renderer.domElement
+      : null;
+  if (domEl) {
+    domEl.addEventListener('webglcontextlost', handleContextLost, false);
+    domEl.addEventListener('webglcontextrestored', handleContextRestored, false);
   }
 
   // ============================================================================
@@ -1519,11 +1920,11 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       }
     }
 
-    // 4. Parse & clamp sun intensity cleanly (balanced <= 2.2 for crisp key-to-ambient shadow contrast)
+    // 4. Parse & clamp sun intensity cleanly (balanced <= 2.35 for crisp key-to-ambient shadow contrast)
     if (intensity !== undefined && intensity !== null) {
       const parsed = Number(intensity);
       if (Number.isFinite(parsed)) {
-        sunIntensity = clamp(parsed, 0, 2.2);
+        sunIntensity = clamp(parsed, 0, 2.35);
       }
     }
 
@@ -1551,7 +1952,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     viewportHeight = Math.max(32, nh);
 
     const preset = QUALITY_PRESETS[currentQuality];
-    currentPixelRatio = Math.min(getDevicePixelRatio(), preset.pixelRatioCap);
+    currentPixelRatio = computeEffectivePixelRatio(preset);
 
     // ALWAYS update backing WebGLRenderer canvas size (NEVER leave stuck at 300x150!)
     syncRendererBackingSize();
@@ -1577,6 +1978,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
         // Ignore
       }
     }
+    syncStatsSnapshot();
   }
 
   function setQuality(q) {
@@ -1586,6 +1988,9 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
 
     currentQuality = normalized;
     const preset = QUALITY_PRESETS[currentQuality];
+
+    // Respect explicit user quality switch immediately (clear governor throttling & restart warmup)
+    resetGovernorState(true);
 
     // Apply preset defaults cleanly and resume dynamic day/night bloom modulation
     userOverrideBloomStrength = false;
@@ -1603,10 +2008,13 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     optsState.clouds = preset.clouds;
     optsState.dof = preset.dof;
 
-    currentPixelRatio = Math.min(getDevicePixelRatio(), preset.pixelRatioCap);
+    currentPixelRatio = computeEffectivePixelRatio(preset);
     syncRendererBackingSize();
 
     if (composer && !useFallbackRenderer) {
+      if (optsState.gtao && !gtaoPass) {
+        ensureGtaoPass();
+      }
       try {
         composer.setPixelRatio(currentPixelRatio);
         composer.setSize(viewportWidth, viewportHeight);
@@ -1618,12 +2026,23 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
 
     applyPresetToPasses(preset);
     buildCsm(preset);
+    syncStatsSnapshot();
   }
 
   function setOptions(opts) {
     if (disposed || !opts || typeof opts !== 'object') return;
 
-    if (typeof opts.gtao === 'boolean') optsState.gtao = opts.gtao;
+    if (typeof opts.gtao === 'boolean') {
+      optsState.gtao = opts.gtao;
+      const prevPixelScale = governorPixelScale;
+      resetGovernorState(true);
+      if (Math.abs(governorPixelScale - prevPixelScale) > 1e-4) {
+        applyGovernorPixelScale();
+      }
+      if (optsState.gtao && !gtaoPass) {
+        ensureGtaoPass();
+      }
+    }
     if (typeof opts.bloom === 'boolean') optsState.bloom = opts.bloom;
     if (typeof opts.csm === 'boolean') optsState.csm = opts.csm;
     if (typeof opts.dof === 'boolean') optsState.dof = opts.dof;
@@ -1668,7 +2087,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     }
 
     if (gtaoPass) {
-      gtaoPass.enabled = Boolean(optsState.gtao) && gtaoViewMode !== 'cab';
+      gtaoPass.enabled = Boolean(optsState.gtao) && !governorGtaoSuspended && gtaoViewMode !== 'cab';
     }
     if (bloomPass) {
       bloomPass.enabled = Boolean(optsState.bloom);
@@ -1704,6 +2123,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
         }
       }
     }
+    syncStatsSnapshot();
   }
 
   function getOptions() {
@@ -1732,8 +2152,41 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     return csm;
   }
 
+  function executeFallbackRender(finalExposure) {
+    try {
+      if (typeof renderer.setRenderTarget === 'function') {
+        renderer.setRenderTarget(null);
+      }
+      renderer.toneMappingExposure = baseExposure * finalExposure;
+      resetRenderInfo();
+      renderer.render(scene, activeCamera);
+      consecutiveRenderErrors = 0;
+      circuitTripped = false;
+      circuitCooldownSec = 0.0;
+      return true;
+    } catch (fallbackErr) {
+      consecutiveRenderErrors += 1;
+      if (consecutiveRenderErrors >= 5) {
+        circuitTripped = true;
+        circuitCooldownSec = 1.5;
+        if (!warnedCircuitBreaker) {
+          warnedCircuitBreaker = true;
+          console.warn(
+            '[aaa-pipeline] Render circuit-breaker tripped after 5 consecutive errors; pausing GPU draws for 1.5s backoff:',
+            fallbackErr?.message || fallbackErr
+          );
+        }
+      }
+      return false;
+    }
+  }
+
   function render(dt, state) {
-    if (disposed) return;
+    if (disposed || contextLost) {
+      _stats.contextLost = contextLost;
+      _stats.circuitTripped = circuitTripped;
+      return;
+    }
 
     const safeDt = clamp(finiteOr(dt, 1 / 60), 0.0005, 0.25);
 
@@ -1805,21 +2258,21 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
 
     const targetEnvIntensity = isIndoors
       ? 0.24
-      : 0.58 * (1 - nightFactor) + 0.46 * nightFactor;
+      : 0.50 * (1 - nightFactor) + 0.42 * nightFactor;
     currentEnvIntensity += (targetEnvIntensity - currentEnvIntensity) * lightingAlpha;
     if (hasSceneEnvIntensity) {
       scene.environmentIntensity = currentEnvIntensity;
     }
     calibrateHemisphereLights(isIndoors, nightFactor);
 
-    // 4b. Auto-Exposure Eye Adaptation (crisp 0.94 outdoors / 0.88 indoors / 1.06 night — zero white blowout!)
+    // 4b. Auto-Exposure Eye Adaptation (crisp 0.95 outdoors / 0.90 indoors / 1.08 night — zero white blowout!)
     const targetExposure = isIndoors
-      ? 0.88
-      : 0.94 + nightFactor * 0.12;
+      ? 0.90
+      : 0.95 + nightFactor * 0.13;
     currentExposure += (targetExposure - currentExposure) * dampAlpha(3.2, safeDt);
     const finalExposure = clamp(currentExposure * optsState.exposureBias, 0.45, 2.25);
 
-    // 4c. Dynamic Day/Night Bloom (1.62/0.24 daytime -> 1.08/0.36 night, respecting manual overrides)
+    // 4c. Dynamic Day/Night Bloom (1.65/0.22 daytime -> 1.08/0.34 night, respecting manual overrides)
     if (bloomPass) {
       const bloomAlpha = dampAlpha(4.5, safeDt);
       if (!userOverrideBloomThreshold) {
@@ -1859,7 +2312,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
           }
         }
       }
-      gtaoPass.enabled = Boolean(optsState.gtao) && !inCab;
+      gtaoPass.enabled = Boolean(optsState.gtao) && !inCab && !governorGtaoSuspended;
     }
 
     // Zero motion blur when parked or walking on foot
@@ -1896,18 +2349,32 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       bokehPass.uniforms.maxblur.value = optsState.dofMaxBlur;
     }
 
-    // 5. Execute Post-Processing Composer (with true full-frame telemetry & bulletproof fallback)
+    // 5. Execute Post-Processing Composer (with true full-frame telemetry, circuit-breaker & fallback)
     const gl = typeof renderer.getContext === 'function' ? renderer.getContext() : null;
     if (gl && typeof gl.isContextLost === 'function' && gl.isContextLost()) {
-      updateStats(safeDt);
+      updateStats(safeDt, false);
       return;
+    }
+
+    if (circuitTripped) {
+      circuitCooldownSec -= safeDt;
+      if (circuitCooldownSec > 0) {
+        resetRenderInfo();
+        updateStats(safeDt, false);
+        return;
+      }
+      circuitCooldownSec = 0.0;
     }
 
     if (composer && !useFallbackRenderer) {
       try {
         resetRenderInfo();
         composer.render(safeDt);
+        consecutiveRenderErrors = 0;
+        circuitTripped = false;
+        circuitCooldownSec = 0.0;
       } catch (err) {
+        let recoveredWithComposer = false;
         // First try disabling GTAO (most common failure on limited WebGL2/mobile drivers)
         if (gtaoPass && gtaoPass.enabled) {
           gtaoPass.enabled = false;
@@ -1919,49 +2386,45 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
           try {
             resetRenderInfo();
             composer.render(safeDt);
-            updateStats(safeDt);
-            return;
+            consecutiveRenderErrors = 0;
+            circuitTripped = false;
+            circuitCooldownSec = 0.0;
+            recoveredWithComposer = true;
           } catch (err2) {
             err = err2;
           }
         }
 
-        // Permanent clean fallback to direct renderer.render so app NEVER goes black screen
-        useFallbackRenderer = true;
-        if (!warnedFallback) {
-          warnedFallback = true;
-          console.warn(
-            '[aaa-pipeline] Composer render failed, switching to direct WebGLRenderer fallback:',
-            err?.message || err
-          );
-        }
-        try {
-          if (typeof renderer.setRenderTarget === 'function') {
-            renderer.setRenderTarget(null);
+        if (!recoveredWithComposer) {
+          // Switch cleanly to direct renderer.render so app NEVER goes black screen
+          useFallbackRenderer = true;
+          if (!warnedFallback) {
+            warnedFallback = true;
+            console.warn(
+              '[aaa-pipeline] Composer render failed, switching to direct WebGLRenderer fallback:',
+              err?.message || err
+            );
           }
-          renderer.toneMappingExposure = baseExposure * finalExposure;
-          resetRenderInfo();
-          renderer.render(scene, activeCamera);
-        } catch {
-          // Swallow secondary context errors
+          executeFallbackRender(finalExposure);
         }
       }
     } else {
-      try {
-        resetRenderInfo();
-        renderer.render(scene, activeCamera);
-      } catch {
-        // Swallow context errors safely
-      }
+      executeFallbackRender(finalExposure);
     }
 
-    updateStats(safeDt);
+    updateStats(safeDt, !circuitTripped);
   }
 
   function dispose() {
     if (disposed) return;
     disposed = true;
     iblProbeJobId++;
+
+    // Remove WebGL context loss/restore listeners cleanly
+    if (domEl && typeof domEl.removeEventListener === 'function') {
+      domEl.removeEventListener('webglcontextlost', handleContextLost, false);
+      domEl.removeEventListener('webglcontextrestored', handleContextRestored, false);
+    }
 
     // 0. Restore renderer.info.autoReset & scene lighting defaults
     if (canResetRendererInfo && prevInfoAutoReset !== undefined) {
@@ -1985,34 +2448,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     restoreHemisphereLights();
 
     // 2. Dispose IBL / PMREM / CubeRT / LightProbe
-    if (currentPmremRT) {
-      try {
-        if (scene.environment === currentPmremRT.texture) {
-          scene.environment = null;
-        }
-        currentPmremRT.dispose();
-      } catch {
-        // Ignore
-      }
-      currentPmremRT = null;
-    }
-    if (pmremGenerator) {
-      try {
-        pmremGenerator.dispose();
-      } catch {
-        // Ignore
-      }
-      pmremGenerator = null;
-    }
-    if (cubeRT) {
-      try {
-        cubeRT.dispose();
-      } catch {
-        // Ignore
-      }
-      cubeRT = null;
-    }
-    cubeCamera = null;
+    disposeIblResources();
 
     if (lightProbe) {
       try {
@@ -2027,39 +2463,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     }
 
     // 3. Dispose Post-Processing Passes & Composer
-    const passesToDispose = [renderPass, gtaoPass, bloomPass, bokehPass, gradePass, outputPass, smaaPass];
-    for (let i = 0; i < passesToDispose.length; i++) {
-      const p = passesToDispose[i];
-      if (!p) continue;
-      try {
-        if (typeof p.dispose === 'function') {
-          p.dispose();
-        }
-        // Clean up GTAOPass materials omitted by r170 GTAOPass.dispose()
-        if (p === gtaoPass) {
-          if (p.gtaoMaterial && typeof p.gtaoMaterial.dispose === 'function') p.gtaoMaterial.dispose();
-          if (p.blendMaterial && typeof p.blendMaterial.dispose === 'function') p.blendMaterial.dispose();
-        }
-      } catch {
-        // Ignore individual pass disposal errors
-      }
-    }
-    renderPass = null;
-    gtaoPass = null;
-    bloomPass = null;
-    bokehPass = null;
-    gradePass = null;
-    outputPass = null;
-    smaaPass = null;
-
-    if (composer) {
-      try {
-        composer.dispose();
-      } catch {
-        // Ignore
-      }
-      composer = null;
-    }
+    disposeComposerResources();
   }
 
   return {
@@ -2073,6 +2477,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     updateIBL,
     getCSM,
     syncMaterials,
+    isContextLost: () => contextLost,
     dispose,
   };
 }

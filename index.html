@@ -58,6 +58,13 @@
     </div>
   </div>
 
+  <!-- Graceful WebGL Context-Lost Recovery Toast -->
+  <div id="webgl-recovery-toast" class="webgl-recovery-toast" role="alert" aria-live="assertive" hidden>
+    <span class="webgl-rec-dot" aria-hidden="true"></span>
+    <span id="webgl-recovery-text" class="webgl-rec-text">Graphics context interrupted — recovering 3D viewport…</span>
+    <button type="button" class="webgl-rec-btn" id="btn-webgl-reload" hidden>Reload 3D</button>
+  </div>
+
   <!-- ======================================================================
        TOP-LEFT: GTA-6 COMPACT MODE SWITCHER + UTILITY & LIVE RADIO PILL
        ====================================================================== -->
@@ -113,6 +120,11 @@
         <button type="button" class="util-pill util-graphics" id="btn-graphics" title="AAA Graphics, Lighting &amp; Time of Day Settings" aria-label="Graphics settings" aria-expanded="false" aria-controls="graphics-popover">
           <span aria-hidden="true">⚙️</span>
           <span id="btn-graphics-label">Graphics</span>
+        </button>
+
+        <button type="button" class="util-pill util-pointer-lock hide-touch" id="btn-pointer-lock" title="Lock mouse for 360° GTA camera look (L · Esc to unlock)" aria-label="Toggle mouse look pointer lock" aria-pressed="false">
+          <span aria-hidden="true">🖱️</span>
+          <span id="btn-pointer-lock-label">Mouse Look</span>
         </button>
 
         <button type="button" class="util-pill util-icon" id="btn-audio" title="Toggle 5.4L V8 engine &amp; desert audio (M)" aria-label="Toggle engine sound" aria-pressed="false">
@@ -177,7 +189,8 @@
       <span><kbd>F</kbd></span><span>Step Out / Enter F-150</span>
       <span><kbd>E</kbd></span><span>Pump Gas · Doors · Interact</span>
       <span><kbd>C</kbd></span><span>Cycle Camera (incl. In-Cab)</span>
-      <span><kbd>Drag</kbd></span><span>360° Look (Cab / Walk / Orbit)</span>
+      <span><kbd>L</kbd> / <kbd>Esc</kbd></span><span>Lock / Unlock 360° Mouse Look</span>
+      <span><kbd>Drag</kbd></span><span>360° Look (Chase / Cab / Walk)</span>
       <span><kbd>M</kbd></span><span>Toggle 5.4L V8 Audio</span>
       <span><kbd>1</kbd>–<kbd>7</kbd></span><span>Quick Route Jumps</span>
       <span><kbd>R</kbd></span><span>Center Windshield View</span>
@@ -271,6 +284,13 @@
     <span id="cab-hover-label">Click to Interact</span>
   </div>
 
+  <!-- Subtle Pointer-Lock Center Reticle Dot & Bottom-Center Hint (ONLY when Pointer Lock is active) -->
+  <div id="pointer-lock-reticle" class="pointer-lock-reticle" aria-hidden="true" hidden></div>
+  <div id="pointer-lock-pill" class="pointer-lock-pill" role="status" aria-live="polite" hidden>
+    <span class="pl-dot" aria-hidden="true"></span>
+    <span class="mono-num">Mouse Locked · Esc to unlock · Click to interact</span>
+  </div>
+
   <!-- ======================================================================
        BOTTOM-LEFT: GTA-6 LIVE MINI-MAP RADAR (Click to Unfold Road Atlas!)
        ====================================================================== -->
@@ -314,6 +334,11 @@
           <div id="hud-fuel-fill" class="fuel-bar-fill fuel-low" style="width: 7%"></div>
         </div>
       </button>
+    </div>
+
+    <div class="br-hwy-row" id="hud-hwy-row">
+      <span id="hud-hwy-shield" class="hwy-shield mono-num" data-shield-type="blvd">VENTURA BLVD</span>
+      <span id="hud-next-exit" class="br-next-exit mono-num">NEXT: US-101 / SR-134 E</span>
     </div>
 
     <div class="br-road-row">
@@ -365,7 +390,7 @@
     </div>
     <div class="pitstop-actions">
       <button type="button" class="btn-refuel" id="btn-refuel">
-        <span id="btn-refuel-label">⛽ Fill 32.0 gal</span>
+        <span id="btn-refuel-label">⛽ Pay &amp; Pump</span>
       </button>
       <button type="button" class="btn-pit-walk" id="btn-pit-walk" title="Step out and walk up to the pump &amp; inside store">🚶 Step Out</button>
       <button type="button" class="pitstop-dismiss" id="btn-pitstop-dismiss" aria-label="Dismiss pit stop prompt">✕</button>
@@ -671,6 +696,210 @@
       </div>
     </div>
   </aside>
+
+  <!-- ======================================================================
+       INTERACTIVE GTA PAY-AT-PUMP COMMERCIAL FUEL DISPENSER TERMINAL
+       ====================================================================== -->
+  <div id="pump-terminal-backdrop" class="pump-terminal-backdrop" hidden></div>
+  <section id="pump-terminal" class="pump-terminal" data-brand="loves" role="dialog" aria-modal="true" aria-labelledby="pt-station-name" hidden>
+    <header class="pt-header">
+      <div class="pt-brand-block">
+        <div class="pt-brand-row">
+          <span id="pt-brand-badge" class="pt-brand-badge mono-num">LOVE'S TRAVEL STOP</span>
+          <span id="pt-pump-bay" class="pt-pump-bay mono-num">PUMP #1 · REG 87</span>
+        </div>
+        <h2 id="pt-station-name" class="pt-station-name">Love's #286 Quartzsite</h2>
+        <div id="pt-station-addr" class="pt-station-addr">760 S Quartzsite Blvd · I-10 Exit 17</div>
+      </div>
+      <div class="pt-head-right">
+        <div class="pt-tank-chip mono-num" id="pt-tank-chip">2.5 / 36g</div>
+        <button type="button" class="pt-close-btn" id="btn-pt-close" aria-label="Close pay-at-pump terminal">✕</button>
+      </div>
+    </header>
+
+    <!-- PILOT #328 [E15] RED HAZARD LOCKOUT SCREEN -->
+    <div id="pt-e15-lockout" class="pt-e15-lockout" hidden>
+      <div class="pt-hazard-stripe" aria-hidden="true"></div>
+      <div class="pt-e15-body">
+        <div class="pt-e15-kicker mono-num">⛔ FUEL SAFETY INTERLOCK · DISPENSER LOCKED</div>
+        <h3 class="pt-e15-title">E15 = 15% Ethanol — Unsafe for 2009 F-150</h3>
+        <p class="pt-e15-desc">
+          Pilot #328's advertised <strong>$3.090</strong> is <strong>E15 (Unleaded 88)</strong>. Ford restricts 2009 5.4L Triton V8 engines (non-FFV) to <strong>E10 max Pure Regular 87</strong> — E15 can damage fuel pumps, lines &amp; injectors.
+        </p>
+        <div class="pt-e15-compare">
+          <div class="pt-e15-col is-bad">
+            <span class="mono-num">PILOT #328</span>
+            <strong class="mono-num">$3.090 [E15]</strong>
+            <small>UNSAFE · LOCKED</small>
+          </div>
+          <div class="pt-e15-col is-good">
+            <span class="mono-num">LOVE'S #286 (ACROSS EXIT)</span>
+            <strong class="mono-num">$2.849* NET</strong>
+            <small>PURE REG 87 · SAFE ✓</small>
+          </div>
+        </div>
+        <div class="pt-e15-actions">
+          <button type="button" class="pt-btn pt-btn-loves-escape" id="btn-pt-drive-loves">🚗 Drive Across to Love's #286</button>
+          <button type="button" class="pt-btn pt-btn-ghost" id="btn-pt-e15-close">Step Back</button>
+        </div>
+      </div>
+      <div class="pt-hazard-stripe" aria-hidden="true"></div>
+    </div>
+
+    <!-- COMMERCIAL PAY & PUMP 4-STEP TERMINAL BODY -->
+    <div id="pt-normal-flow" class="pt-body">
+      <!-- STEP 1: F-150 FUEL CAP STATUS -->
+      <div class="pt-step" id="pt-step-1">
+        <div class="pt-step-left">
+          <span class="pt-step-num mono-num">1</span>
+          <div class="pt-step-info">
+            <div class="pt-step-label">F-150 Fuel Door</div>
+            <div class="pt-cap-status mono-num" id="pt-cap-status">
+              <span class="pt-status-dot" aria-hidden="true"></span>
+              <span id="pt-cap-status-text">CLOSED</span>
+            </div>
+          </div>
+        </div>
+        <button type="button" class="pt-btn pt-btn-cap" id="btn-pt-fuel-cap">🔓 Open Fuel Cap</button>
+      </div>
+
+      <!-- STEP 2: REWARDS & PAYMENT -->
+      <div class="pt-step pt-step-col" id="pt-step-2">
+        <div class="pt-step-head">
+          <div class="pt-step-title-row">
+            <span class="pt-step-num mono-num">2</span>
+            <span class="pt-step-label">Rewards &amp; Payment</span>
+          </div>
+          <span id="pt-pay-badge" class="pt-pay-badge mono-num">TAP TO AUTHORIZE</span>
+        </div>
+
+        <!-- Costco Rewards & Payment Buttons -->
+        <div id="pt-rewards-costco" class="pt-pay-grid" hidden>
+          <button type="button" class="pt-pay-btn" id="btn-pt-costco-card">
+            <span class="pt-pay-ic" aria-hidden="true">💳</span>
+            <span class="pt-pay-copy">
+              <strong>Scan Gold Star Membership</strong>
+              <small id="pt-costco-card-sub">Required for Costco Gas</small>
+            </span>
+          </button>
+          <button type="button" class="pt-pay-btn" id="btn-pt-paypal-costco">
+            <span class="pt-pay-ic" aria-hidden="true">💳</span>
+            <span class="pt-pay-copy">
+              <strong>Tap PayPal Debit (5% Cashback)</strong>
+              <small id="pt-paypal-costco-sub">PIN Debit · Instant 5% back</small>
+            </span>
+          </button>
+        </div>
+
+        <!-- Love's Rewards & Payment Buttons -->
+        <div id="pt-rewards-loves" class="pt-pay-grid">
+          <button type="button" class="pt-pay-btn pt-pay-loves" id="btn-pt-loves-app">
+            <span class="pt-pay-ic" aria-hidden="true">📱</span>
+            <span class="pt-pay-copy">
+              <strong>Scan Love's Connect App (-10¢/gal)</strong>
+              <small id="pt-loves-app-sub">Drops $3.099 → $2.999 pump!</small>
+            </span>
+          </button>
+          <button type="button" class="pt-pay-btn" id="btn-pt-paypal-loves">
+            <span class="pt-pay-ic" aria-hidden="true">💳</span>
+            <span class="pt-pay-copy">
+              <strong>Tap PayPal Debit (5% Cashback)</strong>
+              <small id="pt-paypal-loves-sub">Net $2.849/gal after 5% back</small>
+            </span>
+          </button>
+        </div>
+
+        <div class="pt-price-strip mono-num" id="pt-price-strip">
+          <span>PUMP: <strong id="pt-strip-pump">$3.099</strong></span>
+          <span class="pt-strip-sep" aria-hidden="true">·</span>
+          <span class="pt-strip-net">NET: <strong id="pt-strip-net">$3.099</strong>/gal</span>
+        </div>
+      </div>
+
+      <!-- STEP 3: SELECT 87 REGULAR & PUMP -->
+      <div class="pt-step pt-step-col" id="pt-step-3">
+        <div class="pt-step-head">
+          <div class="pt-step-title-row">
+            <span class="pt-step-num mono-num">3</span>
+            <span class="pt-step-label">Select 87 Regular &amp; Pump</span>
+          </div>
+          <span class="pt-grade-pill mono-num">87 REG · E10 MAX ✓</span>
+        </div>
+
+        <!-- Live Digital Commercial Dispenser LCD -->
+        <div class="pt-lcd" id="pt-lcd">
+          <div class="pt-lcd-grid">
+            <div class="pt-lcd-cell">
+              <span class="pt-lcd-lbl mono-num">THIS SALE</span>
+              <span id="pt-lcd-sale" class="pt-lcd-val mono-num">$00.00</span>
+            </div>
+            <div class="pt-lcd-cell">
+              <span class="pt-lcd-lbl mono-num">GALLONS</span>
+              <span id="pt-lcd-gallons" class="pt-lcd-val mono-num">00.000</span>
+            </div>
+            <div class="pt-lcd-cell pt-lcd-cell-price">
+              <span class="pt-lcd-lbl mono-num">87 REG / GAL</span>
+              <span id="pt-lcd-price" class="pt-lcd-val pt-lcd-price mono-num">$3.099</span>
+            </div>
+          </div>
+          <div class="pt-lcd-tank">
+            <div class="pt-lcd-tank-track">
+              <div id="pt-lcd-tank-fill" class="pt-lcd-tank-fill" style="width: 7%"></div>
+            </div>
+            <div class="pt-lcd-tank-meta mono-num">
+              <span id="pt-lcd-tank-text">TANK: 2.5 / 36.0 GAL</span>
+              <span id="pt-lcd-status">READY</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="pt-pump-controls" id="pt-pump-controls">
+          <button type="button" class="pt-btn pt-btn-hold" id="btn-pt-hold-pump">
+            <span class="pt-hold-ic" aria-hidden="true">⛽</span>
+            <span id="pt-hold-label">Hold to Pump 87 Regular</span>
+          </button>
+          <div class="pt-quick-row">
+            <button type="button" class="pt-btn pt-btn-quick" id="btn-pt-fill-splash">⚡ Fill Target Splash</button>
+            <button type="button" class="pt-btn pt-btn-quick is-full" id="btn-pt-fill-full">🔋 Fill Tank Full (36g)</button>
+          </div>
+          <div class="pt-active-row" id="pt-active-row" hidden>
+            <button type="button" class="pt-btn pt-btn-stop" id="btn-pt-stop-pump" hidden>⏹ Stop Pumping</button>
+            <button type="button" class="pt-btn pt-btn-receipt" id="btn-pt-print-receipt" hidden>🧾 Finish &amp; Print Receipt</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- STEP 4: DIGITAL RECEIPT & DONE -->
+      <div class="pt-step pt-step-col pt-receipt-wrap" id="pt-step-4" hidden>
+        <div class="pt-step-head">
+          <div class="pt-step-title-row">
+            <span class="pt-step-num is-done mono-num">4</span>
+            <span class="pt-step-label">Digital Receipt</span>
+          </div>
+          <span class="pt-receipt-ok mono-num">APPROVED ✓</span>
+        </div>
+
+        <div class="pt-receipt-paper mono-num">
+          <div class="pt-rec-head">
+            <strong id="pt-rec-station">LOVE'S #286 QUARTZSITE</strong>
+            <span id="pt-rec-meta">PUMP #1 · REGULAR 87 UNLEADED</span>
+          </div>
+          <div class="pt-rec-row"><span>Gallons Pumped</span><strong id="pt-rec-gallons">0.000 GAL</strong></div>
+          <div class="pt-rec-row"><span>Pump Price</span><strong id="pt-rec-unit">$2.999 / gal</strong></div>
+          <div class="pt-rec-row"><span>Pump Total</span><strong id="pt-rec-total">$0.00</strong></div>
+          <div class="pt-rec-row is-cashback"><span>PayPal 5% Cashback</span><strong id="pt-rec-cashback">-$0.00</strong></div>
+          <div class="pt-rec-divider" aria-hidden="true"></div>
+          <div class="pt-rec-row is-net"><span>NET PAID</span><strong id="pt-rec-net">$0.00</strong></div>
+          <div class="pt-rec-saved" id="pt-rec-saved">SAVED $0.00 vs LA ($5.255/gal)</div>
+        </div>
+
+        <div class="pt-done-actions">
+          <button type="button" class="pt-btn pt-btn-hangup" id="btn-pt-hangup">✅ Hang Up Nozzle &amp; Close Cap</button>
+          <button type="button" class="pt-btn pt-btn-ghost" id="btn-pt-pump-more">+ Pump More</button>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <!-- FULLSCREEN ARTWORK LIGHTBOX -->
   <div id="lightbox" class="lightbox" role="dialog" aria-modal="true" aria-label="Fullscreen artwork viewer" hidden>

@@ -250,6 +250,57 @@ button, input, select {
   color: var(--sand-soft);
 }
 
+/* Graceful WebGL Context-Lost Recovery Toast */
+.webgl-recovery-toast {
+  position: fixed;
+  top: calc(16px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 150;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 14px;
+  border-radius: 14px;
+  background: rgba(28, 15, 13, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1.5px solid rgba(229, 154, 60, 0.78);
+  box-shadow: var(--shadow-card);
+  color: #FFF4E2;
+  font-size: 12px;
+  font-weight: 600;
+  max-width: calc(100vw - 24px);
+}
+
+.webgl-rec-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 10px rgba(229, 154, 60, 0.9);
+  flex-shrink: 0;
+  animation: pulse-fuel 1.1s ease-in-out infinite;
+}
+
+.webgl-rec-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 224, 173, 0.55);
+  background: var(--terra);
+  color: #FFFFFF;
+  font-family: var(--display);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.webgl-rec-btn:hover {
+  background: var(--terra-bright);
+}
+
 /* ==========================================================================
    TOP-LEFT: GTA-6 COMPACT MODE SWITCHER + SUBTLE UTILITIES & RADIO TUNER
    ========================================================================== */
@@ -524,6 +575,13 @@ button, input, select {
   background: rgba(229, 154, 60, 0.28);
   border-color: rgba(242, 184, 96, 0.76);
   color: #FFF6E4;
+}
+
+.util-pointer-lock.is-active {
+  background: rgba(46, 139, 110, 0.34);
+  border-color: rgba(114, 240, 198, 0.78);
+  color: #EEFFF8;
+  box-shadow: 0 0 14px rgba(46, 168, 128, 0.30);
 }
 
 .util-icon {
@@ -1044,6 +1102,15 @@ body.real3d-mode .drive-prompt {
   color: #FFF0D6;
 }
 
+body.pump-terminal-open .status-toast {
+  top: auto;
+  bottom: calc(20px + var(--safe-bottom));
+  left: calc(20px + var(--safe-left));
+  right: auto;
+  transform: none;
+  z-index: 80;
+}
+
 .drive-prompt {
   position: fixed;
   top: calc(104px + var(--safe-top));
@@ -1123,6 +1190,78 @@ body.graphics-open .drive-prompt {
   background: var(--ice);
   box-shadow: 0 0 9px rgba(103, 232, 226, 0.9);
   flex-shrink: 0;
+}
+
+/* Subtle Pointer-Lock Center Reticle Dot & Bottom-Center Hint (ONLY when Pointer Lock is active) */
+.pointer-lock-reticle {
+  position: fixed;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 0 0 1.5px rgba(14, 12, 11, 0.65), 0 0 8px rgba(103, 232, 226, 0.55);
+  pointer-events: none;
+  z-index: 31;
+}
+
+.pointer-lock-pill {
+  position: fixed;
+  left: 50%;
+  bottom: calc(16px + var(--safe-bottom));
+  transform: translateX(-50%);
+  z-index: 36;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: var(--r-pill);
+  background: rgba(12, 15, 14, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid rgba(114, 240, 198, 0.44);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42);
+  color: #E2FFF5;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  max-width: min(420px, calc(100vw - 440px));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pl-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #5CE6BA;
+  box-shadow: 0 0 8px rgba(92, 230, 186, 0.9);
+  flex-shrink: 0;
+}
+
+body.real3d-mode .pointer-lock-pill {
+  bottom: calc(46px + var(--safe-bottom));
+}
+
+body.in-cab-view .pointer-lock-pill {
+  bottom: calc(58px + var(--safe-bottom));
+}
+
+body.real3d-mode.in-cab-view .pointer-lock-pill {
+  bottom: calc(90px + var(--safe-bottom));
+}
+
+body.has-walk-interact .pointer-lock-pill,
+body.has-pump-hud .pointer-lock-pill {
+  bottom: calc(82px + var(--safe-bottom));
+}
+
+body.has-pitstop-toast .pointer-lock-pill {
+  bottom: calc(98px + var(--safe-bottom));
 }
 
 /* ==========================================================================
@@ -1234,10 +1373,10 @@ body.graphics-open .drive-prompt {
   z-index: 33;
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 11px 14px 10px;
-  min-width: 268px;
-  max-width: min(332px, calc(100vw - 220px));
+  gap: 6px;
+  padding: 10px 14px 9px;
+  min-width: 276px;
+  max-width: min(352px, calc(100vw - 220px));
   border-radius: 18px;
   background: var(--glass-bg);
   backdrop-filter: blur(20px);
@@ -1385,12 +1524,95 @@ body.graphics-open .drive-prompt {
   50% { opacity: 0.52; }
 }
 
+/* Crisp Caltrans / Interstate Highway Shield Row inside Telemetry */
+.br-hwy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(245, 228, 198, 0.12);
+  min-width: 0;
+}
+
+.hwy-shield {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+/* Interstate Shield: Red Top Crown + Royal Blue Body (I-5 N, I-210 E, I-10 E) */
+.hwy-shield[data-shield-type="interstate"] {
+  background: linear-gradient(180deg, #C82333 0%, #C82333 27%, #FFFFFF 27%, #FFFFFF 34%, #003F87 34%, #003F87 100%);
+  color: #FFFFFF;
+  padding: 4px 8px 0;
+  border-radius: 5px 5px 9px 9px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+/* Caltrans California State Route Shield: Forest Green Spade (SR-134 E) */
+.hwy-shield[data-shield-type="ca-sr"] {
+  background: linear-gradient(180deg, #00754A 0%, #005B3A 100%);
+  color: #FFFFFF;
+  border-color: rgba(255, 255, 255, 0.90);
+  border-radius: 9px 9px 7px 7px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+/* US Highway Shield: Classic White Plate w/ Crisp Charcoal Border (US-101 E, US-60 E) */
+.hwy-shield[data-shield-type="us"] {
+  background: linear-gradient(180deg, #FFFFFF 0%, #EDEAE2 100%);
+  color: #161514;
+  border-color: #2B2926;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14), 0 2px 6px rgba(0, 0, 0, 0.36);
+  border-radius: 6px 6px 8px 8px;
+}
+
+/* LA Ventura Blvd Street Blade (VENTURA BLVD) */
+.hwy-shield[data-shield-type="blvd"] {
+  background: #006646;
+  color: #F4FFF9;
+  border-color: rgba(236, 255, 246, 0.78);
+  border-radius: 5px;
+}
+
+/* Downtown Phoenix Urban Badge (DOWNTOWN PHX) */
+.hwy-shield[data-shield-type="phx"] {
+  background: linear-gradient(135deg, #B53D22 0%, #7C2B1B 100%);
+  color: #FFF7EE;
+  border-color: rgba(242, 184, 96, 0.80);
+  border-radius: 6px;
+}
+
+.br-next-exit {
+  font-size: 10px;
+  font-weight: 600;
+  color: #FFE4B3;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1;
+}
+
 .br-road-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding-top: 6px;
-  border-top: 1px solid rgba(245, 228, 198, 0.12);
+  padding-top: 5px;
+  border-top: 1px solid rgba(245, 228, 198, 0.09);
   font-size: 11px;
   color: var(--sand-soft);
   white-space: nowrap;
@@ -3044,6 +3266,810 @@ body.real3d-mode.in-cab-view .pitstop-toast {
 }
 
 /* ==========================================================================
+   INTERACTIVE GTA PAY-AT-PUMP COMMERCIAL FUEL DISPENSER TERMINAL
+   ========================================================================== */
+
+.pump-terminal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 68;
+  background: rgba(8, 7, 6, 0.34);
+}
+
+.pump-terminal {
+  --pt-accent: #FFCD00;
+  --pt-accent-2: #C8102E;
+  --pt-head-bg: linear-gradient(135deg, #2A1610 0%, #191311 100%);
+  --pt-border: rgba(255, 205, 0, 0.56);
+  position: fixed;
+  top: 50%;
+  right: calc(20px + var(--safe-right));
+  transform: translateY(-50%);
+  z-index: 72;
+  width: min(444px, calc(100vw - 28px));
+  max-height: calc(100dvh - 36px - var(--safe-top) - var(--safe-bottom));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 20px;
+  background: rgba(15, 16, 18, 0.96);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 2px solid var(--pt-border);
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.06);
+  color: #FAF6EE;
+  animation: pt-slide-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes pt-slide-in {
+  from { opacity: 0; transform: translateY(-48%) scale(0.97); }
+  to { opacity: 1; transform: translateY(-50%) scale(1); }
+}
+
+/* Brand Theme: COSTCO GASOLINE (Costco Blue + Crimson Red) */
+.pump-terminal[data-brand="costco"] {
+  --pt-accent: #0072CE;
+  --pt-accent-2: #E31837;
+  --pt-head-bg: linear-gradient(135deg, #003A70 0%, #091B34 62%, #470B17 100%);
+  --pt-border: rgba(52, 152, 235, 0.74);
+}
+
+/* Brand Theme: LOVE'S TRAVEL STOP (Golden Yellow + Crimson) */
+.pump-terminal[data-brand="loves"] {
+  --pt-accent: #FFCD00;
+  --pt-accent-2: #C8102E;
+  --pt-head-bg: linear-gradient(135deg, #4B1018 0%, #24120F 58%, #3A2C06 100%);
+  --pt-border: rgba(255, 205, 0, 0.74);
+}
+
+/* Brand Theme: PILOT #328 [E15] RED HAZARD LOCKOUT */
+.pump-terminal[data-brand="pilot"] {
+  --pt-accent: #FF3B30;
+  --pt-accent-2: #9E0B0F;
+  --pt-head-bg: linear-gradient(135deg, #5A080C 0%, #260608 100%);
+  --pt-border: rgba(255, 69, 58, 0.92);
+  box-shadow: 0 26px 70px rgba(0, 0, 0, 0.76), 0 0 34px rgba(255, 59, 48, 0.32);
+}
+
+.pt-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 15px 12px;
+  background: var(--pt-head-bg);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+.pt-brand-block {
+  min-width: 0;
+  flex: 1;
+}
+
+.pt-brand-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.pt-brand-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: var(--pt-accent);
+  color: #12100E;
+}
+
+.pump-terminal[data-brand="costco"] .pt-brand-badge,
+.pump-terminal[data-brand="pilot"] .pt-brand-badge {
+  color: #FFFFFF;
+}
+
+.pt-pump-bay {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(255, 255, 255, 0.80);
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+
+.pt-station-name {
+  font-family: var(--display);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: #FFFFFF;
+}
+
+.pt-station-addr {
+  font-size: 11px;
+  color: rgba(240, 232, 222, 0.78);
+  margin-top: 2px;
+}
+
+.pt-head-right {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.pt-tank-chip {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.40);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: #FFE4B3;
+  white-space: nowrap;
+}
+
+.pt-close-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(0, 0, 0, 0.34);
+  color: #FAF6EE;
+  font-size: 13px;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+}
+
+.pt-close-btn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+/* Pilot [E15] Hazard Lockout Screen */
+.pt-e15-lockout {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.pt-hazard-stripe {
+  height: 10px;
+  flex-shrink: 0;
+  background: repeating-linear-gradient(
+    -45deg,
+    #FF3B30,
+    #FF3B30 12px,
+    #141110 12px,
+    #141110 24px
+  );
+}
+
+.pt-e15-body {
+  padding: 18px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pt-e15-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  color: #FF8E88;
+}
+
+.pt-e15-title {
+  font-family: var(--display);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.18;
+  color: #FFFFFF;
+}
+
+.pt-e15-desc {
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: #F2D8D6;
+}
+
+.pt-e15-compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+
+.pt-e15-col {
+  padding: 10px 11px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pt-e15-col span {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  opacity: 0.85;
+}
+
+.pt-e15-col strong {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.pt-e15-col small {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.pt-e15-col.is-bad {
+  background: rgba(201, 59, 59, 0.22);
+  border: 1px solid rgba(255, 92, 84, 0.62);
+  color: #FFD4D2;
+}
+
+.pt-e15-col.is-good {
+  background: rgba(46, 139, 110, 0.22);
+  border: 1px solid rgba(102, 232, 184, 0.62);
+  color: #DDFCF0;
+}
+
+.pt-e15-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.pt-btn-loves-escape {
+  background: linear-gradient(135deg, #FFCD00 0%, #F2A800 100%);
+  color: #1A1206;
+  border: 1px solid #FFE878;
+  box-shadow: 0 8px 22px rgba(255, 205, 0, 0.30);
+}
+
+.pt-btn-loves-escape:hover {
+  filter: brightness(1.06);
+}
+
+/* Normal Commercial Pay-at-Pump Body */
+.pt-body {
+  padding: 12px 14px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.pt-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+}
+
+.pt-step.is-complete {
+  border-color: rgba(102, 232, 184, 0.45);
+  background: rgba(46, 139, 110, 0.10);
+}
+
+.pt-step-col {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 9px;
+}
+
+.pt-step-left,
+.pt-step-title-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.pt-step-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pt-step-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+  font-size: 11px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.pt-step.is-complete .pt-step-num,
+.pt-step-num.is-done {
+  background: var(--pine);
+  border-color: #90F5D4;
+  color: #FFFFFF;
+}
+
+.pt-step-label {
+  font-family: var(--display);
+  font-size: 13px;
+  font-weight: 700;
+  color: #FFFFFF;
+}
+
+.pt-cap-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--amber);
+  margin-top: 1px;
+}
+
+.pt-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 7px rgba(229, 154, 60, 0.85);
+}
+
+.pt-cap-status.is-open {
+  color: #7EEBC6;
+}
+
+.pt-cap-status.is-open .pt-status-dot {
+  background: #5CE6BA;
+  box-shadow: 0 0 8px rgba(92, 230, 186, 0.9);
+}
+
+.pt-pay-badge,
+.pt-grade-pill,
+.pt-receipt-ok {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: var(--sand-soft);
+  white-space: nowrap;
+}
+
+.pt-pay-badge.is-auth,
+.pt-receipt-ok {
+  background: rgba(46, 139, 110, 0.28);
+  border-color: rgba(114, 240, 198, 0.65);
+  color: #B4FCE2;
+}
+
+.pt-grade-pill {
+  background: rgba(255, 205, 0, 0.18);
+  border-color: rgba(255, 205, 0, 0.56);
+  color: #FFE98A;
+}
+
+.pt-pay-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.pt-pay-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 11px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: #FFFFFF;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+
+.pt-pay-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.34);
+}
+
+.pt-pay-btn:active {
+  transform: scale(0.985);
+}
+
+.pt-pay-btn.is-selected {
+  background: rgba(46, 139, 110, 0.24);
+  border-color: rgba(114, 240, 198, 0.78);
+  box-shadow: inset 0 0 0 1px rgba(140, 248, 214, 0.20);
+}
+
+.pt-pay-loves.is-selected {
+  background: rgba(255, 205, 0, 0.18);
+  border-color: rgba(255, 214, 51, 0.84);
+}
+
+.pt-pay-ic {
+  font-size: 16px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.pt-pay-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.pt-pay-copy strong {
+  font-family: var(--display);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #FFFFFF;
+  line-height: 1.2;
+}
+
+.pt-pay-copy small {
+  font-size: 10.8px;
+  color: var(--sand-soft);
+  line-height: 1.25;
+}
+
+.pt-pay-btn.is-selected .pt-pay-copy small {
+  color: #B4FCE2;
+}
+
+.pt-pay-loves.is-selected .pt-pay-copy small {
+  color: #FFF0A6;
+}
+
+.pt-price-strip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.38);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  font-size: 11px;
+  color: var(--sand-soft);
+}
+
+.pt-price-strip strong {
+  color: #FFFFFF;
+}
+
+.pt-price-strip s {
+  color: var(--sand-mute);
+  margin-right: 4px;
+}
+
+.pt-strip-net strong {
+  color: #7EEBC6;
+}
+
+/* Commercial Dispenser LED LCD Screen */
+.pt-lcd {
+  padding: 11px 12px 10px;
+  border-radius: 12px;
+  background: linear-gradient(180deg, #070C0A 0%, #0B1410 100%);
+  border: 1.5px solid rgba(114, 240, 198, 0.36);
+  box-shadow: inset 0 2px 14px rgba(0, 0, 0, 0.78);
+}
+
+.pt-lcd.is-pumping {
+  border-color: rgba(114, 240, 198, 0.85);
+  box-shadow: inset 0 2px 14px rgba(0, 0, 0, 0.78), 0 0 22px rgba(46, 168, 128, 0.26);
+}
+
+.pt-lcd-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 0.92fr;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.pt-lcd-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(114, 240, 198, 0.14);
+}
+
+.pt-lcd-lbl {
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: #7EDDC0;
+}
+
+.pt-lcd-val {
+  font-size: 19px;
+  font-weight: 700;
+  color: #EFFFF8;
+  line-height: 1.08;
+  text-shadow: 0 0 10px rgba(92, 230, 186, 0.42);
+}
+
+.pt-lcd-price {
+  font-size: 16px;
+  color: #FFE48A;
+  text-shadow: 0 0 10px rgba(255, 205, 0, 0.36);
+}
+
+.pt-lcd-tank {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pt-lcd-tank-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.pt-lcd-tank-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: linear-gradient(90deg, #2E8B6E, #5CE6BA);
+  transition: width 0.14s linear;
+}
+
+.pt-lcd-tank-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  font-weight: 700;
+  color: #9BC5B8;
+}
+
+/* Tactile Dispenser Buttons */
+.pt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 38px;
+  padding: 0 13px;
+  border-radius: 11px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
+  font-family: var(--display);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, border-color 0.14s ease, transform 0.08s ease;
+}
+
+.pt-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.pt-btn:active {
+  transform: scale(0.98);
+}
+
+.pt-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pt-btn-cap {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 12px;
+  background: rgba(229, 154, 60, 0.22);
+  border-color: rgba(242, 184, 96, 0.65);
+  color: #FFF3DA;
+  flex-shrink: 0;
+}
+
+.pt-btn-cap.is-open {
+  background: rgba(46, 139, 110, 0.28);
+  border-color: rgba(114, 240, 198, 0.72);
+  color: #D9FFF0;
+}
+
+.pt-pump-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.pt-btn-hold {
+  height: 44px;
+  width: 100%;
+  font-size: 13.5px;
+  background: linear-gradient(135deg, #279974 0%, #1F7A5D 100%);
+  border-color: rgba(132, 248, 210, 0.74);
+  color: #FFFFFF;
+  box-shadow: 0 8px 20px rgba(33, 122, 94, 0.36);
+  touch-action: none;
+}
+
+.pt-btn-hold.is-holding {
+  background: linear-gradient(135deg, #34B88C 0%, #248F6B 100%);
+  transform: scale(0.985);
+  box-shadow: 0 0 24px rgba(92, 230, 186, 0.52);
+}
+
+.pt-quick-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+
+.pt-btn-quick {
+  height: 36px;
+  font-size: 11.8px;
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.20);
+}
+
+.pt-btn-quick.is-full {
+  background: rgba(212, 77, 46, 0.26);
+  border-color: rgba(229, 94, 62, 0.68);
+  color: #FFF4EE;
+}
+
+.pt-btn-quick.is-full:hover {
+  background: rgba(212, 77, 46, 0.42);
+}
+
+.pt-active-row {
+  display: flex;
+  gap: 7px;
+}
+
+.pt-btn-stop {
+  flex: 1;
+  background: var(--crimson);
+  border-color: #FF8E88;
+  color: #FFFFFF;
+}
+
+.pt-btn-receipt {
+  flex: 1;
+  background: rgba(229, 154, 60, 0.28);
+  border-color: rgba(242, 184, 96, 0.80);
+  color: #FFF6E2;
+}
+
+/* Step 4 Digital Thermal Receipt */
+.pt-receipt-wrap {
+  background: rgba(250, 245, 235, 0.06);
+  border-color: rgba(114, 240, 198, 0.48);
+}
+
+.pt-receipt-paper {
+  padding: 12px 13px;
+  border-radius: 11px;
+  background: #FAF5EB;
+  color: #1E1A16;
+  border: 1px dashed #B9AA92;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11.2px;
+}
+
+.pt-rec-head {
+  display: flex;
+  flex-direction: column;
+  text-align: center;
+  padding-bottom: 7px;
+  margin-bottom: 2px;
+  border-bottom: 1px dashed #C7B9A2;
+}
+
+.pt-rec-head strong {
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+  color: #14110F;
+}
+
+.pt-rec-head span {
+  font-size: 9.8px;
+  color: #6B5F52;
+}
+
+.pt-rec-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.pt-rec-row span {
+  color: #544B42;
+}
+
+.pt-rec-row strong {
+  color: #1A1612;
+}
+
+.pt-rec-row.is-cashback strong {
+  color: #196D52;
+}
+
+.pt-rec-divider {
+  height: 1px;
+  border-top: 1.5px dashed #A8987F;
+  margin: 3px 0;
+}
+
+.pt-rec-row.is-net {
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.pt-rec-saved {
+  margin-top: 4px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: #E4F5EE;
+  border: 1px solid #8CD5BC;
+  color: #125842;
+  text-align: center;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.pt-done-actions {
+  display: flex;
+  gap: 7px;
+}
+
+.pt-btn-hangup {
+  flex: 1;
+  height: 42px;
+  background: var(--pine);
+  border-color: #90F5D4;
+  color: #FFFFFF;
+  box-shadow: 0 8px 20px rgba(33, 122, 94, 0.36);
+}
+
+.pt-btn-hangup:hover {
+  background: #339F7D;
+}
+
+.pt-btn-ghost {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: var(--sand-soft);
+}
+
+/* ==========================================================================
    RESPONSIVE BREAKPOINTS (Tablet <= 900px & iPhone 390px)
    ========================================================================== */
 
@@ -3076,6 +4102,21 @@ body.real3d-mode.in-cab-view .pitstop-toast {
 }
 
 @media (max-width: 960px) {
+  .pump-terminal {
+    top: auto;
+    right: 50%;
+    bottom: calc(10px + var(--safe-bottom));
+    transform: translateX(50%);
+    width: min(444px, calc(100vw - 16px));
+    max-height: calc(100dvh - 20px - var(--safe-top) - var(--safe-bottom));
+    animation: pt-sheet-in 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  @keyframes pt-sheet-in {
+    from { opacity: 0; transform: translate(50%, 16px); }
+    to { opacity: 1; transform: translate(50%, 0); }
+  }
+
   .location-banner {
     top: calc(100px + var(--safe-top));
   }
@@ -3209,6 +4250,7 @@ body.real3d-mode.in-cab-view .pitstop-toast {
   }
 
   .util-icon { width: 29px; padding: 0; }
+  .util-pointer-lock { display: none !important; }
   .radio-tuner { height: 29px; }
 
   .graphics-popover {
@@ -3300,6 +4342,15 @@ body.real3d-mode.in-cab-view .pitstop-toast {
     pointer-events: none;
   }
 
+  body.pump-terminal-open .status-toast {
+    top: calc(10px + var(--safe-top));
+    bottom: auto;
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    z-index: 80;
+  }
+
   #pane-plan .lc-day-tab {
     flex: 0 0 auto;
     min-width: 82px;
@@ -3338,8 +4389,20 @@ body.real3d-mode.in-cab-view .pitstop-toast {
   .br-fuel-block { min-width: 82px; padding: 4px 7px; }
   .br-fuel-lbl { font-size: 8.5px; }
   .br-fuel-val { font-size: 9.2px; }
+  .br-hwy-row { padding-top: 4px; gap: 5px; }
+  .hwy-shield { height: 19px; padding: 0 6px; font-size: 8.8px; }
+  .hwy-shield[data-shield-type="interstate"] { padding: 3px 6px 0; }
+  .br-next-exit { font-size: 8.8px; }
   .br-road-row { font-size: 9.8px; padding-top: 4px; gap: 4px; }
   .br-mile { font-size: 9.2px; }
+
+  .pt-header { padding: 11px 12px 10px; }
+  .pt-station-name { font-size: 16px; }
+  .pt-body { padding: 10px 11px 12px; gap: 8px; }
+  .pt-lcd-val { font-size: 16px; }
+  .pt-lcd-price { font-size: 14px; }
+  .pt-quick-row { grid-template-columns: 1fr; }
+  .pt-done-actions { flex-direction: column; }
 
   .touch-pad {
     left: 10px;

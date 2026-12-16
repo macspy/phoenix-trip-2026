@@ -289,6 +289,92 @@ const VALID_MODES = new Set(['cruise', 'drive', 'walk', 'orbit', 'overview']);
 const VALID_VIEWS = new Set(['chase', 'cab', 'hood', 'orbit', 'bird', 'walk', 'engine']);
 const CAMERA_CYCLE_ORDER = ['chase', 'cab', 'hood', 'orbit', 'bird'];
 
+// True GTA V chase free-orbit clamps & auto-recenter timing
+const CHASE_PITCH_MIN = -0.18;
+const CHASE_PITCH_MAX = 0.62;
+const CHASE_RECENTER_DELAY = 2.4;
+const PAYPAL_CASHBACK_RATE = 0.05;
+const LOVES_APP_DISCOUNT = 0.1;
+
+// Canonical metadata for all 5 interactive highway gas stations (Pay & Pump Terminal)
+const STATION_TERMINAL_CATALOG = Object.freeze({
+  burbank: Object.freeze({
+    stationId: 'burbank',
+    stationName: 'Costco #677 Burbank',
+    brand: 'costco',
+    regularPrice: 4.839,
+    lovesDiscountedPrice: null,
+    isE15Trap: false,
+    mile: 7.5,
+    defaultSplash: 11.0,
+  }),
+  palmdesert: Object.freeze({
+    stationId: 'palmdesert',
+    stationName: 'Costco #441 Palm Desert',
+    brand: 'costco',
+    regularPrice: 4.159,
+    lovesDiscountedPrice: null,
+    isE15Trap: false,
+    mile: 128.8,
+    defaultSplash: 9.2,
+  }),
+  coachella: Object.freeze({
+    stationId: 'coachella',
+    stationName: "Love's #207 Coachella",
+    brand: 'loves',
+    regularPrice: 4.299,
+    lovesDiscountedPrice: 4.199,
+    isE15Trap: false,
+    mile: 142.9,
+    defaultSplash: 8.6,
+  }),
+  quartzsite: Object.freeze({
+    stationId: 'quartzsite',
+    stationName: "Love's #286 Quartzsite (Exit 17)",
+    brand: 'loves',
+    regularPrice: 3.099,
+    lovesDiscountedPrice: 2.999,
+    isE15Trap: false,
+    mile: 257.2,
+    defaultSplash: 32.0,
+  }),
+  pilot_e15: Object.freeze({
+    stationId: 'pilot_e15',
+    stationName: 'Pilot #328 Quartzsite [E15]',
+    brand: 'pilot',
+    regularPrice: 3.099,
+    lovesDiscountedPrice: null,
+    isE15Trap: true,
+    mile: 257.2,
+    defaultSplash: 0,
+  }),
+});
+
+const STATION_ID_ALIASES = Object.freeze({
+  burbank: 'burbank',
+  costco_677: 'burbank',
+  costco677: 'burbank',
+  costco_burbank: 'burbank',
+  palmdesert: 'palmdesert',
+  palm_desert: 'palmdesert',
+  'palm-desert': 'palmdesert',
+  costco_441: 'palmdesert',
+  costco441: 'palmdesert',
+  coachella: 'coachella',
+  loves_207: 'coachella',
+  loves207: 'coachella',
+  loves_coachella: 'coachella',
+  quartzsite: 'quartzsite',
+  loves_286: 'quartzsite',
+  loves286: 'quartzsite',
+  loves_quartzsite: 'quartzsite',
+  pilot_e15: 'pilot_e15',
+  pilot: 'pilot_e15',
+  pilot_328: 'pilot_e15',
+  pilot328: 'pilot_e15',
+  pilot_quartzsite: 'pilot_e15',
+});
+
 const DEFAULT_CAB_LOOK_PRESETS = {
   windshield: { yaw: 0, pitch: -0.05 },
   radio: { yaw: -0.46, pitch: -0.26 },
@@ -319,6 +405,108 @@ function round1(v) {
 
 function round2(v) {
   return Math.round(v * 100) / 100;
+}
+
+function round3(v) {
+  return Math.round(v * 1000) / 1000;
+}
+
+function normalizeStationKey(rawId) {
+  if (!rawId) return null;
+  const key = String(rawId).trim().toLowerCase().replace(/\s+/g, '_');
+  if (STATION_ID_ALIASES[key]) return STATION_ID_ALIASES[key];
+  if (key.includes('pilot') || key.includes('e15')) return 'pilot_e15';
+  if (key.includes('quartzsite') || key.includes('286')) return 'quartzsite';
+  if (key.includes('coachella') || key.includes('207')) return 'coachella';
+  if (key.includes('palm') || key.includes('441')) return 'palmdesert';
+  if (key.includes('burbank') || key.includes('677')) return 'burbank';
+  return null;
+}
+
+function getFallbackHighwayInfo(mile) {
+  const m = Number.isFinite(mile) ? mile : 0;
+  if (m < 5.8) {
+    return {
+      shield: 'VENTURA BLVD',
+      name: 'Ventura Blvd · Studio City',
+      nextExit: 'US-101 E / SR-134 E On-Ramp (Mi 5.8)',
+    };
+  }
+  if (m < 7.0) {
+    return {
+      shield: 'US-101 E',
+      name: 'Ventura Fwy · Studio City → Burbank',
+      nextExit: 'I-5 N Exit 146B · Costco #677 (Mi 7.5)',
+    };
+  }
+  if (m < 18.0) {
+    return {
+      shield: 'I-5 N',
+      name: 'Golden State Fwy · Burbank',
+      nextExit: 'SR-134 E → I-210 E Pasadena (Mi 18.0)',
+    };
+  }
+  if (m < 42.0) {
+    return {
+      shield: 'SR-134 E',
+      name: 'Ventura Fwy · Glendale → Pasadena',
+      nextExit: 'I-210 E Foothill Fwy (Mi 42.0)',
+    };
+  }
+  if (m < 68.0) {
+    return {
+      shield: 'I-210 E',
+      name: 'Foothill Fwy · Inland Empire',
+      nextExit: 'I-10 E Redlands / Palm Springs (Mi 68.0)',
+    };
+  }
+  if (m < 126.5) {
+    return {
+      shield: 'I-10 E',
+      name: 'San Bernardino Fwy · San Gorgonio Pass',
+      nextExit: 'Exit 131 Monterey Ave · Costco #441 (Mi 128.8)',
+    };
+  }
+  if (m < 141.0) {
+    return {
+      shield: 'I-10 E',
+      name: 'I-10 East · Coachella Valley',
+      nextExit: "Exit 146 Dillon Rd · Love's #207 (Mi 142.9)",
+    };
+  }
+  if (m < 239.5) {
+    return {
+      shield: 'I-10 E',
+      name: 'I-10 East · Colorado Desert',
+      nextExit: 'Colorado River Bridge · Arizona Line (Mi 240.6)',
+    };
+  }
+  if (m < 272.0) {
+    return {
+      shield: 'I-10 E',
+      name: 'I-10 East · Quartzsite, AZ',
+      nextExit: "Exit 17 Love's #286 · US-60 E Exit 31",
+    };
+  }
+  if (m < 382.0) {
+    return {
+      shield: 'US-60 E',
+      name: 'US-60 Scenic · Salome → Wickenburg',
+      nextExit: 'Historic Wickenburg · Loop 303 (Mi 349.8)',
+    };
+  }
+  if (m < 401.0) {
+    return {
+      shield: 'I-10 E',
+      name: 'I-10 East · Phoenix Metro',
+      nextExit: 'Exit 145A 7th St · Central Station (Mi 401.0)',
+    };
+  }
+  return {
+    shield: 'DOWNTOWN PHX',
+    name: 'Downtown Phoenix · Central Station & PCC',
+    nextExit: 'Central Station 8\'2" · PCC North · Sonesta',
+  };
 }
 
 function easeInOutCubic(t) {
@@ -963,6 +1151,30 @@ function createDesertAudioEngine() {
     } catch {}
   }
 
+  function playFuelDoorLatch(opening = true) {
+    if (!initialized || !enabled || !ctx || ctx.state !== 'running') return;
+    try {
+      const now = ctx.currentTime;
+      // Crisp mechanical spring latch click + cap twist/snap
+      const freqs = opening ? [420, 660, 290] : [310, 185];
+      freqs.forEach((f, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = idx === 0 ? 'square' : 'triangle';
+        const start = now + idx * 0.042;
+        osc.frequency.setValueAtTime(f, start);
+        osc.frequency.exponentialRampToValueAtTime(Math.max(70, f * 0.58), start + 0.038);
+        g.gain.setValueAtTime(0.0001, start);
+        g.gain.linearRampToValueAtTime(0.13, start + 0.006);
+        g.gain.exponentialRampToValueAtTime(0.0001, start + 0.044);
+        osc.connect(g);
+        g.connect(masterGain);
+        osc.start(start);
+        osc.stop(start + 0.05);
+      });
+    } catch {}
+  }
+
   function setSuspended(suspend) {
     if (!ctx) return;
     if (suspend && ctx.state === 'running') {
@@ -995,6 +1207,7 @@ function createDesertAudioEngine() {
     playGateBeep,
     playWarningBeep,
     playFootstep,
+    playFuelDoorLatch,
     setSuspended,
     dispose,
   };
@@ -1072,6 +1285,9 @@ export function createDesertGame({
   onEnginePartHover,
   onEnginePartClick,
   onPumpUpdate,
+  onOpenPumpTerminal,
+  onPointerLockChange,
+  onWebGLStatus,
   onLocationChange,
 }) {
   if (!canvas) throw new Error('createDesertGame requires a valid canvas element');
@@ -1511,6 +1727,10 @@ export function createDesertGame({
   const tmpClipOrigin = new THREE.Vector3();
   const tmpClipCandidate = new THREE.Vector3();
   const tmpClipResult = new THREE.Vector3();
+  const tmpOrbitOffset = new THREE.Vector3();
+  const tmpOrbitSpherical = new THREE.Spherical();
+  const tmpCenterNdc = new THREE.Vector2(0, 0);
+  const tmpStationWorldPos = new THREE.Vector3();
   let real3dClipRatio = 1;
 
   // Zero-GC reusable state bags for AAA subsystems
@@ -1716,6 +1936,114 @@ export function createDesertGame({
   const startHorizLen = Math.hypot(startLut.fx, startLut.fz) || 1;
   const startDirX = startLut.fx / startHorizLen;
   const startDirZ = startLut.fz / startHorizLen;
+
+  // --- World Partition Distance Streaming Registry (Zero-GC per-frame visibility culling!) ---
+  const studioCitySample = sampleWorldAtMile(Math.min(3.0, totalMiles * 0.05));
+  const studioCityOriginX = studioCitySample.pos.x;
+  const studioCityOriginZ = studioCitySample.pos.z;
+  const studioCityGroup =
+    world?.studioCityGroup ||
+    world?.group?.getObjectByName?.('StudioCityCorridor') ||
+    null;
+
+  // Map each of the 5 gas station child groups to its world anchor for strict <= 360m camera culling
+  const stationPartitionChunks = [];
+  if (stations?.group) {
+    const sgMap = stations.stationGroups;
+    const anchors = Array.isArray(stations.stationAnchors) ? stations.stationAnchors : [];
+    const seenObjs = new Set();
+
+    const registerStationChunk = (id, obj, fallbackX, fallbackZ) => {
+      if (!obj || seenObjs.has(obj)) return;
+      seenObjs.add(obj);
+      const normId = normalizeStationKey(id) || id || obj.name || `station_${stationPartitionChunks.length}`;
+      const matchAnchor =
+        anchors.find((a) => a && (a.id === id || normalizeStationKey(a.id) === normId)) ||
+        stationPads.find((p) => p && (p.id === id || normalizeStationKey(p.id) === normId)) ||
+        null;
+      let cx = Number.isFinite(matchAnchor?.x) ? matchAnchor.x : fallbackX;
+      let cz = Number.isFinite(matchAnchor?.z) ? matchAnchor.z : fallbackZ;
+      if (!Number.isFinite(cx) || !Number.isFinite(cz)) {
+        obj.updateMatrixWorld(true);
+        obj.getWorldPosition(tmpStationWorldPos);
+        cx = tmpStationWorldPos.x;
+        cz = tmpStationWorldPos.z;
+      }
+      stationPartitionChunks.push({ id: normId, obj, x: cx, z: cz });
+    };
+
+    if (sgMap && typeof sgMap === 'object') {
+      if (sgMap instanceof Map) {
+        sgMap.forEach((obj, id) => registerStationChunk(id, obj, NaN, NaN));
+      } else {
+        Object.keys(sgMap).forEach((id) => registerStationChunk(id, sgMap[id], NaN, NaN));
+      }
+    }
+    if (Array.isArray(stations.group.children)) {
+      for (let i = 0; i < stations.group.children.length; i++) {
+        const child = stations.group.children[i];
+        if (!child || seenObjs.has(child)) continue;
+        const padHint = stationPads[i] || anchors[i] || null;
+        registerStationChunk(
+          child.userData?.stationId || child.name || padHint?.id || `station_${i}`,
+          child,
+          Number.isFinite(padHint?.x) ? padHint.x : child.position?.x,
+          Number.isFinite(padHint?.z) ? padHint.z : child.position?.z
+        );
+      }
+    }
+  }
+
+  let worldPartitionPhoenixVisible = true;
+  let worldPartitionAnyStationVisible = true;
+
+  function updateWorldPartitionCulling(camX, camZ) {
+    if (worldMode === 'real3d') return;
+    const cx = Number.isFinite(camX) ? camX : camera.position.x;
+    const cz = Number.isFinite(camZ) ? camZ : camera.position.z;
+
+    const distToPhoenix = Math.hypot(cx - hubOrigin.x, cz - hubOrigin.z);
+    const distToStudioCity = Math.hypot(cx - studioCityOriginX, cz - studioCityOriginZ);
+
+    // 1. Phoenix Hub Partition (> 480m hides 2,373+ Phoenix exterior & interior meshes!)
+    const showPhoenix = distToPhoenix <= 480;
+    worldPartitionPhoenixVisible = showPhoenix;
+    if (venues?.group) venues.group.visible = showPhoenix;
+    if (venueInteriors?.group) venueInteriors.group.visible = showPhoenix;
+
+    // 2. Studio City Partition (hidden when inside Phoenix < 350m OR far down desert corridor!)
+    if (studioCityGroup) {
+      studioCityGroup.visible =
+        distToPhoenix >= 350 && (state.mode === 'overview' || distToStudioCity <= 850);
+    }
+
+    // 3. Per-Station Partition (strict <= 360m from active camera, hidden in Phoenix < 350m!)
+    let anyStationVis = false;
+    if (stationPartitionChunks.length > 0) {
+      for (let i = 0; i < stationPartitionChunks.length; i++) {
+        const ch = stationPartitionChunks[i];
+        const d = Math.hypot(cx - ch.x, cz - ch.z);
+        const vis = distToPhoenix >= 350 && d <= 360;
+        ch.obj.visible = vis;
+        if (vis) anyStationVis = true;
+      }
+      if (stations?.group) stations.group.visible = anyStationVis;
+    } else if (stations?.group) {
+      anyStationVis = distToPhoenix >= 350;
+      stations.group.visible = anyStationVis;
+    }
+    worldPartitionAnyStationVisible = anyStationVis;
+
+    // 4. Engine Bay & Cab Interior strict visibility guards
+    if (engineBay?.group) {
+      engineBay.group.visible = Boolean(
+        state.hoodOpen || state.cameraView === 'engine' || engineBayHideTimer > 0
+      );
+    }
+    if (cab?.group) {
+      cab.group.visible = state.cameraView === 'cab';
+    }
+  }
 
   // Static Mini-Map Landmark Blips (Gas Stations + Phoenix Venues, with crisp GTA radar codes!)
   const RADAR_SHORT_LABELS = {
@@ -2114,6 +2442,7 @@ export function createDesertGame({
     oilChecked: false,
     lovesAppActive: false,
     hoodOpen: false,
+    fuelDoorOpen: false,
     walkX: 0,
     walkY: 0,
     walkZ: 0,
@@ -2129,6 +2458,12 @@ export function createDesertGame({
   };
 
   let chaseHeading = state.truckHeading;
+  let chaseYawOffset = 0;
+  let chasePitchOffset = 0;
+  let chaseOrbitIdleTimer = 0;
+  let pointerLocked = false;
+  let webglContextLost = false;
+  let lastDriverVisible = null;
   let preWalkView = 'chase';
   let preEngineMode = 'drive';
   let preEngineView = 'chase';
@@ -2166,6 +2501,24 @@ export function createDesertGame({
     totalMoved: 0,
   };
 
+  // Interactive Pay & Pump Terminal Session State (tracks authorization, discounts & live receipt)
+  const pumpSession = {
+    terminalOpen: false,
+    stationId: null,
+    pumpId: null,
+    pumpNum: null,
+    brand: null,
+    authorized: false,
+    useLovesApp: false,
+    useCostcoCard: false,
+    usePayPal5: true,
+    regularPrice: 3.099,
+    pumpPrice: 3.099,
+    cashbackRate: PAYPAL_CASHBACK_RATE,
+    sessionGallons: 0,
+    mode: null,
+  };
+
   // Real-time 3D Fuel Pump Animation State (drives BOTH fuel gauge AND 3D dispenser LCD/hose!)
   const fuelAnim = {
     active: false,
@@ -2174,9 +2527,15 @@ export function createDesertGame({
     fromGal: START_FUEL_GAL,
     toGal: START_FUEL_GAL,
     addGal: 0,
+    lastDeltaGal: 0,
+    sessionStartGal: 0,
     unitPrice: 3.099,
+    cashbackRate: PAYPAL_CASHBACK_RATE,
     stationId: null,
+    pumpId: null,
+    mode: 'splash',
     physicalPump: false,
+    isTerminalSession: false,
   };
 
   const refueledStopIds = new Set();
@@ -2869,10 +3228,21 @@ export function createDesertGame({
       truck.setCabMode(inCab);
     }
 
+    // Kill the driver clone: empty driver seat whenever Jake steps out on foot!
+    const wantDriverVisible = !inWalk;
+    if (wantDriverVisible !== lastDriverVisible) {
+      lastDriverVisible = wantDriverVisible;
+      if (typeof truck?.applySpec === 'function') {
+        truck.applySpec({ driverVisible: wantDriverVisible });
+      }
+    }
+
     if (engineBay?.group) {
       if (state.hoodOpen || inEngine) {
         engineBay.group.visible = true;
         engineBayHideTimer = 0;
+      } else if (engineBayHideTimer <= 0) {
+        engineBay.group.visible = false;
       }
     }
 
@@ -2899,7 +3269,8 @@ export function createDesertGame({
       if (typeof onInteractPrompt === 'function') onInteractPrompt(null);
     }
 
-    if (!inCab && !inWalk && !inEngine) {
+    const inChase = state.cameraView === 'chase' && !inWalk && !inCab && !inEngine;
+    if (!inCab && !inWalk && !inEngine && !inChase) {
       camera.up.set(0, 1, 0);
       pointerDrag.active = false;
       if (canvas?.style) canvas.style.cursor = '';
@@ -3150,6 +3521,9 @@ export function createDesertGame({
       state.walkZ + cosP * cosY * 14
     );
     camera.lookAt(tmpCurrentLook);
+    if (worldMode !== 'real3d') {
+      updateWorldPartitionCulling(camera.position.x, camera.position.z);
+    }
   }
 
   /**
@@ -3246,6 +3620,9 @@ export function createDesertGame({
 
   function snapDrivingCameraToTruck() {
     chaseHeading = state.truckHeading;
+    chaseYawOffset = 0;
+    chasePitchOffset = 0;
+    chaseOrbitIdleTimer = 0;
     const fx = Math.sin(state.truckHeading);
     const fz = Math.cos(state.truckHeading);
     const rx = -Math.cos(state.truckHeading);
@@ -3304,6 +3681,9 @@ export function createDesertGame({
       }
       tmpCurrentLook.set(tmpTruckPos.x + fx * 8.2, tmpTruckPos.y + 1.5, tmpTruckPos.z + fz * 8.2);
       camera.lookAt(tmpCurrentLook);
+    }
+    if (worldMode !== 'real3d') {
+      updateWorldPartitionCulling(camera.position.x, camera.position.z);
     }
   }
 
@@ -3394,6 +3774,12 @@ export function createDesertGame({
         controls.autoRotate = false;
       }
 
+      // Immediately hide in-cab driver figure when Jake steps out of the F-150!
+      lastDriverVisible = false;
+      if (typeof truck?.applySpec === 'function') {
+        truck.applySpec({ driverVisible: false });
+      }
+
       syncViewVisualState();
       camera.fov = 66;
       camera.updateProjectionMatrix();
@@ -3415,6 +3801,11 @@ export function createDesertGame({
     if (controls) {
       controls.enabled = false;
       controls.autoRotate = false;
+    }
+    // Restore driver in cab when stepping back into the F-150!
+    lastDriverVisible = true;
+    if (typeof truck?.applySpec === 'function') {
+      truck.applySpec({ driverVisible: true });
     }
     syncViewVisualState();
     camera.fov = state.cameraView === 'cab' ? 64 : state.cameraView === 'hood' ? 60 : 54;
@@ -3523,6 +3914,527 @@ export function createDesertGame({
     return true;
   }
 
+  // --- Articulated F-150 Fuel Door & Interactive GTA Pay-at-Pump Terminal API ---
+  function openTruckFuelDoor(open) {
+    const nextOpen = typeof open === 'boolean' ? open : !state.fuelDoorOpen;
+    const changed = state.fuelDoorOpen !== nextOpen;
+    state.fuelDoorOpen = nextOpen;
+    if (typeof truck?.setFuelDoorOpen === 'function') {
+      truck.setFuelDoorOpen(nextOpen);
+    }
+    if (changed) {
+      audio.playFuelDoorLatch(nextOpen);
+      if (state.mode === 'walk') {
+        evaluateWalkInteractables(true);
+      }
+      emitHudUpdate();
+    }
+    return state.fuelDoorOpen;
+  }
+
+  function isTruckFuelDoorOpen() {
+    if (typeof truck?.isFuelDoorOpen === 'function') {
+      return Boolean(truck.isFuelDoorOpen());
+    }
+    return Boolean(state.fuelDoorOpen);
+  }
+
+  function resolveStationMeta(stationIdHint) {
+    const norm = normalizeStationKey(stationIdHint);
+    if (norm && STATION_TERMINAL_CATALOG[norm]) {
+      return STATION_TERMINAL_CATALOG[norm];
+    }
+    // Fallback: pick closest station pad to player/truck
+    const px = state.mode === 'walk' ? state.walkX : state.truckX;
+    const pz = state.mode === 'walk' ? state.walkZ : state.truckZ;
+    let bestPad = null;
+    let bestDist = Infinity;
+    for (let i = 0; i < stationPads.length; i++) {
+      const p = stationPads[i];
+      if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
+      const d = Math.hypot(px - p.x, pz - p.z);
+      if (d < bestDist) {
+        bestDist = d;
+        bestPad = p;
+      }
+    }
+    const padKey = normalizeStationKey(bestPad?.id);
+    if (padKey && STATION_TERMINAL_CATALOG[padKey]) {
+      return STATION_TERMINAL_CATALOG[padKey];
+    }
+    return STATION_TERMINAL_CATALOG.quartzsite;
+  }
+
+  function computeTargetSplashForStation(meta) {
+    const spaceInTank = Math.max(0, state.tankCap - state.fuelGal);
+    if (!meta || meta.isE15Trap || spaceInTank <= 0.1) return 0;
+    const matchStop =
+      pitStopZones.find((z) => normalizeStationKey(z.id) === meta.stationId) ||
+      gasStops.find((g) => normalizeStationKey(g.id) === meta.stationId) ||
+      null;
+    if (matchStop) {
+      const rec = computeStopRecommendation(matchStop, state.mile, state.fuelGal, true);
+      if (rec && Number.isFinite(rec.gallons) && rec.gallons > 0) {
+        return round1(Math.min(spaceInTank, rec.gallons));
+      }
+    }
+    if (meta.stationId === 'quartzsite') return round1(spaceInTank);
+    return round1(clamp(meta.defaultSplash || 10.0, 1.0, spaceInTank));
+  }
+
+  function buildPumpReceipt(gallons, pumpPrice, cashbackRate = PAYPAL_CASHBACK_RATE) {
+    const g = Math.max(0, round3(Number(gallons) || 0));
+    const unit = Number.isFinite(pumpPrice) ? round3(pumpPrice) : 3.099;
+    const cbRate = clamp(Number(cashbackRate) || 0, 0, 0.25);
+    const pumpTotal = round2(g * unit);
+    const cashback5 = round2(pumpTotal * cbRate);
+    const netTotal = round2(Math.max(0, pumpTotal - cashback5));
+    const savedVsLa = round2(Math.max(0, g * LA_METRO_REG87_PRICE - netTotal));
+    return {
+      gallons: round2(g),
+      gallonsPrecise: g,
+      pumpPrice: unit,
+      pumpTotal,
+      cashback5,
+      netTotal,
+      savedVsLa,
+    };
+  }
+
+  function buildPumpTerminalInfo(stationIdHint, pumpId = null, pumpNum = null) {
+    const meta = resolveStationMeta(stationIdHint);
+    const lovesApplied = meta.brand === 'loves' && state.lovesAppActive;
+    const effectivePrice = lovesApplied
+      ? round3(meta.regularPrice - LOVES_APP_DISCOUNT)
+      : meta.regularPrice;
+    const resolvedPumpId = pumpId || `${meta.stationId}_pump_1`;
+    const targetSplash = computeTargetSplashForStation(meta);
+    return {
+      stationId: meta.stationId,
+      stationName: meta.stationName,
+      brand: meta.brand,
+      pumpId: resolvedPumpId,
+      pumpNum: Number.isFinite(pumpNum) ? pumpNum : null,
+      regularPrice: meta.regularPrice,
+      lovesDiscountedPrice: meta.lovesDiscountedPrice,
+      effectivePrice,
+      lovesAppActive: Boolean(state.lovesAppActive),
+      costcoCardActive: Boolean(pumpSession.useCostcoCard && pumpSession.stationId === meta.stationId),
+      usePayPal5: Boolean(pumpSession.usePayPal5),
+      isE15Trap: Boolean(meta.isE15Trap),
+      fuelGal: round2(state.fuelGal),
+      tankCap: state.tankCap,
+      targetSplash,
+      fuelDoorOpen: isTruckFuelDoorOpen(),
+      authorized: Boolean(pumpSession.authorized && pumpSession.stationId === meta.stationId),
+    };
+  }
+
+  function openPumpTerminal(stationIdOrOpts = null, pumpIdArg = null) {
+    exitPointerLock();
+    const opts =
+      stationIdOrOpts && typeof stationIdOrOpts === 'object'
+        ? stationIdOrOpts
+        : { stationId: stationIdOrOpts, pumpId: pumpIdArg };
+    const info = buildPumpTerminalInfo(opts.stationId || state.activeStop?.id, opts.pumpId || pumpIdArg, opts.pumpNum);
+
+    if (pumpSession.stationId !== info.stationId) {
+      pumpSession.authorized = false;
+      pumpSession.sessionGallons = 0;
+      pumpSession.useCostcoCard = false;
+    }
+    pumpSession.terminalOpen = true;
+    pumpSession.stationId = info.stationId;
+    pumpSession.pumpId = info.pumpId;
+    pumpSession.pumpNum = info.pumpNum;
+    pumpSession.brand = info.brand;
+    pumpSession.regularPrice = info.regularPrice;
+    pumpSession.pumpPrice = info.effectivePrice;
+
+    if (info.isE15Trap) {
+      audio.playWarningBeep();
+      if (typeof stations?.startPumping === 'function') {
+        try {
+          stations.startPumping('pilot_e15', null, info.pumpId);
+        } catch {}
+      }
+    }
+
+    if (typeof onOpenPumpTerminal === 'function') {
+      onOpenPumpTerminal(info);
+    }
+    emitHudUpdate();
+    return info;
+  }
+
+  function payAtPump({
+    stationId = null,
+    pumpId = null,
+    useLovesApp = false,
+    useCostcoCard = false,
+    usePayPal5 = true,
+  } = {}) {
+    const meta = resolveStationMeta(stationId || pumpSession.stationId || state.activeStop?.id);
+    const resolvedPumpId = pumpId || pumpSession.pumpId || `${meta.stationId}_pump_1`;
+
+    if (meta.isE15Trap) {
+      audio.playWarningBeep();
+      if (typeof stations?.startPumping === 'function') {
+        try {
+          stations.startPumping('pilot_e15', null, resolvedPumpId);
+        } catch {}
+      }
+      return {
+        ok: false,
+        blocked: true,
+        authorized: false,
+        isE15Trap: true,
+        reason: 'E15_WARNING',
+        stationId: meta.stationId,
+        stationName: meta.stationName,
+        brand: meta.brand,
+        pumpId: resolvedPumpId,
+        message:
+          "DO NOT PUMP [E15] (15% Ethanol) in 2009 F-150! Drive across Exit 17 to Love's #286 for pure Regular 87!",
+      };
+    }
+
+    const applyLoves = meta.brand === 'loves' && (Boolean(useLovesApp) || state.lovesAppActive);
+    if (meta.brand === 'loves' && useLovesApp) {
+      state.lovesAppActive = true;
+      if (typeof stations?.activateLovesApp === 'function') {
+        try {
+          stations.activateLovesApp(meta.stationId);
+        } catch {}
+      }
+    }
+
+    const pumpPrice = applyLoves
+      ? round3(meta.regularPrice - LOVES_APP_DISCOUNT)
+      : meta.regularPrice;
+    const payPalEnabled = usePayPal5 !== false;
+    const cashbackRate = payPalEnabled ? PAYPAL_CASHBACK_RATE : 0;
+    const netPrice = round3(pumpPrice * (1 - cashbackRate));
+
+    if (pumpSession.stationId !== meta.stationId || !pumpSession.authorized) {
+      pumpSession.sessionGallons = 0;
+    }
+    pumpSession.terminalOpen = true;
+    pumpSession.stationId = meta.stationId;
+    pumpSession.pumpId = resolvedPumpId;
+    pumpSession.brand = meta.brand;
+    pumpSession.authorized = true;
+    pumpSession.useLovesApp = applyLoves;
+    pumpSession.useCostcoCard = meta.brand === 'costco' ? Boolean(useCostcoCard || true) : false;
+    pumpSession.usePayPal5 = payPalEnabled;
+    pumpSession.regularPrice = meta.regularPrice;
+    pumpSession.pumpPrice = pumpPrice;
+    pumpSession.cashbackRate = cashbackRate;
+
+    // Immediately sync unit price on the 3D dispenser LCD
+    if (typeof stations?.updatePumpReadout === 'function') {
+      try {
+        stations.updatePumpReadout(
+          meta.stationId,
+          pumpSession.sessionGallons,
+          pumpSession.sessionGallons * pumpPrice,
+          pumpPrice
+        );
+      } catch {}
+    }
+
+    audio.playGateBeep();
+    evaluatePitStop(true);
+    emitHudUpdate();
+
+    return {
+      ok: true,
+      blocked: false,
+      authorized: true,
+      isE15Trap: false,
+      stationId: meta.stationId,
+      stationName: meta.stationName,
+      brand: meta.brand,
+      pumpId: resolvedPumpId,
+      regularPrice: meta.regularPrice,
+      pumpPrice,
+      netPrice,
+      cashbackRate,
+      lovesAppActive: Boolean(state.lovesAppActive),
+      useCostcoCard: pumpSession.useCostcoCard,
+      usePayPal5: payPalEnabled,
+    };
+  }
+
+  function startAuthorizedPump({
+    stationId = null,
+    pumpId = null,
+    mode = 'splash',
+    targetGallons = null,
+  } = {}) {
+    const meta = resolveStationMeta(stationId || pumpSession.stationId || state.activeStop?.id);
+    const resolvedPumpId = pumpId || pumpSession.pumpId || `${meta.stationId}_pump_1`;
+
+    if (meta.isE15Trap) {
+      audio.playWarningBeep();
+      if (typeof stations?.startPumping === 'function') {
+        try {
+          stations.startPumping('pilot_e15', null, resolvedPumpId);
+        } catch {}
+      }
+      return {
+        ok: false,
+        blocked: true,
+        pumping: false,
+        reason: 'E15_WARNING',
+        stationId: meta.stationId,
+        pumpId: resolvedPumpId,
+        receipt: buildPumpReceipt(0, meta.regularPrice, 0),
+        message:
+          "DO NOT PUMP [E15] (15% Ethanol) in 2009 F-150! Drive across Exit 17 to Love's #286 for pure Regular 87!",
+      };
+    }
+
+    // Auto-authorize if caller starts pumping directly after opening terminal
+    if (!pumpSession.authorized || pumpSession.stationId !== meta.stationId) {
+      payAtPump({
+        stationId: meta.stationId,
+        pumpId: resolvedPumpId,
+        useLovesApp: meta.brand === 'loves' && state.lovesAppActive,
+        useCostcoCard: meta.brand === 'costco',
+        usePayPal5: pumpSession.usePayPal5 !== false,
+      });
+    }
+
+    // Auto-open F-150 fuel filler door & unscrew gas cap if still closed!
+    if (!state.fuelDoorOpen) {
+      openTruckFuelDoor(true);
+    }
+
+    const spaceInTank = Math.max(0, state.tankCap - state.fuelGal);
+    const pumpPrice =
+      meta.brand === 'loves' && state.lovesAppActive
+        ? round3(meta.regularPrice - LOVES_APP_DISCOUNT)
+        : meta.regularPrice;
+    pumpSession.pumpPrice = pumpPrice;
+    pumpSession.pumpId = resolvedPumpId;
+    pumpSession.mode = mode || 'splash';
+
+    if (spaceInTank <= 0.02) {
+      audio.playPumpShutoff();
+      const fullReceipt = buildPumpReceipt(
+        pumpSession.sessionGallons,
+        pumpPrice,
+        pumpSession.cashbackRate
+      );
+      return {
+        ok: false,
+        pumping: false,
+        tankFull: true,
+        reason: 'TANK_FULL',
+        stationId: meta.stationId,
+        pumpId: resolvedPumpId,
+        fuelDoorOpen: state.fuelDoorOpen,
+        receipt: fullReceipt,
+      };
+    }
+
+    const reqMode =
+      mode === 'hold' || mode === 'auto' || mode === 'splash' || mode === 'full'
+        ? mode
+        : 'splash';
+    let addGal = 0;
+    if (reqMode === 'full') {
+      addGal = spaceInTank;
+    } else if (reqMode === 'hold') {
+      const capGal = Number(targetGallons) > 0 ? Number(targetGallons) : spaceInTank;
+      addGal = Math.min(spaceInTank, capGal);
+    } else {
+      const desired =
+        Number(targetGallons) > 0
+          ? Number(targetGallons)
+          : computeTargetSplashForStation(meta) || spaceInTank;
+      addGal = Math.min(spaceInTank, Math.max(0.5, desired));
+    }
+
+    const durationSec =
+      reqMode === 'hold'
+        ? Math.max(0.25, addGal / 3.2) // ~3.2 gal/sec responsive hold-to-pump flow
+        : reqMode === 'full'
+          ? clamp(1.6 + addGal * 0.085, 1.8, 3.8)
+          : clamp(1.35 + addGal * 0.075, 1.5, 2.9);
+
+    fuelAnim.active = true;
+    fuelAnim.elapsed = 0;
+    fuelAnim.duration = durationSec;
+    fuelAnim.fromGal = state.fuelGal;
+    fuelAnim.toGal = clamp(state.fuelGal + addGal, 0, state.tankCap);
+    fuelAnim.addGal = addGal;
+    fuelAnim.lastDeltaGal = 0;
+    fuelAnim.sessionStartGal = pumpSession.sessionGallons;
+    fuelAnim.unitPrice = pumpPrice;
+    fuelAnim.cashbackRate = pumpSession.cashbackRate;
+    fuelAnim.stationId = meta.stationId;
+    fuelAnim.pumpId = resolvedPumpId;
+    fuelAnim.mode = reqMode;
+    fuelAnim.physicalPump = true;
+    fuelAnim.isTerminalSession = true;
+
+    refueledStopIds.add(meta.stationId);
+
+    // Connect 3D rubber hose from THAT EXACT pump straight into the open F-150 fuel neck!
+    let connectedPumpId = resolvedPumpId;
+    if (typeof stations?.startPumping === 'function') {
+      getTruckFuelPortWorldPos(tmpFuelPortWorld);
+      try {
+        const res = stations.startPumping(meta.stationId, tmpFuelPortWorld, resolvedPumpId);
+        if (res && res.pumpId) connectedPumpId = res.pumpId;
+      } catch {}
+    }
+    fuelAnim.pumpId = connectedPumpId;
+    pumpSession.pumpId = connectedPumpId;
+    audio.setPumping(true);
+
+    const projectedReceipt = buildPumpReceipt(
+      pumpSession.sessionGallons + addGal,
+      pumpPrice,
+      pumpSession.cashbackRate
+    );
+
+    if (typeof onPumpUpdate === 'function') {
+      onPumpUpdate({
+        active: true,
+        done: false,
+        mode: reqMode,
+        stationId: meta.stationId,
+        pumpId: connectedPumpId,
+        gallons: pumpSession.sessionGallons,
+        dollars: round2(pumpSession.sessionGallons * pumpPrice),
+        unitPrice: pumpPrice,
+        fuelGal: round2(state.fuelGal),
+        tankCap: state.tankCap,
+        receipt: buildPumpReceipt(pumpSession.sessionGallons, pumpPrice, pumpSession.cashbackRate),
+      });
+    }
+
+    state.activeStop = null;
+    lastReportedStopKey = null;
+    if (typeof onPitStop === 'function') onPitStop(null);
+    emitHudUpdate();
+
+    return {
+      ok: true,
+      blocked: false,
+      pumping: true,
+      stationId: meta.stationId,
+      stationName: meta.stationName,
+      pumpId: connectedPumpId,
+      mode: reqMode,
+      targetGallons: round2(addGal),
+      pumpPrice,
+      netPrice: round3(pumpPrice * (1 - pumpSession.cashbackRate)),
+      fuelDoorOpen: state.fuelDoorOpen,
+      receipt: projectedReceipt,
+    };
+  }
+
+  function pauseAuthorizedPump() {
+    const wasActive = fuelAnim.active;
+    if (wasActive) {
+      fuelAnim.active = false;
+      audio.setPumping(false);
+      if (fuelAnim.lastDeltaGal > 0.02) {
+        audio.playPumpShutoff();
+      }
+    }
+    const receipt = buildPumpReceipt(
+      pumpSession.sessionGallons,
+      pumpSession.pumpPrice,
+      pumpSession.cashbackRate
+    );
+    if (typeof onPumpUpdate === 'function') {
+      onPumpUpdate({
+        active: false,
+        done: false,
+        paused: true,
+        mode: fuelAnim.mode,
+        stationId: pumpSession.stationId,
+        pumpId: pumpSession.pumpId,
+        gallons: receipt.gallonsPrecise,
+        dollars: receipt.pumpTotal,
+        unitPrice: receipt.pumpPrice,
+        fuelGal: round2(state.fuelGal),
+        tankCap: state.tankCap,
+        receipt,
+      });
+    }
+    emitHudUpdate();
+    return { ok: true, paused: wasActive, receipt };
+  }
+
+  function finishPumpSession() {
+    if (fuelAnim.active) {
+      fuelAnim.active = false;
+      fuelAnim.physicalPump = false;
+      audio.setPumping(false);
+      audio.playPumpShutoff();
+    } else {
+      audio.setPumping(false);
+    }
+
+    if (typeof stations?.stopPumping === 'function') {
+      try {
+        stations.stopPumping(pumpSession.stationId || undefined);
+      } catch {}
+    }
+
+    // Close the articulated F-150 fuel filler door & screw cap back on!
+    if (state.fuelDoorOpen) {
+      openTruckFuelDoor(false);
+    }
+
+    const receipt = buildPumpReceipt(
+      pumpSession.sessionGallons,
+      pumpSession.pumpPrice,
+      pumpSession.cashbackRate
+    );
+    const finishedStationId = pumpSession.stationId;
+    const finishedPumpId = pumpSession.pumpId;
+
+    pumpSession.terminalOpen = false;
+    pumpSession.authorized = false;
+    pumpSession.sessionGallons = 0;
+    pumpSession.mode = null;
+    fuelAnim.isTerminalSession = false;
+
+    if (typeof onPumpUpdate === 'function') {
+      onPumpUpdate({
+        active: false,
+        done: true,
+        finished: true,
+        stationId: finishedStationId,
+        pumpId: finishedPumpId,
+        gallons: receipt.gallonsPrecise,
+        dollars: receipt.pumpTotal,
+        unitPrice: receipt.pumpPrice,
+        fuelGal: round2(state.fuelGal),
+        tankCap: state.tankCap,
+        receipt,
+      });
+    }
+
+    evaluatePitStop(true);
+    emitHudUpdate();
+
+    return {
+      ok: true,
+      stationId: finishedStationId,
+      pumpId: finishedPumpId,
+      fuelDoorOpen: state.fuelDoorOpen,
+      receipt,
+    };
+  }
+
   // --- On-Foot Interactables Evaluation & Triggering ---
   function evaluateWalkInteractables(forceEmit = false) {
     if (state.mode !== 'walk') return;
@@ -3535,14 +4447,14 @@ export function createDesertGame({
     let best = null;
     let bestScore = Infinity;
 
-    const consider = (item) => {
+    const consider = (item, priorityBias = 0) => {
       const dx = item.x - px;
       const dz = item.z - pz;
       const dist = Math.hypot(dx, dz);
       const r = Number(item.radius) > 0 ? Number(item.radius) : 3.2;
       if (dist > r) return;
       const dot = dist > 0.05 ? (dx * lookX + dz * lookZ) / dist : 1;
-      const score = dist - dot * 1.1;
+      const score = dist - dot * 1.1 + priorityBias;
       if (score < bestScore) {
         bestScore = score;
         best = item;
@@ -3554,6 +4466,24 @@ export function createDesertGame({
         consider(worldInteractables[i]);
       }
     }
+
+    // Your 2009 F-150 Driver-Side Rear Fuel Filler Door & Gas Cap ("Open Fuel Door & Gas Cap")
+    getTruckFuelPortWorldPos(tmpFuelPortWorld);
+    const fuelDoorDist = Math.hypot(tmpFuelPortWorld.x - px, tmpFuelPortWorld.z - pz);
+    consider(
+      {
+        id: 'truck_fuel_door',
+        kind: 'truck_fuel_door',
+        label: state.fuelDoorOpen ? 'Close Fuel Door' : 'Open Fuel Door & Gas Cap',
+        prompt: state.fuelDoorOpen ? 'Close Fuel Door' : 'Open Fuel Door & Gas Cap',
+        action: 'toggle_fuel_door',
+        x: tmpFuelPortWorld.x,
+        y: tmpFuelPortWorld.y,
+        z: tmpFuelPortWorld.z,
+        radius: 2.6,
+      },
+      fuelDoorDist <= 1.85 ? -0.45 : -0.1
+    );
 
     // Your 2009 F-150 Doors ("Enter F-150")
     const tfx = Math.sin(state.truckHeading);
@@ -3608,19 +4538,45 @@ export function createDesertGame({
       return true;
     }
 
-    // Pilot #328 [E15] hard safety warning on E15 pumps (while still allowing Taco Bell / Coffee inside!)
+    if (
+      item.action === 'toggle_fuel_door' ||
+      item.id === 'truck_fuel_door' ||
+      item.kind === 'truck_fuel_door'
+    ) {
+      const nowOpen = openTruckFuelDoor(!state.fuelDoorOpen);
+      if (typeof onWalkInteract === 'function') {
+        onWalkInteract({
+          ...item,
+          fuelDoorOpen: nowOpen,
+          label: nowOpen ? '🔓 F-150 Fuel Door & Gas Cap Opened' : '🔒 F-150 Fuel Door Closed',
+        });
+      }
+      return true;
+    }
+
+    // Pilot #328 [E15] hard safety warning -> open Pay & Pump Terminal in E15 Hazard Lockout mode!
     const isPilotE15 =
       item.kind === 'pump_e15_warning' ||
       item.kind === 'e15_hazard' ||
       item.action === 'warn_e15' ||
-      (item.stationId === 'pilot_e15' && typeof item.id === 'string' && item.id.toLowerCase().includes('pump'));
+      (normalizeStationKey(item.stationId) === 'pilot_e15' &&
+        typeof item.id === 'string' &&
+        item.id.toLowerCase().includes('pump'));
 
     if (isPilotE15) {
+      exitPointerLock();
       audio.playWarningBeep();
       if (typeof stations?.triggerInteractable === 'function') {
         try {
           stations.triggerInteractable(item.id);
         } catch {}
+      }
+      if (typeof onOpenPumpTerminal === 'function') {
+        openPumpTerminal({
+          stationId: 'pilot_e15',
+          pumpId: item.pumpId || item.id,
+          pumpNum: item.pumpNum,
+        });
       }
       if (typeof onWalkInteract === 'function') {
         onWalkInteract({
@@ -3656,7 +4612,7 @@ export function createDesertGame({
       return true;
     }
 
-    // Real-Time 3D Fuel Pump Interaction (nozzle lifts, hose connects to truck, LCD ticks live!)
+    // Real-Time Interactive GTA Pay & Pump Terminal for ANY fuel dispenser at all 5 stations!
     const isPump =
       item.kind === 'pump' ||
       item.kind === 'fuel_pump' ||
@@ -3666,14 +4622,29 @@ export function createDesertGame({
       (typeof item.id === 'string' && item.id.toLowerCase().includes('pump'));
 
     if (isPump) {
-      const stationId = item.stationId || state.activeStop?.id || 'quartzsite';
+      const stationId = normalizeStationKey(item.stationId) || item.stationId || state.activeStop?.id || 'quartzsite';
+      const pumpId = item.pumpId || item.id || `${stationId}_pump_1`;
+      if (typeof onOpenPumpTerminal === 'function') {
+        openPumpTerminal({
+          stationId,
+          pumpId,
+          pumpNum: item.pumpNum,
+          stationName: item.stationName,
+          brand: item.brand,
+          regularPrice: item.regularPrice,
+          lovesDiscountedPrice: item.lovesDiscountedPrice,
+          isE15Trap: item.isE15Trap,
+        });
+        return true;
+      }
+      // Legacy fallback when UI doesn't register onOpenPumpTerminal
       const matchStop =
         pitStopZones.find((z) => z.id === stationId) ||
         gasStops.find((g) => g.id === stationId);
       if (matchStop && !state.activeStop) {
         state.activeStop = computeStopRecommendation(matchStop, state.mile, state.fuelGal, true);
       }
-      refuelNow({ stationId, physicalPump: true });
+      refuelNow({ stationId, pumpId, physicalPump: true });
       if (typeof onWalkInteract === 'function') {
         onWalkInteract({ ...item, pumping: true });
       }
@@ -3717,6 +4688,21 @@ export function createDesertGame({
   function triggerInteract(overrideItem = null) {
     if (state.mode === 'walk') {
       return triggerWalkInteract(overrideItem);
+    }
+    // When parked under or near a gas station canopy, open the interactive Pay & Pump Terminal!
+    if (typeof onOpenPumpTerminal === 'function' && worldMode !== 'real3d') {
+      if (state.activeStop?.underCanopy && state.activeStop.id && state.activeStop.id !== 'reserve') {
+        openPumpTerminal({ stationId: state.activeStop.id });
+        return true;
+      }
+      for (let i = 0; i < stationPads.length; i++) {
+        const p = stationPads[i];
+        if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
+        if (Math.hypot(state.truckX - p.x, state.truckZ - p.z) <= 36) {
+          openPumpTerminal({ stationId: p.id });
+          return true;
+        }
+      }
     }
     return refuelNow();
   }
@@ -3922,6 +4908,11 @@ export function createDesertGame({
       }
     }
 
+    const hwyInfo =
+      typeof world?.getHighwayInfo === 'function'
+        ? world.getHighwayInfo(state.mile) || getFallbackHighwayInfo(state.mile)
+        : getFallbackHighwayInfo(state.mile);
+
     return {
       mile: round1(state.mile),
       speedMph: Math.round(Math.abs(state.speedMph)),
@@ -3944,6 +4935,14 @@ export function createDesertGame({
       inCab: state.cameraView === 'cab',
       isWalking: state.mode === 'walk',
       hoodOpen: state.hoodOpen,
+      fuelDoorOpen: state.fuelDoorOpen,
+      pointerLocked,
+      webglContextLost,
+      chaseYawOffset: round2(chaseYawOffset),
+      chasePitchOffset: round2(chasePitchOffset),
+      highwayShield: hwyInfo.shield || 'I-10 E',
+      highwayName: hwyInfo.name || state.locationTitle,
+      nextExit: hwyInfo.nextExit || '',
       inEngineInspect: state.cameraView === 'engine',
       throttle: round2(state.throttle),
       braking: state.braking,
@@ -4798,18 +5797,25 @@ export function createDesertGame({
     fuelAnim.fromGal = state.fuelGal;
     fuelAnim.toGal = clamp(state.fuelGal + addGal, 0, state.tankCap);
     fuelAnim.addGal = addGal;
+    fuelAnim.lastDeltaGal = 0;
+    fuelAnim.sessionStartGal = 0;
     fuelAnim.unitPrice = stop.price;
+    fuelAnim.cashbackRate = PAYPAL_CASHBACK_RATE;
     fuelAnim.stationId = stationId;
+    fuelAnim.pumpId = opts.pumpId || null;
+    fuelAnim.mode = stop.isFullFill ? 'full' : 'splash';
     fuelAnim.physicalPump = isNearPhysicalStation;
+    fuelAnim.isTerminalSession = false;
 
     if (stop.id && stop.id !== 'reserve') {
       refueledStopIds.add(stop.id);
     }
 
     if (isNearPhysicalStation) {
+      if (!state.fuelDoorOpen) openTruckFuelDoor(true);
       getTruckFuelPortWorldPos(tmpFuelPortWorld);
       try {
-        stations.startPumping(stationId, tmpFuelPortWorld);
+        stations.startPumping(stationId, tmpFuelPortWorld, opts.pumpId || undefined);
       } catch {}
       audio.setPumping(true);
     } else {
@@ -4829,30 +5835,57 @@ export function createDesertGame({
    */
   function stopPumping() {
     const wasActive = fuelAnim.active;
+    const wasTerminal = fuelAnim.isTerminalSession;
+    const isHoldMode = wasTerminal && fuelAnim.mode === 'hold';
+
     if (wasActive) {
-      const actualAdded = Math.max(0, state.fuelGal - fuelAnim.fromGal);
-      const unpumped = Math.max(0, fuelAnim.addGal - actualAdded);
-      if (unpumped > 0.02) {
-        const refundCost = round2(unpumped * fuelAnim.unitPrice);
-        const refundSaved = round2(unpumped * Math.max(0, LA_METRO_REG87_PRICE - fuelAnim.unitPrice));
-        state.totalSpent = Math.max(0, round2(state.totalSpent - refundCost));
-        state.savedVsLa = Math.max(0, round2(state.savedVsLa - refundSaved));
+      if (!wasTerminal) {
+        const actualAdded = Math.max(0, state.fuelGal - fuelAnim.fromGal);
+        const unpumped = Math.max(0, fuelAnim.addGal - actualAdded);
+        if (unpumped > 0.02) {
+          const refundCost = round2(unpumped * fuelAnim.unitPrice);
+          const refundSaved = round2(unpumped * Math.max(0, LA_METRO_REG87_PRICE - fuelAnim.unitPrice));
+          state.totalSpent = Math.max(0, round2(state.totalSpent - refundCost));
+          state.savedVsLa = Math.max(0, round2(state.savedVsLa - refundSaved));
+        }
       }
       fuelAnim.active = false;
       fuelAnim.physicalPump = false;
       audio.setPumping(false);
-      audio.playPumpShutoff();
+      if (!isHoldMode || fuelAnim.lastDeltaGal > 0.03) {
+        audio.playPumpShutoff();
+      }
     } else {
       audio.setPumping(false);
     }
 
-    if (typeof stations?.stopPumping === 'function') {
+    // For Hold-to-Pump pause inside an active terminal session, keep the fuel door & nozzle ready
+    // until finishPumpSession() is called; for non-terminal refuel, retract hose immediately.
+    if (!isHoldMode && typeof stations?.stopPumping === 'function') {
       try {
         stations.stopPumping();
       } catch {}
     }
+
+    const receipt = wasTerminal
+      ? buildPumpReceipt(pumpSession.sessionGallons, pumpSession.pumpPrice, pumpSession.cashbackRate)
+      : buildPumpReceipt(Math.max(0, state.fuelGal - fuelAnim.fromGal), fuelAnim.unitPrice, fuelAnim.cashbackRate);
+
     if (typeof onPumpUpdate === 'function') {
-      onPumpUpdate({ active: false });
+      onPumpUpdate({
+        active: false,
+        done: !isHoldMode,
+        paused: isHoldMode,
+        mode: fuelAnim.mode,
+        stationId: fuelAnim.stationId || pumpSession.stationId,
+        pumpId: fuelAnim.pumpId || pumpSession.pumpId,
+        gallons: receipt.gallonsPrecise,
+        dollars: receipt.pumpTotal,
+        unitPrice: receipt.pumpPrice,
+        fuelGal: round2(state.fuelGal),
+        tankCap: state.tankCap,
+        receipt,
+      });
     }
     if (wasActive) {
       evaluatePitStop(true);
@@ -4906,6 +5939,10 @@ export function createDesertGame({
     real3dHemiLight.visible = inReal3d;
     real3dAmbientLight.visible = inReal3d;
     real3dSunLight.visible = inReal3d && !csmActive;
+
+    if (!inReal3d) {
+      updateWorldPartitionCulling(camera.position.x, camera.position.z);
+    }
   }
 
   function getViewportSize() {
@@ -5478,7 +6515,7 @@ export function createDesertGame({
     }
   }
 
-  // --- 3D Raycasters & Pointer Look Handlers (Cab + Walk + 5.4L V8 Engine Bay) ---
+  // --- 3D Raycasters, True GTA Pointer Lock & Unified Drag-Orbit Handlers ---
   function extractTaggedUserData(obj, key) {
     let cur = obj;
     while (cur) {
@@ -5490,6 +6527,87 @@ export function createDesertGame({
     return null;
   }
 
+  function isOverlayBlockingPointerLock() {
+    if (pumpSession.terminalOpen) return true;
+    if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return false;
+    try {
+      const pumpTerm = document.getElementById('pump-terminal');
+      if (pumpTerm && !pumpTerm.hidden && pumpTerm.style?.display !== 'none') return true;
+      const openOverlay = document.querySelector(
+        '.modal:not([hidden]), .drawer.open, .sheet.open, [data-overlay-open="true"], #trip-drawer:not([hidden]), #fast-travel-panel:not([hidden])'
+      );
+      if (openOverlay && !openOverlay.hidden) {
+        const cls = openOverlay.className || '';
+        if (typeof cls === 'string' && (cls.includes('open') || cls.includes('active'))) return true;
+      }
+    } catch {}
+    return false;
+  }
+
+  function isPointerLocked() {
+    if (typeof document !== 'undefined' && 'pointerLockElement' in document) {
+      return document.pointerLockElement === canvas;
+    }
+    return pointerLocked;
+  }
+
+  function requestPointerLock() {
+    if (isMobile || webglContextLost || isOverlayBlockingPointerLock()) return false;
+    if (isPointerLocked()) return true;
+    if (!canvas || typeof canvas.requestPointerLock !== 'function') return false;
+    try {
+      const maybePromise = canvas.requestPointerLock();
+      if (maybePromise && typeof maybePromise.catch === 'function') {
+        maybePromise.catch(() => {});
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function exitPointerLock() {
+    if (typeof document !== 'undefined' && typeof document.exitPointerLock === 'function') {
+      if (document.pointerLockElement === canvas || pointerLocked) {
+        try {
+          document.exitPointerLock();
+        } catch {}
+      }
+    }
+    if (pointerLocked && (typeof document === 'undefined' || document.pointerLockElement !== canvas)) {
+      pointerLocked = false;
+      if (typeof onPointerLockChange === 'function') {
+        onPointerLockChange(false);
+      }
+      emitHudUpdate();
+    }
+  }
+
+  function handlePointerLockChange() {
+    const nextLocked =
+      typeof document !== 'undefined' && document.pointerLockElement === canvas;
+    if (nextLocked === pointerLocked) return;
+    pointerLocked = nextLocked;
+    if (pointerLocked) {
+      pointerDrag.active = false;
+      if (controls) controls.autoRotate = false;
+    }
+    if (typeof onPointerLockChange === 'function') {
+      onPointerLockChange(pointerLocked);
+    }
+    emitHudUpdate();
+  }
+
+  function handlePointerLockError() {
+    if (pointerLocked) {
+      pointerLocked = false;
+      if (typeof onPointerLockChange === 'function') {
+        onPointerLockChange(false);
+      }
+      emitHudUpdate();
+    }
+  }
+
   function setRaycasterFromClient(clientX, clientY) {
     const rect = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null;
     if (!rect || rect.width <= 0 || rect.height <= 0) return false;
@@ -5499,14 +6617,13 @@ export function createDesertGame({
     return true;
   }
 
-  function raycastCabAtClient(clientX, clientY) {
+  function raycastCabAtNdc(ndcVec) {
     if (state.cameraView !== 'cab' || !cab || typeof cab.getInteractiveMeshes !== 'function') {
       return null;
     }
     const meshes = cab.getInteractiveMeshes();
     if (!Array.isArray(meshes) || meshes.length === 0) return null;
-    if (!setRaycasterFromClient(clientX, clientY)) return null;
-
+    raycaster.setFromCamera(ndcVec, camera);
     const hits = raycaster.intersectObjects(meshes, true);
     for (let i = 0; i < hits.length; i++) {
       const ud = extractTaggedUserData(hits[i].object, 'cabItem');
@@ -5522,7 +6639,15 @@ export function createDesertGame({
     return null;
   }
 
-  function raycastEngineAtClient(clientX, clientY) {
+  function raycastCabAtClient(clientX, clientY) {
+    if (state.cameraView !== 'cab' || !cab || typeof cab.getInteractiveMeshes !== 'function') {
+      return null;
+    }
+    if (!setRaycasterFromClient(clientX, clientY)) return null;
+    return raycastCabAtNdc(pointerNdc);
+  }
+
+  function raycastEngineAtNdc(ndcVec) {
     if (
       state.cameraView !== 'engine' ||
       !engineBay ||
@@ -5532,8 +6657,7 @@ export function createDesertGame({
     }
     const meshes = engineBay.getInteractiveMeshes();
     if (!Array.isArray(meshes) || meshes.length === 0) return null;
-    if (!setRaycasterFromClient(clientX, clientY)) return null;
-
+    raycaster.setFromCamera(ndcVec, camera);
     const hits = raycaster.intersectObjects(meshes, true);
     for (let i = 0; i < hits.length; i++) {
       const ud = extractTaggedUserData(hits[i].object, 'enginePart');
@@ -5548,9 +6672,173 @@ export function createDesertGame({
     return null;
   }
 
+  function raycastEngineAtClient(clientX, clientY) {
+    if (
+      state.cameraView !== 'engine' ||
+      !engineBay ||
+      typeof engineBay.getInteractiveMeshes !== 'function'
+    ) {
+      return null;
+    }
+    if (!setRaycasterFromClient(clientX, clientY)) return null;
+    return raycastEngineAtNdc(pointerNdc);
+  }
+
+  function executeCabHit(hit) {
+    if (!hit) return false;
+    if (typeof cab?.triggerItemAnim === 'function') {
+      cab.triggerItemAnim(hit.id);
+    }
+    if (hit.id === 'hood_latch') {
+      toggleHoodInspect(true);
+      if (typeof onCabInteract === 'function') {
+        onCabInteract({ id: 'hood_latch', label: hit.label });
+      }
+    } else if (hit.id === 'radio' || hit.id === 'radio_next' || hit.id === 'radio_toggle') {
+      const radioAct = hit.action || hit.id;
+      let station = null;
+      if (radioAct === 'radio_toggle' && typeof cab?.radio?.toggleMute === 'function') {
+        const info = getRadioState();
+        if (info.index === 0 && typeof cab?.radio?.nextStation === 'function') {
+          station = cab.radio.nextStation();
+        } else {
+          cab.radio.toggleMute();
+          station = typeof cab?.radio?.getStation === 'function' ? cab.radio.getStation() : null;
+        }
+      } else if (typeof cab?.radio?.nextStation === 'function') {
+        station = cab.radio.nextStation();
+      }
+      const radioInfo = buildRadioPayload(station);
+      if (typeof onCabInteract === 'function') {
+        onCabInteract({
+          id: 'radio',
+          subId: radioAct,
+          label: hit.label,
+          station: radioInfo.station,
+          playing: radioInfo.playing,
+        });
+      }
+      emitHudUpdate();
+    } else if (typeof onCabInteract === 'function') {
+      onCabInteract({ id: hit.id, label: hit.label });
+    }
+    return true;
+  }
+
+  function applyPointerLockOrbitDelta(mx, my) {
+    if (!controls) return;
+    controls.autoRotate = false;
+    tmpOrbitOffset.copy(camera.position).sub(controls.target);
+    if (tmpOrbitOffset.lengthSq() < 1e-5) return;
+    tmpOrbitSpherical.setFromVector3(tmpOrbitOffset);
+    const sens = 0.0032;
+    tmpOrbitSpherical.theta -= mx * sens;
+    tmpOrbitSpherical.phi = clamp(
+      tmpOrbitSpherical.phi - my * sens,
+      Number.isFinite(controls.minPolarAngle) ? controls.minPolarAngle : 0.08,
+      Number.isFinite(controls.maxPolarAngle) ? controls.maxPolarAngle : Math.PI * 0.475
+    );
+    tmpOrbitOffset.setFromSpherical(tmpOrbitSpherical);
+    camera.position.copy(controls.target).add(tmpOrbitOffset);
+    camera.lookAt(controls.target);
+    tmpCurrentLook.copy(controls.target);
+  }
+
+  function handlePointerLockMouseMove(e) {
+    if (!isPointerLocked()) return;
+    if (e.__agyPlHandled) return;
+    e.__agyPlHandled = true;
+
+    const mx = clamp(Number(e.movementX) || 0, -180, 180);
+    const my = clamp(Number(e.movementY) || 0, -180, 180);
+
+    if (state.mode === 'walk' || state.cameraView === 'walk') {
+      const sens = 0.0024;
+      state.walkYaw = normalizeAngle(state.walkYaw - mx * sens);
+      state.walkPitch = clamp(state.walkPitch - my * sens, WALK_PITCH_MIN, WALK_PITCH_MAX);
+      return;
+    }
+
+    if (state.cameraView === 'cab') {
+      cabLook.animating = false;
+      const yawSens = 0.0026;
+      const pitchSens = 0.0022;
+      cabLook.targetYaw = clamp(cabLook.targetYaw - mx * yawSens, CAB_YAW_MIN, CAB_YAW_MAX);
+      cabLook.targetPitch = clamp(cabLook.targetPitch - my * pitchSens, CAB_PITCH_MIN, CAB_PITCH_MAX);
+
+      // Centered crosshair raycast while Pointer Locked in Cab mode!
+      const hit = raycastCabAtNdc(tmpCenterNdc);
+      const nextId = hit ? hit.id : null;
+      if (nextId !== cabLook.hoveredId) {
+        cabLook.hoveredId = nextId;
+        if (typeof cab?.setHoveredItem === 'function') cab.setHoveredItem(nextId);
+      }
+      if (typeof onCabHover === 'function') {
+        const vp = getViewportSize();
+        onCabHover(
+          hit ? { id: hit.id, label: hit.label, screenX: vp.width * 0.5, screenY: vp.height * 0.5 } : null
+        );
+      }
+      return;
+    }
+
+    if (state.cameraView === 'orbit' || state.cameraView === 'engine' || state.mode === 'overview') {
+      applyPointerLockOrbitDelta(mx, my);
+      if (state.cameraView === 'engine') {
+        const hit = raycastEngineAtNdc(tmpCenterNdc);
+        const nextPart = hit ? hit.id : null;
+        if (nextPart !== engineInspectState.hoveredPartId) {
+          engineInspectState.hoveredPartId = nextPart;
+          if (typeof engineBay?.setHoveredPart === 'function') {
+            engineBay.setHoveredPart(nextPart);
+          }
+        }
+        if (typeof onEnginePartHover === 'function') {
+          const vp = getViewportSize();
+          onEnginePartHover(
+            hit
+              ? { id: hit.id, label: hit.label, info: hit.info, screenX: vp.width * 0.5, screenY: vp.height * 0.5 }
+              : null
+          );
+        }
+      }
+      return;
+    }
+
+    // Chase / Hood / Bird modes: true GTA V 360° free-orbit around the 2009 F-150!
+    const sensX = 0.0032;
+    const sensY = 0.0026;
+    if (mx !== 0 || my !== 0) {
+      chaseYawOffset = normalizeAngle(chaseYawOffset - mx * sensX);
+      chasePitchOffset = clamp(chasePitchOffset + my * sensY, CHASE_PITCH_MIN, CHASE_PITCH_MAX);
+      chaseOrbitIdleTimer = 0;
+    }
+  }
+
   function handleCanvasPointerDown(e) {
     unlockSpatialAudioOnGesture();
     if (typeof e.button === 'number' && e.button !== 0) return;
+
+    // While Pointer Locked, left-clicking interacts cleanly via centered reticle (Cab / Engine / Walk)!
+    if (isPointerLocked()) {
+      if (state.cameraView === 'cab') {
+        const hit = raycastCabAtNdc(tmpCenterNdc);
+        if (hit) executeCabHit(hit);
+      } else if (state.cameraView === 'engine') {
+        const hit = raycastEngineAtNdc(tmpCenterNdc);
+        if (hit) {
+          if (typeof engineBay?.triggerPartInspect === 'function') {
+            engineBay.triggerPartInspect(hit.id);
+          }
+          if (typeof onEnginePartClick === 'function') {
+            onEnginePartClick({ id: hit.id, label: hit.label, info: hit.info });
+          }
+        }
+      } else if (state.mode === 'walk' && state.activeInteractable) {
+        triggerWalkInteract(state.activeInteractable);
+      }
+      return;
+    }
 
     const kind =
       state.cameraView === 'cab'
@@ -5559,8 +6847,9 @@ export function createDesertGame({
           ? 'walk'
           : state.cameraView === 'engine'
             ? 'engine'
-            : null;
-    if (!kind) return;
+            : state.cameraView === 'orbit' || state.mode === 'overview'
+              ? 'orbit'
+              : 'chase';
 
     pointerDrag.active = true;
     pointerDrag.kind = kind;
@@ -5571,7 +6860,12 @@ export function createDesertGame({
     pointerDrag.lastY = e.clientY;
     pointerDrag.totalMoved = 0;
 
-    if (kind !== 'engine' && typeof canvas.setPointerCapture === 'function' && e.pointerId !== undefined) {
+    if (
+      kind !== 'engine' &&
+      kind !== 'orbit' &&
+      typeof canvas.setPointerCapture === 'function' &&
+      e.pointerId !== undefined
+    ) {
       try {
         canvas.setPointerCapture(e.pointerId);
       } catch {}
@@ -5579,6 +6873,8 @@ export function createDesertGame({
   }
 
   function handleCanvasPointerMove(e) {
+    if (isPointerLocked()) return;
+
     if (state.cameraView === 'cab') {
       if (
         pointerDrag.active &&
@@ -5668,6 +6964,40 @@ export function createDesertGame({
           hit ? { id: hit.id, label: hit.label, info: hit.info, screenX: e.clientX, screenY: e.clientY } : null
         );
       }
+      return;
+    }
+
+    if (pointerDrag.active && pointerDrag.kind === 'orbit') {
+      const dx = e.clientX - pointerDrag.lastX;
+      const dy = e.clientY - pointerDrag.lastY;
+      pointerDrag.lastX = e.clientX;
+      pointerDrag.lastY = e.clientY;
+      pointerDrag.totalMoved += Math.hypot(dx, dy);
+      return;
+    }
+
+    // Unlocked Click-and-Drag Orbit in Chase / Hood / Bird Mode!
+    if (
+      pointerDrag.active &&
+      pointerDrag.kind === 'chase' &&
+      (pointerDrag.pointerId === null || e.pointerId === pointerDrag.pointerId)
+    ) {
+      const dx = e.clientX - pointerDrag.lastX;
+      const dy = e.clientY - pointerDrag.lastY;
+      pointerDrag.lastX = e.clientX;
+      pointerDrag.lastY = e.clientY;
+      pointerDrag.totalMoved += Math.hypot(dx, dy);
+
+      if (pointerDrag.totalMoved >= 3) {
+        const sensX = isMobile ? 0.0068 : 0.0054;
+        const sensY = isMobile ? 0.0052 : 0.0042;
+        chaseYawOffset = normalizeAngle(chaseYawOffset - dx * sensX);
+        chasePitchOffset = clamp(chasePitchOffset + dy * sensY, CHASE_PITCH_MIN, CHASE_PITCH_MAX);
+        chaseOrbitIdleTimer = 0;
+        if (canvas?.style) canvas.style.cursor = 'grabbing';
+      }
+    } else if (canvas?.style && state.cameraView === 'chase') {
+      canvas.style.cursor = 'grab';
     }
   }
 
@@ -5684,7 +7014,13 @@ export function createDesertGame({
     pointerDrag.kind = null;
     pointerDrag.pointerId = null;
 
-    if (kind !== 'engine' && typeof canvas.releasePointerCapture === 'function' && pid !== null && pid !== undefined) {
+    if (
+      kind !== 'engine' &&
+      kind !== 'orbit' &&
+      typeof canvas.releasePointerCapture === 'function' &&
+      pid !== null &&
+      pid !== undefined
+    ) {
       try {
         canvas.releasePointerCapture(pid);
       } catch {}
@@ -5693,58 +7029,28 @@ export function createDesertGame({
     if (!wasClick) {
       if (
         canvas?.style &&
-        (state.cameraView === 'cab' || state.mode === 'walk' || state.cameraView === 'engine')
+        (state.cameraView === 'cab' ||
+          state.mode === 'walk' ||
+          state.cameraView === 'engine' ||
+          state.cameraView === 'chase')
       ) {
         canvas.style.cursor = 'grab';
       }
       return;
     }
 
+    const isMouseDesktop = !isMobile && e.pointerType !== 'touch';
+    let interacted = false;
+
     if (kind === 'cab' && state.cameraView === 'cab') {
       const hit = raycastCabAtClient(e.clientX, e.clientY);
       if (hit) {
-        if (typeof cab?.triggerItemAnim === 'function') {
-          cab.triggerItemAnim(hit.id);
-        }
-        if (hit.id === 'hood_latch') {
-          toggleHoodInspect(true);
-          if (typeof onCabInteract === 'function') {
-            onCabInteract({ id: 'hood_latch', label: hit.label });
-          }
-        } else if (hit.id === 'radio' || hit.id === 'radio_next' || hit.id === 'radio_toggle') {
-          const radioAct = hit.action || hit.id;
-          let station = null;
-          if (radioAct === 'radio_toggle' && typeof cab?.radio?.toggleMute === 'function') {
-            const info = getRadioState();
-            if (info.index === 0 && typeof cab?.radio?.nextStation === 'function') {
-              station = cab.radio.nextStation();
-            } else {
-              cab.radio.toggleMute();
-              station = typeof cab?.radio?.getStation === 'function' ? cab.radio.getStation() : null;
-            }
-          } else if (typeof cab?.radio?.nextStation === 'function') {
-            station = cab.radio.nextStation();
-          }
-          const radioInfo = buildRadioPayload(station);
-          if (typeof onCabInteract === 'function') {
-            onCabInteract({
-              id: 'radio',
-              subId: radioAct,
-              label: hit.label,
-              station: radioInfo.station,
-              playing: radioInfo.playing,
-            });
-          }
-          emitHudUpdate();
-        } else {
-          if (typeof onCabInteract === 'function') {
-            onCabInteract({ id: hit.id, label: hit.label });
-          }
-        }
+        interacted = executeCabHit(hit);
       }
     } else if (kind === 'engine' && state.cameraView === 'engine') {
       const hit = raycastEngineAtClient(e.clientX, e.clientY);
       if (hit) {
+        interacted = true;
         if (typeof engineBay?.triggerPartInspect === 'function') {
           engineBay.triggerPartInspect(hit.id);
         }
@@ -5754,8 +7060,13 @@ export function createDesertGame({
       }
     } else if (kind === 'walk' && state.mode === 'walk') {
       if (state.activeInteractable) {
-        triggerWalkInteract(state.activeInteractable);
+        interacted = Boolean(triggerWalkInteract(state.activeInteractable));
       }
+    }
+
+    // Clean click on empty 3D canvas on desktop engages True GTA Pointer Lock mouse look!
+    if (!interacted && isMouseDesktop && !isPointerLocked() && !isOverlayBlockingPointerLock()) {
+      requestPointerLock();
     }
   }
 
@@ -5851,10 +7162,16 @@ export function createDesertGame({
     } else if (code === 'KeyE' && !e.repeat) {
       if (state.mode === 'walk') {
         if (!triggerWalkInteract()) {
-          refuelNow();
+          triggerInteract();
         }
       } else {
-        refuelNow();
+        triggerInteract();
+      }
+    } else if (code === 'KeyL' && !e.repeat) {
+      if (isPointerLocked()) {
+        exitPointerLock();
+      } else {
+        requestPointerLock();
       }
     } else if (code === 'KeyM' && !e.repeat) {
       toggleAudio();
@@ -5903,13 +7220,61 @@ export function createDesertGame({
     }
   }
 
+  // --- WebGL Context-Lost & Restored Crash Protection ---
+  function handleWebGLContextLost(e) {
+    if (e && typeof e.preventDefault === 'function') {
+      e.preventDefault();
+    }
+    webglContextLost = true;
+    clearInputs();
+    exitPointerLock();
+    if (rafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    audio.setSuspended(true);
+    if (typeof onWebGLStatus === 'function') {
+      onWebGLStatus('lost', { reason: 'webglcontextlost' });
+    }
+    emitHudUpdate();
+  }
+
+  function handleWebGLContextRestored() {
+    webglContextLost = false;
+    try {
+      resize();
+      if (aaaPipeline && !aaaPipelineFailed && typeof aaaPipeline.syncMaterials === 'function') {
+        aaaPipeline.syncMaterials(scene);
+      }
+      syncWorldModeVisibility();
+      if (worldMode !== 'real3d') {
+        updateWorldPartitionCulling(camera.position.x, camera.position.z);
+      }
+    } catch {}
+    audio.setSuspended(false);
+    if (typeof onWebGLStatus === 'function') {
+      onWebGLStatus('restored', { reason: 'webglcontextrestored' });
+    }
+    if (!disposed && rafId === null && typeof requestAnimationFrame === 'function') {
+      lastFrameMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      rafId = requestAnimationFrame(tick);
+    }
+    emitHudUpdate();
+  }
+
   let resizeObserver = null;
+  const webglDomEl = renderer?.domElement || canvas;
   if (typeof canvas.addEventListener === 'function') {
     canvas.addEventListener('pointerdown', handleCanvasPointerDown);
     canvas.addEventListener('pointermove', handleCanvasPointerMove);
     canvas.addEventListener('pointerup', handleCanvasPointerUp);
     canvas.addEventListener('pointercancel', handleCanvasPointerUp);
     canvas.addEventListener('pointerleave', handleCanvasPointerLeave);
+    canvas.addEventListener('mousemove', handlePointerLockMouseMove);
+  }
+  if (webglDomEl && typeof webglDomEl.addEventListener === 'function') {
+    webglDomEl.addEventListener('webglcontextlost', handleWebGLContextLost, false);
+    webglDomEl.addEventListener('webglcontextrestored', handleWebGLContextRestored, false);
   }
   if (typeof window !== 'undefined') {
     window.addEventListener('keydown', handleKeyDown, { passive: false });
@@ -5920,6 +7285,9 @@ export function createDesertGame({
   }
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    document.addEventListener('pointerlockchange', handlePointerLockChange);
+    document.addEventListener('pointerlockerror', handlePointerLockError);
+    document.addEventListener('mousemove', handlePointerLockMouseMove);
   }
   if (typeof ResizeObserver !== 'undefined') {
     resizeObserver = new ResizeObserver(() => resize());
@@ -5934,40 +7302,72 @@ export function createDesertGame({
     const eased = fuelAnim.physicalPump ? u : easeInOutCubic(u);
     state.fuelGal = lerp(fuelAnim.fromGal, fuelAnim.toGal, eased);
 
+    const pumpedBurstGal = fuelAnim.addGal * eased;
+    const deltaGal = Math.max(0, pumpedBurstGal - fuelAnim.lastDeltaGal);
+    fuelAnim.lastDeltaGal = pumpedBurstGal;
+
+    if (fuelAnim.isTerminalSession) {
+      pumpSession.sessionGallons += deltaGal;
+      const netUnit = fuelAnim.unitPrice * (1 - fuelAnim.cashbackRate);
+      state.totalSpent += deltaGal * netUnit;
+      state.savedVsLa += deltaGal * Math.max(0, LA_METRO_REG87_PRICE - netUnit);
+    }
+
+    const displayGal = fuelAnim.isTerminalSession ? pumpSession.sessionGallons : pumpedBurstGal;
+    const displayDollars = displayGal * fuelAnim.unitPrice;
+    const liveReceipt = buildPumpReceipt(displayGal, fuelAnim.unitPrice, fuelAnim.cashbackRate);
+
     // Tick the physical 3D fuel dispenser digital LCD readout + GTA Pump HUD live in real time!
-    const pumpedGal = fuelAnim.addGal * u;
-    const pumpedDollars = pumpedGal * fuelAnim.unitPrice;
     if (fuelAnim.physicalPump && fuelAnim.stationId && typeof stations?.updatePumpReadout === 'function') {
       try {
-        stations.updatePumpReadout(fuelAnim.stationId, pumpedGal, pumpedDollars, fuelAnim.unitPrice);
+        stations.updatePumpReadout(fuelAnim.stationId, displayGal, displayDollars, fuelAnim.unitPrice);
       } catch {}
     }
     if (typeof onPumpUpdate === 'function') {
       onPumpUpdate({
         active: u < 1,
-        gallons: pumpedGal,
-        dollars: pumpedDollars,
-        unitPrice: fuelAnim.unitPrice,
+        done: u >= 1,
+        mode: fuelAnim.mode,
         stationId: fuelAnim.stationId,
+        pumpId: fuelAnim.pumpId,
+        gallons: displayGal,
+        dollars: displayDollars,
+        unitPrice: fuelAnim.unitPrice,
+        fuelGal: round2(state.fuelGal),
+        tankCap: state.tankCap,
+        receipt: liveReceipt,
       });
     }
 
     if (u >= 1) {
       state.fuelGal = fuelAnim.toGal;
       const wasPhysical = fuelAnim.physicalPump;
+      const wasTerminal = fuelAnim.isTerminalSession;
       fuelAnim.active = false;
       fuelAnim.physicalPump = false;
       if (wasPhysical) {
         audio.setPumping(false);
         audio.playPumpShutoff();
-        if (typeof stations?.stopPumping === 'function') {
+        if (!wasTerminal && typeof stations?.stopPumping === 'function') {
           try {
             stations.stopPumping();
           } catch {}
         }
       }
       if (typeof onPumpUpdate === 'function') {
-        onPumpUpdate({ active: false });
+        onPumpUpdate({
+          active: false,
+          done: true,
+          mode: fuelAnim.mode,
+          stationId: fuelAnim.stationId,
+          pumpId: fuelAnim.pumpId,
+          gallons: displayGal,
+          dollars: displayDollars,
+          unitPrice: fuelAnim.unitPrice,
+          fuelGal: round2(state.fuelGal),
+          tankCap: state.tankCap,
+          receipt: liveReceipt,
+        });
       }
       evaluatePitStop(true);
       emitHudUpdate();
@@ -6537,24 +7937,59 @@ export function createDesertGame({
         camera.updateProjectionMatrix();
       }
     } else {
-      // Smooth spring camera lag behind the F-150 + subtle steering turn look-ahead + surface micro-shake
+      // True GTA V 360° Free-Orbit Chase Camera (Pointer Lock + Unlocked Drag-Orbit)
+      // Gently re-centers behind the F-150 ONLY after 2.4s of driving with zero mouse movement!
+      const isDraggingChase = pointerDrag.active && pointerDrag.kind === 'chase';
+      if (!isDraggingChase && absMph > 2.5) {
+        chaseOrbitIdleTimer += dt;
+        if (chaseOrbitIdleTimer >= CHASE_RECENTER_DELAY) {
+          const recenterRate = dampFactor(2.4, dt);
+          chaseYawOffset = normalizeAngle(chaseYawOffset * (1 - recenterRate));
+          chasePitchOffset = lerp(chasePitchOffset, 0, recenterRate);
+          if (Math.abs(chaseYawOffset) < 0.002) chaseYawOffset = 0;
+          if (Math.abs(chasePitchOffset) < 0.002) chasePitchOffset = 0;
+        }
+      } else if (isDraggingChase) {
+        chaseOrbitIdleTimer = 0;
+      }
+
       const backDist = 10.2 + speedRatio * 1.2 + chaseSpringLag + (state.reversing ? 1.2 : 0);
       const heightOffset = 4.05 + speedRatio * 0.24 + (state.reversing ? 0.6 : 0);
+      const pivotY = 1.65;
+      const baseHeightDelta = heightOffset - pivotY;
+      const orbitDist = Math.hypot(backDist, baseHeightDelta);
+      const baseElev = Math.atan2(baseHeightDelta, backDist);
+      const effElev = clamp(baseElev + chasePitchOffset, 0.05, 1.05);
+      const horizDist = orbitDist * Math.cos(effElev);
+      const vertOffset = pivotY + orbitDist * Math.sin(effElev);
+
+      const effHeading = normalizeAngle(chaseHeading + chaseYawOffset);
+      tmpChaseFwd.set(Math.sin(effHeading), 0, Math.cos(effHeading));
+      tmpChaseRight.set(-Math.cos(effHeading), 0, Math.sin(effHeading));
+
+      const orbitBlend = clamp(
+        (Math.abs(chaseYawOffset) + Math.abs(chasePitchOffset)) * 2.5,
+        0,
+        1
+      );
+      const steerLateral = state.steerAngle * 1.85 * speedRatio * (1 - orbitBlend);
+
       tmpDesiredCamPos
         .copy(tmpTruckPos)
-        .addScaledVector(tmpChaseFwd, -backDist)
-        .addScaledVector(WORLD_UP, heightOffset + roadShakeSmoothY)
-        .addScaledVector(tmpChaseRight, state.steerAngle * 1.85 * speedRatio + roadShakeSmoothX);
+        .addScaledVector(tmpChaseFwd, -horizDist)
+        .addScaledVector(WORLD_UP, vertOffset + roadShakeSmoothY)
+        .addScaledVector(tmpChaseRight, steerLateral + roadShakeSmoothX);
 
       const camGroundY = getGroundYSafe(tmpDesiredCamPos.x, tmpDesiredCamPos.z, tmpTruckPos.y);
-      const minCamY = Math.max(tmpTruckPos.y + 1.6, camGroundY + 1.8);
+      const minCamY = Math.max(tmpTruckPos.y + 1.15, camGroundY + 1.35);
       if (tmpDesiredCamPos.y < minCamY) tmpDesiredCamPos.y = minCamY;
 
+      const lookFwdDist = lerp(8.2, 1.2, orbitBlend);
       tmpDesiredLook
         .copy(tmpTruckPos)
-        .addScaledVector(tmpTruckForward, 8.2)
-        .addScaledVector(tmpTruckLeft, chaseLookAheadLat)
-        .addScaledVector(WORLD_UP, 1.5);
+        .addScaledVector(tmpChaseFwd, lookFwdDist)
+        .addScaledVector(tmpTruckLeft, chaseLookAheadLat * (1 - orbitBlend))
+        .addScaledVector(WORLD_UP, lerp(1.5, 1.55, orbitBlend));
 
       let chaseClipped = false;
       if (worldMode === 'real3d') {
@@ -6571,12 +8006,13 @@ export function createDesertGame({
         }
         tmpCurrentLook.copy(tmpDesiredLook);
       } else {
-        camera.position.lerp(tmpDesiredCamPos, dampFactor(chaseClipped ? 22.0 : 6.8, dt));
+        const posFollowRate = chaseClipped ? 22.0 : isDraggingChase || isPointerLocked() ? 16.0 : 6.8;
+        camera.position.lerp(tmpDesiredCamPos, dampFactor(posFollowRate, dt));
         if (chaseClipped) {
           // Guarantee camera.position itself never lingers behind a clipped photogrammetry building wall
           applyReal3DCameraClip(tmpPos, camera.position, dt, true);
         }
-        tmpCurrentLook.lerp(tmpDesiredLook, dampFactor(10.5, dt));
+        tmpCurrentLook.lerp(tmpDesiredLook, dampFactor(isDraggingChase || isPointerLocked() ? 18.0 : 10.5, dt));
       }
       camera.lookAt(tmpCurrentLook);
 
@@ -6783,7 +8219,7 @@ export function createDesertGame({
   let disposed = false;
 
   function tick(nowMs) {
-    if (disposed) return;
+    if (disposed || webglContextLost) return;
     rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(tick) : null;
 
     const rawDt = (nowMs - lastFrameMs) / 1000;
@@ -6863,11 +8299,16 @@ export function createDesertGame({
           : routeT;
     state.effectiveSkyT = lerp(state.effectiveSkyT, targetSkyT, dampFactor(3.2, dt));
 
-    // 4. Update Camera Director FIRST so Sky, CSM shadow frustum & 3D Tiles track exact live camera
+    // 4. Update Camera Director FIRST so Sky, World Partition, CSM shadow frustum & 3D Tiles track exact live camera
     if ((state.cameraView === 'cab' || state.cameraView === 'engine') && truck?.group) {
       truck.group.updateMatrixWorld(true);
     }
     stepCamera(dt, elapsedTimeSec);
+
+    // 4b. True World Partition Visibility Culling every frame (slashes draw calls from 10,160 -> <600!)
+    if (!inReal3d) {
+      updateWorldPartitionCulling(camera.position.x, camera.position.z);
+    }
 
     // 5. Stream Live Google Earth 3D Tiles when in 'real3d' mode, or update Custom World when in 'custom' mode
     const interiorZone = detectInteriorZone(activeX, activeZ);
@@ -6996,15 +8437,15 @@ export function createDesertGame({
       interiorState.lovesAppActive = state.lovesAppActive;
       interiorState.cameraPos = camera.position;
 
-      if (typeof stations?.update === 'function') {
+      if ((worldPartitionAnyStationVisible || fuelAnim.active) && typeof stations?.update === 'function') {
         stations.update(dt, tmpPlayerWorldPos, interiorState);
       }
 
-      if (typeof venueInteriors?.update === 'function') {
+      if (worldPartitionPhoenixVisible && typeof venueInteriors?.update === 'function') {
         venueInteriors.update(dt, tmpPlayerWorldPos, interiorState);
       }
 
-      if (typeof venues?.update === 'function') {
+      if (worldPartitionPhoenixVisible && typeof venues?.update === 'function') {
         venuesEnvState.sunDir = atmoRes?.sunDir || null;
         venuesEnvState.sunColor = atmoRes?.sunColor || null;
         venuesEnvState.skyColor = atmoRes?.skyColor || null;
@@ -7115,7 +8556,11 @@ export function createDesertGame({
         renderer.render(scene, camera);
       }
     } else {
-      renderer.render(scene, camera);
+      try {
+        renderer.render(scene, camera);
+      } catch (err) {
+        console.warn('[game-engine] WebGL render error:', err?.message || err);
+      }
     }
 
     // 10. Throttled HUD telemetry update (~15 Hz)
@@ -7143,6 +8588,11 @@ export function createDesertGame({
       canvas.removeEventListener('pointerup', handleCanvasPointerUp);
       canvas.removeEventListener('pointercancel', handleCanvasPointerUp);
       canvas.removeEventListener('pointerleave', handleCanvasPointerLeave);
+      canvas.removeEventListener('mousemove', handlePointerLockMouseMove);
+    }
+    if (webglDomEl && typeof webglDomEl.removeEventListener === 'function') {
+      webglDomEl.removeEventListener('webglcontextlost', handleWebGLContextLost);
+      webglDomEl.removeEventListener('webglcontextrestored', handleWebGLContextRestored);
     }
     if (typeof window !== 'undefined') {
       window.removeEventListener('keydown', handleKeyDown);
@@ -7153,7 +8603,11 @@ export function createDesertGame({
     }
     if (typeof document !== 'undefined') {
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      document.removeEventListener('pointerlockchange', handlePointerLockChange);
+      document.removeEventListener('pointerlockerror', handlePointerLockError);
+      document.removeEventListener('mousemove', handlePointerLockMouseMove);
     }
+    exitPointerLock();
     if (controls && typeof controls.dispose === 'function') {
       controls.dispose();
     }
@@ -7227,6 +8681,16 @@ export function createDesertGame({
     setFuelConfig,
     refuelNow,
     stopPumping,
+    openTruckFuelDoor,
+    isTruckFuelDoorOpen,
+    openPumpTerminal,
+    payAtPump,
+    startAuthorizedPump,
+    pauseAuthorizedPump,
+    finishPumpSession,
+    requestPointerLock,
+    exitPointerLock,
+    isPointerLocked,
     setTouchInput,
     toggleAudio,
     lookAtCabItem,

@@ -198,31 +198,31 @@ function createSunStarburstTexture(THREE) {
       const half = s * 0.5;
       ctx.clearRect(0, 0, s, s);
 
-      // Soft warm solar corona
+      // Crisp specular solar glint core with tight photorealistic aureole
       const grad = ctx.createRadialGradient(half, half, 0, half, half, half);
-      grad.addColorStop(0.0, 'rgba(255, 255, 248, 1.0)');
-      grad.addColorStop(0.10, 'rgba(255, 244, 214, 0.92)');
-      grad.addColorStop(0.26, 'rgba(255, 210, 145, 0.42)');
-      grad.addColorStop(0.55, 'rgba(255, 168, 92, 0.10)');
-      grad.addColorStop(1.0, 'rgba(255, 140, 60, 0.0)');
+      grad.addColorStop(0.0, 'rgba(255, 255, 248, 0.96)');
+      grad.addColorStop(0.06, 'rgba(255, 246, 224, 0.78)');
+      grad.addColorStop(0.16, 'rgba(255, 224, 174, 0.28)');
+      grad.addColorStop(0.38, 'rgba(255, 186, 118, 0.06)');
+      grad.addColorStop(1.0, 'rgba(255, 150, 75, 0.0)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, s, s);
 
-      // Crisp 6-point optical diffraction spikes
+      // Delicate cinema-grade 6-point optical diffraction spikes
       ctx.save();
       ctx.translate(half, half);
       ctx.globalCompositeOperation = 'lighter';
       for (let i = 0; i < 6; i++) {
         ctx.save();
         ctx.rotate((i * Math.PI) / 3 + 0.14);
-        const len = i % 2 === 0 ? half * 0.96 : half * 0.72;
-        const w = i % 2 === 0 ? 3.2 : 2.1;
+        const len = i % 2 === 0 ? half * 0.88 : half * 0.62;
+        const w = i % 2 === 0 ? 1.8 : 1.25;
         const sg = ctx.createLinearGradient(-len, 0, len, 0);
-        sg.addColorStop(0.0, 'rgba(255, 224, 170, 0.0)');
-        sg.addColorStop(0.45, 'rgba(255, 242, 210, 0.48)');
-        sg.addColorStop(0.5, 'rgba(255, 255, 248, 0.85)');
-        sg.addColorStop(0.55, 'rgba(255, 242, 210, 0.48)');
-        sg.addColorStop(1.0, 'rgba(255, 224, 170, 0.0)');
+        sg.addColorStop(0.0, 'rgba(255, 228, 182, 0.0)');
+        sg.addColorStop(0.44, 'rgba(255, 244, 218, 0.30)');
+        sg.addColorStop(0.5, 'rgba(255, 255, 248, 0.74)');
+        sg.addColorStop(0.56, 'rgba(255, 244, 218, 0.30)');
+        sg.addColorStop(1.0, 'rgba(255, 228, 182, 0.0)');
         ctx.fillStyle = sg;
         ctx.fillRect(-len, -w * 0.5, len * 2, w);
         ctx.restore();
@@ -231,13 +231,13 @@ function createSunStarburstTexture(THREE) {
     },
     (nx, ny, data, idx) => {
       const r = Math.hypot(nx, ny);
-      const glow = Math.exp(-r * r * 7.5);
+      const glow = Math.exp(-r * r * 14.0) * 0.92 + Math.exp(-r * r * 4.5) * 0.16;
       const ang = Math.atan2(ny, nx);
-      const spikes = Math.pow(Math.max(0, Math.abs(Math.cos(ang * 3))), 18) * Math.exp(-r * 2.8) * 0.65;
+      const spikes = Math.pow(Math.max(0, Math.abs(Math.cos(ang * 3))), 28) * Math.exp(-r * 3.6) * 0.48;
       const v = clamp(glow + spikes, 0, 1);
       data[idx] = 255;
-      data[idx + 1] = Math.round(lerp(185, 252, v));
-      data[idx + 2] = Math.round(lerp(110, 238, v));
+      data[idx + 1] = Math.round(lerp(195, 252, v));
+      data[idx + 2] = Math.round(lerp(130, 240, v));
       data[idx + 3] = Math.round(v * 255);
     }
   );
@@ -249,45 +249,64 @@ function createHexGhostTexture(THREE) {
     128,
     (ctx, s) => {
       const half = s * 0.5;
-      const rad = half * 0.78;
+      const rad = half * 0.74;
       ctx.clearRect(0, 0, s, s);
 
+      // Subtle cinema-grade soft optical iris ghost (delicate translucent sheen, zero hard polygon sticker)
       ctx.save();
       ctx.translate(half, half);
+
+      // Soft outer optical bokeh feather
+      const outer = ctx.createRadialGradient(0, 0, rad * 0.25, 0, 0, rad * 1.15);
+      outer.addColorStop(0.0, 'rgba(255, 244, 228, 0.04)');
+      outer.addColorStop(0.58, 'rgba(255, 232, 202, 0.08)');
+      outer.addColorStop(0.80, 'rgba(230, 218, 255, 0.14)');
+      outer.addColorStop(0.92, 'rgba(255, 206, 168, 0.06)');
+      outer.addColorStop(1.0, 'rgba(255, 185, 130, 0.0)');
+      ctx.fillStyle = outer;
+      ctx.beginPath();
+      ctx.arc(0, 0, rad * 1.15, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Delicate softly rounded 6-blade aperture caustic hint
       ctx.beginPath();
       for (let i = 0; i < 6; i++) {
-        const a = (i * Math.PI) / 3 - Math.PI / 6;
-        const px = Math.cos(a) * rad;
-        const py = Math.sin(a) * rad;
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
+        const a0 = (i * Math.PI) / 3 - Math.PI / 6;
+        const a1 = ((i + 1) * Math.PI) / 3 - Math.PI / 6;
+        const aMid = (a0 + a1) * 0.5;
+        const p0x = Math.cos(a0) * rad * 0.86;
+        const p0y = Math.sin(a0) * rad * 0.86;
+        const ctrlX = Math.cos(aMid) * rad * 0.96;
+        const ctrlY = Math.sin(aMid) * rad * 0.96;
+        const p1x = Math.cos(a1) * rad * 0.86;
+        const p1y = Math.sin(a1) * rad * 0.86;
+        if (i === 0) ctx.moveTo(p0x, p0y);
+        ctx.quadraticCurveTo(ctrlX, ctrlY, p1x, p1y);
       }
       ctx.closePath();
 
-      const fill = ctx.createRadialGradient(0, 0, rad * 0.1, 0, 0, rad);
-      fill.addColorStop(0.0, 'rgba(255, 244, 228, 0.16)');
-      fill.addColorStop(0.72, 'rgba(255, 232, 200, 0.24)');
-      fill.addColorStop(0.92, 'rgba(255, 210, 165, 0.44)');
-      fill.addColorStop(1.0, 'rgba(255, 185, 130, 0.0)');
+      const fill = ctx.createRadialGradient(0, 0, rad * 0.08, 0, 0, rad * 0.94);
+      fill.addColorStop(0.0, 'rgba(255, 246, 232, 0.04)');
+      fill.addColorStop(0.66, 'rgba(255, 236, 208, 0.07)');
+      fill.addColorStop(0.88, 'rgba(255, 220, 182, 0.15)');
+      fill.addColorStop(1.0, 'rgba(255, 195, 148, 0.0)');
       ctx.fillStyle = fill;
       ctx.fill();
-
-      ctx.lineWidth = 2.0;
-      ctx.strokeStyle = 'rgba(255, 236, 206, 0.36)';
-      ctx.stroke();
       ctx.restore();
     },
     (nx, ny, data, idx) => {
-      // Regular hexagon SDF
+      // Soft blended circular-hexagonal optical aperture bokeh
       const ax = Math.abs(nx);
       const ay = Math.abs(ny);
       const hexDist = Math.max(ax * 0.866025 + ay * 0.5, ay);
-      const inside = 1 - smoothstep(0.68, 0.78, hexDist);
-      const rim = smoothstep(0.55, 0.70, hexDist) * inside;
-      const alpha = clamp(inside * 0.22 + rim * 0.28, 0, 1);
+      const circDist = Math.hypot(nx, ny);
+      const d = lerp(circDist, hexDist, 0.35);
+      const inside = 1 - smoothstep(0.56, 0.82, d);
+      const rim = Math.exp(-Math.pow((d - 0.66) * 8.5, 2)) * 0.14;
+      const alpha = clamp(inside * 0.07 + rim, 0, 1);
       data[idx] = 255;
-      data[idx + 1] = 232;
-      data[idx + 2] = 196;
+      data[idx + 1] = 236;
+      data[idx + 2] = 208;
       data[idx + 3] = Math.round(alpha * 255);
     }
   );
@@ -301,23 +320,23 @@ function createAnamorphicHaloTexture(THREE) {
       const half = s * 0.5;
       ctx.clearRect(0, 0, s, s);
 
-      // Subtle warm ring halo
-      const ring = ctx.createRadialGradient(half, half, half * 0.54, half, half, half * 0.94);
-      ring.addColorStop(0.0, 'rgba(255, 210, 145, 0.0)');
-      ring.addColorStop(0.45, 'rgba(255, 218, 164, 0.24)');
-      ring.addColorStop(0.68, 'rgba(185, 224, 255, 0.16)');
+      // Ultra-subtle optical outer ring hint
+      const ring = ctx.createRadialGradient(half, half, half * 0.58, half, half, half * 0.92);
+      ring.addColorStop(0.0, 'rgba(255, 218, 168, 0.0)');
+      ring.addColorStop(0.45, 'rgba(255, 224, 178, 0.08)');
+      ring.addColorStop(0.72, 'rgba(195, 226, 255, 0.06)');
       ring.addColorStop(1.0, 'rgba(180, 215, 255, 0.0)');
       ctx.fillStyle = ring;
       ctx.fillRect(0, 0, s, s);
 
-      // Cinema horizontal anamorphic streak
+      // Soft photorealistic horizontal cinema anamorphic streak
       ctx.save();
       ctx.translate(half, half);
-      ctx.scale(1.0, 0.12);
+      ctx.scale(1.0, 0.075);
       const streak = ctx.createRadialGradient(0, 0, 0, 0, 0, half);
-      streak.addColorStop(0.0, 'rgba(255, 245, 226, 0.72)');
-      streak.addColorStop(0.32, 'rgba(255, 212, 152, 0.34)');
-      streak.addColorStop(0.7, 'rgba(195, 225, 255, 0.10)');
+      streak.addColorStop(0.0, 'rgba(255, 248, 234, 0.62)');
+      streak.addColorStop(0.28, 'rgba(255, 220, 170, 0.24)');
+      streak.addColorStop(0.65, 'rgba(195, 225, 255, 0.07)');
       streak.addColorStop(1.0, 'rgba(180, 210, 255, 0.0)');
       ctx.fillStyle = streak;
       ctx.beginPath();
@@ -327,12 +346,12 @@ function createAnamorphicHaloTexture(THREE) {
     },
     (nx, ny, data, idx) => {
       const r = Math.hypot(nx, ny);
-      const ring = Math.exp(-Math.pow((r - 0.68) * 9.5, 2)) * 0.24;
-      const streak = Math.exp(-(nx * nx * 2.4 + ny * ny * 90.0)) * 0.65;
+      const ring = Math.exp(-Math.pow((r - 0.70) * 10.5, 2)) * 0.08;
+      const streak = Math.exp(-(nx * nx * 2.8 + ny * ny * 150.0)) * 0.56;
       const a = clamp(ring + streak, 0, 1);
       data[idx] = 255;
-      data[idx + 1] = 228;
-      data[idx + 2] = 192;
+      data[idx + 1] = 232;
+      data[idx + 2] = 200;
       data[idx + 3] = Math.round(a * 255);
     }
   );
@@ -497,7 +516,7 @@ const WATER_VERTEX_SHADER = /* glsl */ `
     vec3 B = vec3(0.0, 0.0, 1.0);
     float crestAccum = 0.0;
 
-    vec2 f = normalize(uFlowDir + vec2(1e-5, 0.0));
+    vec2 f = length(uFlowDir) > 1e-5 ? normalize(uFlowDir) : vec2(0.0, 1.0);
     vec2 fPerp = vec2(-f.y, f.x);
 
     if (uIsPool > 0.5) {
@@ -638,11 +657,11 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
     float viewDist = max(length(viewVec), 0.001);
     vec3 V = viewVec / viewDist;
 
-    vec3 L = normalize(uSunDir + vec3(0.0, 1e-5, 0.0));
+    vec3 L = length(uSunDir) > 1e-5 ? normalize(uSunDir) : vec3(0.0, 1.0, 0.0);
     float sunUp = smoothstep(-0.08, 0.18, L.y);
 
     // Dual-layer scrolling capillary micro-normal detail
-    vec2 flow = normalize(uFlowDir + vec2(1e-5, 0.0));
+    vec2 flow = length(uFlowDir) > 1e-5 ? normalize(uFlowDir) : vec2(0.0, 1.0);
     float detailFreq = mix(0.42, 2.65, uIsPool) * mix(1.0, 1.55, uHotTub);
     vec2 p1 = vWorldPos.xz * detailFreq - flow * uTime * mix(0.85, 0.22, uIsPool);
     vec2 p2 = vWorldPos.xz * (detailFreq * 1.73) + vec2(flow.y, -flow.x) * uTime * mix(0.55, 0.34, uIsPool);
@@ -719,20 +738,20 @@ const WATER_FRAGMENT_SHADER = /* glsl */ `
     float oneMinus2 = oneMinusNdotV * oneMinusNdotV;
     float fresnel = 0.02 + 0.98 * (oneMinus2 * oneMinus2 * oneMinusNdotV);
 
-    // Sky zenith/horizon reflection along R
+    // Sky zenith/horizon reflection along R harmonized with refined photographic sky & sun glint
     vec3 R = reflect(-V, N);
     float rElev = clamp(R.y, 0.0, 1.0);
-    vec3 skyRefl = mix(uHorizonColor, uSkyColor, pow(max(rElev, 1e-4), 0.55));
+    vec3 skyRefl = mix(uHorizonColor, uSkyColor, pow(max(rElev, 1e-4), 0.52));
     float reflSun = max(dot(R, L), 0.0);
-    skyRefl += uSunColor * pow(max(reflSun, 1e-4), 14.0) * 0.38 * max(sunUp, 0.25);
+    skyRefl += uSunColor * pow(max(reflSun, 1e-4), 22.0) * 0.44 * max(sunUp, 0.25);
 
     // Dual-lobe GGX sun/moon specular sparkle glints (HDR bloom-safe soft shoulder)
     vec3 H = normalize(L + V);
     float NdotH = max(dot(N, H), 0.0);
-    float specSharp = ggxDistribution(NdotH, mix(0.095, 0.075, uIsPool)) * 0.044;
-    float specBroad = ggxDistribution(NdotH, 0.28) * 0.098;
-    float specRaw = (specSharp + specBroad) * clamp(uSunIntensity * 0.55, 0.20, 1.45) * max(sunUp, 0.28) * (0.28 + 0.72 * fresnel);
-    float specClamped = specRaw / (1.0 + specRaw * 0.34);
+    float specSharp = ggxDistribution(NdotH, mix(0.085, 0.068, uIsPool)) * 0.046;
+    float specBroad = ggxDistribution(NdotH, 0.26) * 0.094;
+    float specRaw = (specSharp + specBroad) * clamp(uSunIntensity * 0.52, 0.20, 1.45) * max(sunUp, 0.28) * (0.28 + 0.72 * fresnel);
+    float specClamped = specRaw / (1.0 + specRaw * 0.36);
     vec3 specular = uSunColor * specClamped;
 
     vec3 color = mix(litBody, skyRefl, clamp(fresnel * mix(0.88, 0.72, uIsPool), 0.0, 0.92));
@@ -834,11 +853,11 @@ export function createRealisticWater(THREE, width, depth, style = 'river', optio
     uAbsorption: { value: absorptionDefault },
     uSunDir: { value: new THREE.Vector3(0.45, 0.72, 0.52).normalize() },
     uSunColor: { value: new THREE.Color('#fff2d6') },
-    uSunIntensity: { value: 1.95 },
-    uSkyColor: { value: new THREE.Color('#3a7bd5') },
-    uHorizonColor: { value: new THREE.Color('#9ec5e8') },
-    uFogColor: { value: new THREE.Color('#c4b8a8') },
-    uFogDensity: { value: finiteOr(options.fogDensity, isPool ? 0.00016 : 0.00038) },
+    uSunIntensity: { value: 2.10 },
+    uSkyColor: { value: new THREE.Color('#2a64c3') },
+    uHorizonColor: { value: new THREE.Color('#86add4') },
+    uFogColor: { value: new THREE.Color('#b8ac9e') },
+    uFogDensity: { value: finiteOr(options.fogDensity, isPool ? 0.00014 : 0.00025) },
     uCameraPos: { value: new THREE.Vector3(0, 10, 0) },
     uHasCameraPos: { value: 0.0 },
     uCausticStrength: { value: finiteOr(options.causticStrength, isPool ? 1.15 : 0.72) },
@@ -953,16 +972,54 @@ const CLOUD_FRAGMENT_SHADER = /* glsl */ `
     return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
   }
 
-  float cFbm(vec2 p) {
+  // Rotated 5-octave FBM for organic Southwest cumulus macro cloud structure
+  float cFbm5(vec2 p) {
     float v = 0.0;
     float a = 0.5;
     mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
     for (int i = 0; i < 5; i++) {
       v += a * cNoise(p);
-      p = rot * p * 2.04 + vec2(19.7, 13.1);
+      p = rot * p * 2.03 + vec2(19.7, 13.1);
       a *= 0.5;
     }
     return v;
+  }
+
+  // Fast rotated 3-octave FBM matched to cFbm5 energy for raymarching & wispy detail erosion
+  float cFbm3(vec2 p) {
+    float v = 0.0;
+    float a = 0.56;
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    for (int i = 0; i < 3; i++) {
+      v += a * cNoise(p);
+      p = rot * p * 2.04 + vec2(11.3, 17.9);
+      a *= 0.49;
+    }
+    return v;
+  }
+
+  // Billow-ridge turbulence (1.0 - abs(n * 2.0 - 1.0)) for 3D cauliflower cumulus puffs
+  float cBillow3(vec2 p) {
+    float v = 0.0;
+    float a = 0.56;
+    mat2 rot = mat2(0.80, -0.60, 0.60, 0.80);
+    for (int i = 0; i < 3; i++) {
+      float n = cNoise(p);
+      float ridge = 1.0 - abs(n * 2.0 - 1.0);
+      v += a * (ridge * ridge);
+      p = rot * p * 2.08 + vec2(7.3, 23.5);
+      a *= 0.49;
+    }
+    return v;
+  }
+
+  // Analytical curved-Earth ray distance to spherical cloud deck at altitude h (km, R = 6371 km)
+  // Rationalized exact form of sqrt(R*R*y*y + 2*R*h + h*h) - R*y for full float32 precision
+  float rayDist(float y, float h) {
+    float R = 6371.0;
+    float ry = R * max(y, 0.0);
+    float num = 2.0 * R * h + h * h;
+    return num / max(sqrt(ry * ry + num) + ry, 1e-4);
   }
 
   float hgPhase(float cosTheta, float g) {
@@ -971,83 +1028,156 @@ const CLOUD_FRAGMENT_SHADER = /* glsl */ `
     return (1.0 - g2) / (12.5663706 * pow(denom, 1.5));
   }
 
+  // Matched cumulus density evaluator for 4-step directional optical-depth raymarch
+  float sampleCumulusDensity(vec2 uv, float threshold) {
+    float base = cFbm3(uv);
+    float n = cNoise(uv * 1.52 + vec2(3.7, -2.1));
+    float ridge = 1.0 - abs(n * 2.0 - 1.0);
+    float shape = base * 0.64 + (ridge * ridge) * 0.36;
+    return smoothstep(threshold - 0.05, threshold + 0.22, shape);
+  }
+
   void main() {
     vec3 dir = normalize(vLocalDir);
     if (dir.y < 0.008) discard;
 
-    // Curved-atmosphere projection onto two parallax altitudes (zero pole pinch)
-    vec2 projLow = dir.xz / (dir.y + 0.165);
-    vec2 projHigh = dir.xz / (dir.y + 0.25);
+    // Curved-Earth dual-altitude spherical projection (receding cloud streets down to dir.y ~ 0.03)
+    float dLow = rayDist(dir.y, 1.8);
+    float dHigh = rayDist(dir.y, 5.6);
+    vec2 pLow = dir.xz * dLow;
+    vec2 pHigh = dir.xz * dHigh;
 
-    vec2 camOffsetLow = uCameraXZ.xz * 0.00018;
-    vec2 camOffsetHigh = uCameraXZ.xz * 0.00007;
-    vec2 windLow = vec2(uTime * 0.011, uTime * 0.0045);
-    vec2 windHigh = vec2(uTime * 0.019, -uTime * 0.006);
+    vec2 camOffsetLow = uCameraXZ.xz * 0.000155;
+    vec2 camOffsetHigh = uCameraXZ.xz * 0.000055;
+    vec2 windLow = vec2(uTime * 0.014, uTime * 0.0055);
+    vec2 windHigh = vec2(uTime * 0.026, -uTime * 0.011);
 
-    // Layer 1: Sculpted Southwest cumulus cotton puffs
-    vec2 uvCumulus = projLow * 0.68 + camOffsetLow + windLow;
-    float baseShape = cFbm(uvCumulus);
-    float detail = cFbm(uvCumulus * 2.35 - windLow * 1.4);
-    float sculpted = baseShape * 0.74 + detail * 0.26;
+    // ------------------------------------------------------------------------
+    // Layer 1: Sculpted Volumetric Cumulus Deck (altLow = 1.8 km)
+    // ------------------------------------------------------------------------
+    vec2 uvCumulus = pLow * 0.155 + camOffsetLow + windLow;
+    float baseFbm = cFbm5(uvCumulus);
+    float billow = cBillow3(uvCumulus * 1.52 + vec2(3.7, -2.1));
+    vec2 domainWarp = vec2(baseFbm - 0.48, billow - 0.44) * 0.45;
+    float detail = cFbm3(uvCumulus * 3.25 + domainWarp - windLow * 1.5);
 
-    float threshold = mix(0.64, 0.38, clamp(uCoverage, 0.0, 1.0));
-    float cumulus = smoothstep(threshold, threshold + 0.22, sculpted);
+    float macroShape = baseFbm * 0.64 + billow * 0.36;
+    float threshold = mix(0.62, 0.37, clamp(uCoverage, 0.0, 1.0));
+    float rawCumulus = smoothstep(threshold - 0.04, threshold + 0.21, macroShape);
+    float edgeErode = (detail - 0.48) * 0.46 * (1.0 - rawCumulus * 0.55);
+    float cumulus = smoothstep(threshold, threshold + 0.20, macroShape + edgeErode);
 
-    // Directional optical thickness toward sun/moon for volumetric self-shadowing
+    // Active directional celestial light (sun during day/golden, moon at night)
     vec3 activeLightDir = normalize(mix(uSunDir, uMoonDir, smoothstep(0.55, 0.92, uNightFactor)));
-    vec2 lightStep = activeLightDir.xz * 0.17;
-    float lightSample1 = cFbm(uvCumulus + lightStep);
-    float lightSample2 = cFbm(uvCumulus + lightStep * 2.2);
-    float occ = smoothstep(threshold - 0.06, threshold + 0.30, lightSample1 * 0.62 + lightSample2 * 0.38);
-    float transmittance = exp(-occ * 2.15);
+    float cosTheta = clamp(dot(dir, activeLightDir), -1.0, 1.0);
+    // Dual-Lobe Henyey-Greenstein phase scattering for crisp sunlit silver-lining rims
+    float dualHG = 0.72 * hgPhase(cosTheta, 0.78) + 0.28 * hgPhase(cosTheta, -0.26);
 
-    // Powder-sugar scattering gives fluffy cotton rims while preserving rich cool undersides
-    float powder = 1.0 - exp(-cumulus * 2.2);
-    float cosTheta = dot(dir, activeLightDir);
-    float forwardScatter = hgPhase(cosTheta, 0.70) * 0.58 + hgPhase(cosTheta, -0.22) * 0.22;
-    float silverLining = clamp(forwardScatter, 0.0, 1.65) * (0.28 + 0.72 * transmittance);
+    // 4-step directional optical-depth raymarching toward activeLightDir (skipped on clear sky pixels!)
+    float opticalDepth = 0.0;
+    if (cumulus > 0.004) {
+      float lightY = max(abs(activeLightDir.y) + 0.28, 0.32);
+      vec2 sunProj = activeLightDir.xz / lightY;
+      float projLen = length(sunProj);
+      if (projLen > 1.75) {
+        sunProj *= 1.75 / projLen;
+      }
+      vec2 lightStep = sunProj * 0.135;
 
-    // Layer 2: Crisp high-altitude windswept desert cirrus wisps
-    vec2 uvCirrus = vec2(projHigh.x * 1.55, projHigh.y * 0.62) + camOffsetHigh + windHigh;
-    float cirrusRaw = cFbm(uvCirrus * 1.15);
-    float cirrus = smoothstep(0.54, 0.84, cirrusRaw) * 0.44;
+      float s1 = sampleCumulusDensity(uvCumulus + lightStep * 0.55, threshold);
+      float s2 = sampleCumulusDensity(uvCumulus + lightStep * 1.25, threshold);
+      float s3 = sampleCumulusDensity(uvCumulus + lightStep * 2.25, threshold);
+      float s4 = sampleCumulusDensity(uvCumulus + lightStep * 3.60, threshold);
 
-    // Combine cloud lighting for Day (crisp white cotton tops vs cool slate-indigo undersides) / Golden / Night
-    float sunsetWarmth = smoothstep(0.30, 0.02, max(uSunDir.y, -0.05)) * (1.0 - uNightFactor);
-    vec3 warmSunlitTop = mix(vec3(1.18, 1.17, 1.14), uSunColor * 1.22, 0.26 + 0.62 * sunsetWarmth);
-    vec3 dayCoolShadow = uSkyZenith * 0.44 + vec3(0.11, 0.16, 0.26);
-    vec3 sunsetShadow = vec3(0.24, 0.12, 0.19);
-    vec3 deepCoolShadow = mix(dayCoolShadow, sunsetShadow, sunsetWarmth * 0.82);
+      opticalDepth = (s1 * 0.36 + s2 * 0.30 + s3 * 0.20 + s4 * 0.14) * 1.06 + cumulus * 0.14;
+    }
 
-    vec3 litNight = vec3(0.11, 0.16, 0.28);
-    vec3 shadowNight = vec3(0.014, 0.022, 0.048);
+    // Beer-Lambert transmittance + Powder-Sugar multiple scattering
+    float transmittance = exp(-opticalDepth * 2.45);
+    float powder = 1.0 - exp(-cumulus * 2.6);
+    float silverEdge = (1.0 - cumulus * 0.50) * (0.24 + 0.76 * transmittance);
+    float silverLining = clamp(dualHG * 1.28, 0.0, 2.20) * silverEdge;
+
+    // ------------------------------------------------------------------------
+    // Layer 2: Altocumulus Mackerel Sheets & High Cirrus (altHigh = 5.6 km)
+    // ------------------------------------------------------------------------
+    vec2 uvAlto = pHigh * 0.056 + camOffsetHigh + windHigh;
+    float altoPatch = cFbm3(uvAlto * 0.48 + vec2(4.2, -3.1));
+    float altoCell = 1.0 - abs(cNoise(vec2(uvAlto.x * 2.55 + altoPatch * 1.35, uvAlto.y * 1.35 - altoPatch * 0.6)) * 2.0 - 1.0);
+    float altoBand = 0.5 + 0.5 * sin(uvAlto.x * 3.4 + uvAlto.y * 1.1 + altoPatch * 4.8);
+    float altocumulus = smoothstep(0.47, 0.78, altoPatch * 0.54 + altoCell * 0.30 + altoBand * 0.16)
+                      * smoothstep(0.37, 0.66, altoPatch)
+                      * mix(0.34, 0.62, clamp(uCoverage, 0.0, 1.0));
+
+    vec2 uvCirrus = vec2(pHigh.x * 0.040, pHigh.y * 0.112) + camOffsetHigh * 0.7 + windHigh * 1.35;
+    float cirrusShear = cNoise(uvCirrus * 0.82 + vec2(-2.5, 6.1));
+    float cirrusRaw = cFbm3(uvCirrus + vec2(cirrusShear * 0.88, -cirrusShear * 0.24));
+    float cirrus = smoothstep(0.55, 0.86, cirrusRaw) * 0.36;
+
+    float highAlpha = clamp(altocumulus + cirrus * (1.0 - altocumulus * 0.58), 0.0, 0.72);
+
+    // ------------------------------------------------------------------------
+    // Dramatic Volumetric Cloud Shading (Day / Golden Hour / Moonlit Night)
+    // ------------------------------------------------------------------------
+    float sunsetWarmth = smoothstep(0.30, 0.015, max(uSunDir.y, -0.05)) * (1.0 - uNightFactor);
+
+    // Crisp alabaster sunlit crests in daytime -> burning amber-copper rims at golden hour
+    vec3 daySunlitTop = mix(vec3(1.24, 1.22, 1.18), uSunColor * 1.28, 0.28);
+    vec3 goldenSunlitTop = mix(uSunColor * 1.36, vec3(1.44, 0.64, 0.22), 0.48);
+    vec3 warmSunlitTop = mix(daySunlitTop, goldenSunlitTop, sunsetWarmth);
+
+    // Deep sculptural cool slate-blue/indigo-grey undersides -> deep plum-slate storm bellies at golden hour
+    vec3 dayCoolShadow = mix(vec3(0.082, 0.112, 0.192), uSkyZenith * 0.26 + vec3(0.052, 0.078, 0.142), 0.55);
+    vec3 sunsetShadow = vec3(0.105, 0.058, 0.122);
+    vec3 deepCoolShadow = mix(dayCoolShadow, sunsetShadow, sunsetWarmth * 0.88);
+
+    // Crisp silver moonlit rims over deep midnight indigo at night
+    vec3 litNight = vec3(0.21, 0.29, 0.48);
+    vec3 shadowNight = vec3(0.011, 0.017, 0.040);
 
     vec3 litCol = mix(warmSunlitTop, litNight, uNightFactor);
     vec3 shadCol = mix(deepCoolShadow, shadowNight, uNightFactor);
+    vec3 rimCol = mix(mix(vec3(1.42, 1.40, 1.34), vec3(1.46, 0.72, 0.26), sunsetWarmth), vec3(0.34, 0.44, 0.68), uNightFactor);
 
-    // Sculpted 3D cloud-puff shading: bright cotton crests, cool shaded bellies
-    float lightMix = clamp(transmittance * 0.76 + powder * 0.20 + (1.0 - cumulus) * 0.08, 0.0, 1.0);
-    lightMix = smoothstep(0.10, 0.90, lightMix);
+    // Sculpted cauliflower 3D shading: bright sunlit crowns vs deep shaded cloud bellies
+    float billowCrest = smoothstep(0.30, 0.76, billow);
+    float directLight = transmittance * mix(0.64, 1.42, powder);
+    float crownLift = billowCrest * (0.12 + 0.42 * transmittance);
+    float lightMix = clamp(directLight * 0.90 + crownLift + (1.0 - cumulus) * 0.07, 0.0, 1.0);
+    lightMix = smoothstep(0.07, 0.90, lightMix);
+
     vec3 cumulusColor = mix(shadCol, litCol, lightMix);
-    cumulusColor += litCol * silverLining * mix(0.28, 0.16, uNightFactor) * (1.0 - cumulus * 0.45);
+    cumulusColor += rimCol * silverLining * mix(0.42, 0.26, uNightFactor);
 
-    // Keep cirrus wisps crisp white-gold against the cerulean blue sky (never washed into white fog)
-    vec3 cirrusColor = mix(litCol * 0.94, shadCol * 0.45 + litCol * 0.55, 0.18);
+    // Layer 2 lighting: sunlit dappled altocumulus mackerel ripples + glowing upper cirrus streaks
+    float altoLit = smoothstep(0.24, 0.82, altoCell * 0.76 + 0.24 * clamp(cosTheta * 0.5 + 0.5, 0.0, 1.0));
+    vec3 altoColor = mix(mix(shadCol, litCol, 0.34), litCol * 0.98, altoLit);
+    vec3 cirrusColor = litCol * (0.94 + 0.22 * clamp(dualHG * 0.55, 0.0, 1.0));
+    vec3 highColor = mix(cirrusColor, altoColor, clamp(altocumulus / max(highAlpha, 0.001), 0.0, 1.0));
 
-    float totalAlpha = clamp(cumulus * 0.92 + cirrus * (1.0 - cumulus * 0.72), 0.0, 0.94);
-    vec3 cloudColor = mix(cirrusColor, cumulusColor, clamp(cumulus / max(totalAlpha, 0.001), 0.0, 1.0));
+    // Physical distance-based aerial perspective haze blending (keeps dir.y >= 0.05 crisp & sculptural!)
+    float aerial = 1.0 - exp(-dLow * 0.0115);
+    float aerialHigh = 1.0 - exp(-dHigh * 0.0042);
+    vec3 horizonHaze = mix(uHorizonColor * 0.92, uSkyZenith * 0.28 + uHorizonColor * 0.72, 0.28);
 
-    // Gentle aerial softening right at extreme horizon only (keeps low-camera driving clouds crisp!)
-    float horizonFade = smoothstep(0.01, 0.16, dir.y);
-    vec3 groundedHoriz = mix(uHorizonColor * 0.86, uSkyZenith * 0.55 + uHorizonColor * 0.45, 0.35);
-    cloudColor = mix(groundedHoriz, cloudColor, smoothstep(0.01, 0.11, dir.y));
+    cumulusColor = mix(cumulusColor, horizonHaze, aerial * 0.76);
+    highColor = mix(highColor, horizonHaze, aerialHigh * 0.70);
 
-    // Strictly cap linear cloud radiance (< 1.44, safely below daytime bloomThreshold 1.62!)
+    // Porter-Duff Over composite: lower cumulus deck in front of high altocumulus & cirrus
+    float cumAlpha = clamp(cumulus * 0.95, 0.0, 0.96);
+    float totalAlpha = cumAlpha + highAlpha * (1.0 - cumAlpha);
+    vec3 cloudColor = totalAlpha > 1e-4
+      ? (cumulusColor * cumAlpha + highColor * highAlpha * (1.0 - cumAlpha)) / totalAlpha
+      : horizonHaze;
+
+    // Strictly cap linear cloud radiance <= 1.46 (safely below daytime bloomThreshold 1.62/1.65!)
     float cloudPeak = max(cloudColor.r, max(cloudColor.g, cloudColor.b));
-    if (cloudPeak > 1.44) {
-      cloudColor *= 1.44 / cloudPeak;
+    if (cloudPeak > 1.46) {
+      cloudColor *= 1.46 / cloudPeak;
     }
 
+    // Soft geometric horizon extinction only below dir.y = 0.052 (full crispness across driving view!)
+    float horizonFade = smoothstep(0.008, 0.052, dir.y);
     float finalAlpha = totalAlpha * horizonFade * uOpacity;
     if (finalAlpha < 0.003) discard;
 
@@ -1266,51 +1396,57 @@ uniform float uNightFactor;
 `;
 
 const SKY_CALIBRATION_BODY_GLSL = /* glsl */ `
-			// Separate atmospheric sky dome from tiny solar disc so sky body NEVER blooms white
+			// Separate atmospheric sky dome from sharp solar disc so sky body NEVER blooms white
 			float sundisk = smoothstep( sunAngularDiameterCos, sunAngularDiameterCos + 0.00002, cosTheta );
+			float sunLimb = smoothstep( sunAngularDiameterCos - 0.00010, sunAngularDiameterCos + 0.00002, cosTheta );
 			vec3 skyRaw = ( Lin + L0 ) * 0.04 + vec3( 0.0, 0.0003, 0.00075 );
 
 			// Calibrated linear atmospheric radiance (eliminates legacy pow(1/2.4) double-gamma washout)
 			float skyElev = clamp( direction.y, 0.0, 1.0 );
-			vec3 retColor = pow( max( skyRaw, vec3( 1e-5 ) ), vec3( mix( 0.76, 0.90, uDayFactor ) ) );
+			vec3 retColor = pow( max( skyRaw, vec3( 1e-5 ) ), vec3( mix( 0.78, 0.92, uDayFactor ) ) );
 			retColor *= uRadianceScale;
 
-			// Soft-compress extreme horizon & forward-Mie radiance while preserving vivid Rayleigh blue hue
+			// Soft-compress extreme horizon & forward-Mie radiance while preserving deep Rayleigh cobalt hue
 			float peakC = max( retColor.r, max( retColor.g, retColor.b ) );
-			float lumaCompress = 1.0 / ( 1.0 + peakC * mix( 0.30, 0.44, uDayFactor ) );
+			float lumaCompress = 1.0 / ( 1.0 + peakC * mix( 0.32, 0.48, uDayFactor ) );
 			retColor *= lumaCompress;
-			retColor = retColor / ( 1.0 + retColor * 0.28 );
+			retColor = retColor / ( 1.0 + retColor * 0.30 );
 
-			// Vivid California/Arizona cerulean-azure gradient anchored from zenith to crisp airy horizon
-			float horizonCurve = pow( max( 1.0 - skyElev, 1e-5 ), 3.6 );
+			// Photographic SoCal/Arizona cerulean-cobalt zenith -> crisp atmospheric horizon with soft aerial belt
+			float horizonCurve = pow( max( 1.0 - skyElev, 1e-5 ), 3.8 );
+			float aerialBelt = pow( max( 1.0 - skyElev, 1e-5 ), 9.5 );
 			vec3 targetSkyGrad = mix( uSkyZenithTint, uSkyHorizonTint, horizonCurve );
-			float anchorMix = mix( 0.48, 0.68, uDayFactor );
+			targetSkyGrad = mix( targetSkyGrad, uSkyHorizonTint * vec3( 1.03, 1.02, 1.00 ), aerialBelt * 0.22 * uDayFactor );
+			float anchorMix = mix( 0.54, 0.74, uDayFactor );
 			vec3 calibratedDay = mix( retColor, targetSkyGrad, anchorMix );
 
-			// Restrained warm solar aureole in daylight; dramatic golden sunset glow at golden hour
+			// Physically grounded Mie aureole + tight solar corona (zero broad whiteout wash!)
 			float posCosTheta = max( cosTheta, 0.0 );
-			float sunHalo = posCosTheta > 1e-4 ? pow( posCosTheta, 14.0 ) * ( 1.0 - uNightFactor ) : 0.0;
-			vec3 haloTint = mix( vec3( 0.24, 0.20, 0.11 ), vec3( 0.78, 0.38, 0.10 ), uGoldenFactor );
-			calibratedDay += haloTint * sunHalo * mix( 0.20, 0.88, uGoldenFactor );
+			float mieWide = posCosTheta > 1e-4 ? pow( posCosTheta, 16.0 ) * ( 1.0 - uNightFactor ) : 0.0;
+			float solarCorona = posCosTheta > 0.88 ? pow( posCosTheta, 220.0 ) * ( 1.0 - uNightFactor ) : 0.0;
+			vec3 haloTint = mix( vec3( 0.22, 0.19, 0.11 ), vec3( 0.80, 0.38, 0.10 ), uGoldenFactor );
+			vec3 coronaTint = mix( vec3( 0.78, 0.72, 0.56 ), vec3( 1.15, 0.58, 0.18 ), uGoldenFactor );
+			calibratedDay += haloTint * mieWide * mix( 0.16, 0.78, uGoldenFactor );
+			calibratedDay += coronaTint * solarCorona * mix( 0.46, 0.76, uGoldenFactor );
 
 			// Dramatic golden-hour Arizona desert sunset horizon belt
 			if ( uGoldenFactor > 0.005 ) {
-				float sunBand = pow( max( 1.0 - skyElev, 1e-5 ), 3.2 ) * ( 0.45 + 0.55 * posCosTheta );
-				calibratedDay = mix( calibratedDay, vec3( 0.96, 0.38, 0.08 ), sunBand * 0.58 * uGoldenFactor );
+				float sunBand = pow( max( 1.0 - skyElev, 1e-5 ), 3.4 ) * ( 0.45 + 0.55 * posCosTheta );
+				calibratedDay = mix( calibratedDay, vec3( 0.94, 0.36, 0.07 ), sunBand * 0.56 * uGoldenFactor );
 			}
 
 			// Crisp deep starry desert indigo sky floor at night (zero washed-out grey sky)
 			vec3 nightGrad = mix( uSkyZenithTint, uSkyHorizonTint, pow( max( 1.0 - skyElev, 1e-5 ), 2.0 ) );
-			retColor = mix( calibratedDay, max( retColor * 0.28, nightGrad ), uNightFactor );
+			retColor = mix( calibratedDay, max( retColor * 0.26, nightGrad ), uNightFactor );
 
-			// Strict linear HDR ceiling on sky dome body (< 1.38, strictly below bloomThreshold 1.62!)
+			// Strict linear HDR ceiling on sky dome body (<= 1.34, safely below daytime bloomThreshold 1.62/1.65!)
 			float bodyPeak = max( retColor.r, max( retColor.g, retColor.b ) );
-			if ( bodyPeak > 1.38 ) {
-				retColor *= 1.38 / bodyPeak;
+			if ( bodyPeak > 1.34 ) {
+				retColor *= 1.34 / bodyPeak;
 			}
 
-			// Crisp controlled HDR solar disc ONLY (sparkles cleanly without washing out surrounding sky!)
-			vec3 sunDiscCol = clamp( ( vSunE * 0.0045 * Fex ) * sundisk, vec3( 0.0 ), vec3( 3.2 ) ) * ( 1.0 - uNightFactor );
+			// Crisp specular solar disc & razor-tight limb ONLY (sparkles cleanly without blooming sky!)
+			vec3 sunDiscCol = clamp( ( vSunE * 0.0046 * Fex ) * ( sundisk * 0.86 + sunLimb * 0.20 ), vec3( 0.0 ), vec3( 3.1 ) ) * ( 1.0 - uNightFactor );
 			retColor += sunDiscCol;
 
 			gl_FragColor = vec4( retColor, 1.0 );
@@ -1325,9 +1461,9 @@ function calibrateSkyMaterial(THREE, skyMesh) {
   const mat = skyMesh.material;
   const uniforms = mat.uniforms || {};
 
-  uniforms.uRadianceScale = { value: 0.28 };
-  uniforms.uSkyZenithTint = { value: new THREE.Color().setRGB(0.014, 0.150, 0.76) };
-  uniforms.uSkyHorizonTint = { value: new THREE.Color().setRGB(0.24, 0.56, 0.96) };
+  uniforms.uRadianceScale = { value: 0.26 };
+  uniforms.uSkyZenithTint = { value: new THREE.Color().setRGB(0.008, 0.095, 0.56) };
+  uniforms.uSkyHorizonTint = { value: new THREE.Color().setRGB(0.18, 0.42, 0.78) };
   uniforms.uDayFactor = { value: 1.0 };
   uniforms.uGoldenFactor = { value: 0.0 };
   uniforms.uNightFactor = { value: 0.0 };
@@ -1342,7 +1478,7 @@ function calibrateSkyMaterial(THREE, skyMesh) {
     } else {
       fs = fs.replace(
         /gl_FragColor\s*=\s*vec4\(\s*retColor\s*,\s*1\.0\s*\)\s*;/,
-        `retColor *= uRadianceScale; retColor = retColor / ( 1.0 + retColor * 0.28 ); gl_FragColor = vec4( min( retColor, vec3( 1.38 ) ), 1.0 );`
+        `retColor *= uRadianceScale; retColor = retColor / ( 1.0 + retColor * 0.30 ); gl_FragColor = vec4( min( retColor, vec3( 1.34 ) ), 1.0 );`
       );
     }
     mat.fragmentShader = fs;
@@ -1359,52 +1495,52 @@ function calibrateSkyMaterial(THREE, skyMesh) {
 
 const ROUTE_KEYFRAMES = [
   {
-    // Studio City launch — crisp 5600K Southern California morning (vivid cerulean #3A7BD5 -> airy #9EC5E8)
+    // Studio City launch — photographic 5600K Southern California morning (deep cerulean-cobalt -> crisp #86ADD4)
     p: 0.0,
     kelvin: 5600,
     elevationDeg: 24.0,
     azimuthDeg: 18.0,
-    turbidity: 2.8,
-    rayleigh: 2.00,
-    mieCoefficient: 0.0030,
-    mieDirectionalG: 0.78,
-    radianceScale: 0.28,
-    sunIntensity: 1.85,
-    skyColor: [0.227, 0.482, 0.835],       // sRGB #3A7BD5
-    horizonColor: [0.620, 0.773, 0.910],   // sRGB #9EC5E8
+    turbidity: 2.5,
+    rayleigh: 2.15,
+    mieCoefficient: 0.0026,
+    mieDirectionalG: 0.80,
+    radianceScale: 0.26,
+    sunIntensity: 2.05,
+    skyColor: [0.165, 0.392, 0.765],       // sRGB #2A64C3 deep SoCal cerulean
+    horizonColor: [0.525, 0.678, 0.831],   // sRGB #86ADD4 crisp photographic horizon blue
     ambientColor: [0.475, 0.455, 0.420],   // warm grounded SoCal bounce (~0.46 sRGB luma)
-    fogColor: [0.620, 0.773, 0.910],       // crisp airy Studio City sky haze #9EC5E8
+    fogColor: [0.525, 0.678, 0.831],       // photographic aerial haze #86ADD4
     groundBounce: [0.36, 0.35, 0.30],      // grounded neutral urban/foliage bounce
-    skyZenithLin: [0.012, 0.145, 0.76],    // calibrated linear zenith -> AgX ~#3A7BD5
-    skyHorizonLin: [0.22, 0.54, 0.98],     // calibrated linear horizon -> AgX ~#9EC5E8
-    fogDensity: 0.00038,
-    cloudCoverage: 0.46,
-    cloudOpacity: 0.86,
+    skyZenithLin: [0.008, 0.095, 0.56],    // calibrated linear zenith -> AgX deep cerulean-cobalt
+    skyHorizonLin: [0.18, 0.42, 0.78],     // calibrated linear horizon -> crisp photographic horizon blue
+    fogDensity: 0.00024,
+    cloudCoverage: 0.50,
+    cloudOpacity: 0.94,
     godRayStrength: 0.06,
     heatBase: 0.0
   },
   {
-    // Coachella Valley / Mojave — crisp 5800K high desert midday (deep cerulean sky, white cotton clouds)
+    // Coachella Valley / Mojave — crisp 5800K high desert midday (deep desert cobalt, dramatic sculpted cumulus)
     p: 0.36,
     kelvin: 5800,
     elevationDeg: 58.0,
     azimuthDeg: 58.0,
-    turbidity: 2.6,
-    rayleigh: 2.05,
-    mieCoefficient: 0.0028,
-    mieDirectionalG: 0.78,
-    radianceScale: 0.24,
-    sunIntensity: 2.00,
-    skyColor: [0.227, 0.482, 0.835],       // sRGB #3A7BD5
-    horizonColor: [0.620, 0.773, 0.910],   // sRGB #9EC5E8
+    turbidity: 2.3,
+    rayleigh: 2.20,
+    mieCoefficient: 0.0024,
+    mieDirectionalG: 0.80,
+    radianceScale: 0.23,
+    sunIntensity: 2.20,
+    skyColor: [0.153, 0.376, 0.753],       // sRGB #2760C0 rich Mojave cobalt-cerulean
+    horizonColor: [0.573, 0.714, 0.847],   // sRGB #92B6D8 crisp high-desert horizon
     ambientColor: [0.490, 0.455, 0.404],   // warm grounded Mojave bounce (~0.46 sRGB luma)
-    fogColor: [0.682, 0.784, 0.875],       // crisp clear desert sky horizon #AEC8DF
+    fogColor: [0.573, 0.714, 0.847],       // clear desert aerial haze #92B6D8
     groundBounce: [0.48, 0.40, 0.30],      // grounded sunlit desert sand bounce
-    skyZenithLin: [0.010, 0.140, 0.75],    // calibrated linear zenith -> AgX ~#3A7BD5
-    skyHorizonLin: [0.23, 0.55, 0.97],     // calibrated linear horizon -> AgX ~#9EC5E8
-    fogDensity: 0.00035,
-    cloudCoverage: 0.45,
-    cloudOpacity: 0.85,
+    skyZenithLin: [0.006, 0.088, 0.54],    // calibrated linear zenith -> AgX deep Mojave cerulean-cobalt
+    skyHorizonLin: [0.21, 0.45, 0.80],     // calibrated linear horizon -> crisp high-desert blue
+    fogDensity: 0.00022,
+    cloudCoverage: 0.48,
+    cloudOpacity: 0.92,
     godRayStrength: 0.04,
     heatBase: 0.36
   },
@@ -1414,22 +1550,22 @@ const ROUTE_KEYFRAMES = [
     kelvin: 5750,
     elevationDeg: 52.0,
     azimuthDeg: 68.0,
-    turbidity: 2.8,
-    rayleigh: 1.95,
-    mieCoefficient: 0.0032,
-    mieDirectionalG: 0.78,
-    radianceScale: 0.25,
-    sunIntensity: 1.98,
-    skyColor: [0.227, 0.482, 0.835],       // sRGB #3A7BD5
-    horizonColor: [0.651, 0.765, 0.871],   // crisp slightly warmed desert sky blue #A6C3DE
+    turbidity: 2.6,
+    rayleigh: 2.08,
+    mieCoefficient: 0.0028,
+    mieDirectionalG: 0.80,
+    radianceScale: 0.24,
+    sunIntensity: 2.15,
+    skyColor: [0.173, 0.400, 0.765],       // sRGB #2C66C3 rich Arizona cerulean
+    horizonColor: [0.635, 0.706, 0.788],   // crisp slightly warmed desert sky blue #A2B4C9
     ambientColor: [0.502, 0.443, 0.376],   // warm Sonoran sand bounce (~0.45 sRGB luma)
-    fogColor: [0.769, 0.722, 0.659],       // warm clear desert horizon #C4B8A8
+    fogColor: [0.722, 0.675, 0.620],       // warm desert aerial haze #B8AC9E
     groundBounce: [0.50, 0.39, 0.28],      // grounded Sonoran ochre bounce
-    skyZenithLin: [0.014, 0.150, 0.76],    // calibrated linear zenith -> AgX ~#3A7BD5
-    skyHorizonLin: [0.27, 0.55, 0.92],     // calibrated linear horizon -> crisp desert sky blue
-    fogDensity: 0.00038,
-    cloudCoverage: 0.47,
-    cloudOpacity: 0.87,
+    skyZenithLin: [0.009, 0.098, 0.56],    // calibrated linear zenith -> AgX deep Arizona cerulean
+    skyHorizonLin: [0.26, 0.44, 0.72],     // calibrated linear horizon -> crisp sunlit Sonoran horizon
+    fogDensity: 0.00025,
+    cloudCoverage: 0.52,
+    cloudOpacity: 0.94,
     godRayStrength: 0.06,
     heatBase: 0.44
   },
@@ -1439,23 +1575,23 @@ const ROUTE_KEYFRAMES = [
     kelvin: 2950,
     elevationDeg: 8.5,
     azimuthDeg: 24.0,
-    turbidity: 6.2,
-    rayleigh: 2.80,
-    mieCoefficient: 0.0065,
-    mieDirectionalG: 0.84,
-    radianceScale: 0.42,
-    sunIntensity: 1.75,
-    skyColor: [0.231, 0.373, 0.588],       // deep sunset cobalt #3B5F96
-    horizonColor: [0.898, 0.557, 0.286],   // glowing Arizona amber #E58E49
+    turbidity: 5.8,
+    rayleigh: 2.85,
+    mieCoefficient: 0.0062,
+    mieDirectionalG: 0.85,
+    radianceScale: 0.40,
+    sunIntensity: 1.85,
+    skyColor: [0.188, 0.322, 0.541],       // deep sunset cobalt #30528A
+    horizonColor: [0.847, 0.506, 0.255],   // glowing Arizona amber #D88141
     ambientColor: [0.494, 0.361, 0.282],   // warm terracotta sunset bounce (~0.40 sRGB luma)
-    fogColor: [0.847, 0.541, 0.322],       // golden amber desert fog #D88A52
+    fogColor: [0.776, 0.490, 0.294],       // rich amber-copper desert haze #C67D4B
     groundBounce: [0.38, 0.24, 0.16],      // grounded warm red-rock bounce
-    skyZenithLin: [0.018, 0.075, 0.30],    // deep sunset cobalt zenith
-    skyHorizonLin: [0.96, 0.34, 0.06],     // glowing golden-amber horizon
-    fogDensity: 0.00046,
-    cloudCoverage: 0.54,
-    cloudOpacity: 0.88,
-    godRayStrength: 0.42,
+    skyZenithLin: [0.012, 0.056, 0.24],    // deep sunset cobalt zenith
+    skyHorizonLin: [0.88, 0.31, 0.06],     // glowing golden-amber horizon
+    fogDensity: 0.00034,
+    cloudCoverage: 0.56,
+    cloudOpacity: 0.95,
+    godRayStrength: 0.40,
     heatBase: 0.12
   },
   {
@@ -1464,23 +1600,23 @@ const ROUTE_KEYFRAMES = [
     kelvin: 3600,
     elevationDeg: -0.8,
     azimuthDeg: 20.0,
-    turbidity: 5.0,
-    rayleigh: 2.10,
-    mieCoefficient: 0.0055,
+    turbidity: 4.8,
+    rayleigh: 2.15,
+    mieCoefficient: 0.0052,
     mieDirectionalG: 0.82,
-    radianceScale: 0.55,
+    radianceScale: 0.52,
     sunIntensity: 0.82,
-    skyColor: [0.133, 0.180, 0.369],       // deep blue-hour cobalt #222E5E
-    horizonColor: [0.659, 0.329, 0.275],   // warm coral dusk rim #A85446
+    skyColor: [0.118, 0.165, 0.353],       // deep blue-hour cobalt #1E2A5A
+    horizonColor: [0.640, 0.314, 0.260],   // warm coral dusk rim #A35042
     ambientColor: [0.247, 0.239, 0.345],   // cool twilight bounce
-    fogColor: [0.196, 0.180, 0.294],       // deep blue-hour fog #322E4B
+    fogColor: [0.184, 0.172, 0.282],       // deep blue-hour fog #2F2C48
     groundBounce: [0.14, 0.12, 0.16],
-    skyZenithLin: [0.008, 0.016, 0.055],
-    skyHorizonLin: [0.36, 0.11, 0.06],
-    fogDensity: 0.00046,
-    cloudCoverage: 0.40,
-    cloudOpacity: 0.62,
-    godRayStrength: 0.06,
+    skyZenithLin: [0.006, 0.013, 0.048],
+    skyHorizonLin: [0.34, 0.10, 0.055],
+    fogDensity: 0.00036,
+    cloudCoverage: 0.44,
+    cloudOpacity: 0.72,
+    godRayStrength: 0.05,
     heatBase: 0.0
   },
   {
@@ -1489,22 +1625,22 @@ const ROUTE_KEYFRAMES = [
     kelvin: 3600,
     elevationDeg: -4.0,
     azimuthDeg: 18.0,
-    turbidity: 3.8,
+    turbidity: 3.6,
     rayleigh: 1.50,
-    mieCoefficient: 0.0038,
+    mieCoefficient: 0.0036,
     mieDirectionalG: 0.80,
-    radianceScale: 0.55,
+    radianceScale: 0.52,
     sunIntensity: 0.55,
-    skyColor: [0.078, 0.125, 0.282],       // crisp starry indigo #142048
-    horizonColor: [0.133, 0.180, 0.329],   // deep desert night indigo #222E54
+    skyColor: [0.071, 0.114, 0.267],       // crisp starry indigo #121D44
+    horizonColor: [0.122, 0.169, 0.314],   // deep desert night indigo #1F2B50
     ambientColor: [0.157, 0.204, 0.322],   // cool moonlit ambient #283452
-    fogColor: [0.102, 0.118, 0.204],       // deep indigo night fog #1A1E34
+    fogColor: [0.094, 0.110, 0.192],       // deep indigo night fog #181C31
     groundBounce: [0.07, 0.08, 0.13],
-    skyZenithLin: [0.004, 0.008, 0.026],
-    skyHorizonLin: [0.014, 0.022, 0.058],
-    fogDensity: 0.00044,
-    cloudCoverage: 0.30,
-    cloudOpacity: 0.46,
+    skyZenithLin: [0.003, 0.007, 0.024],
+    skyHorizonLin: [0.012, 0.020, 0.052],
+    fogDensity: 0.00036,
+    cloudCoverage: 0.36,
+    cloudOpacity: 0.58,
     godRayStrength: 0.0,
     heatBase: 0.0
   }
@@ -1638,8 +1774,18 @@ function buildStarField(THREE, starCount = 1850) {
  */
 export function createAtmosphereAndWater(THREE, scene, options = {}) {
   let timeOfDay = VALID_MODES.has(options.timeOfDay) ? options.timeOfDay : 'auto';
-  let cloudsEnabled = options.cloudsEnabled !== undefined ? Boolean(options.cloudsEnabled) : true;
-  let flareEnabled = options.flareEnabled !== undefined ? Boolean(options.flareEnabled) : true;
+  let cloudsEnabled =
+    options.cloudsEnabled !== undefined
+      ? Boolean(options.cloudsEnabled)
+      : options.clouds !== undefined
+        ? Boolean(options.clouds)
+        : true;
+  let flareEnabled =
+    options.flareEnabled !== undefined
+      ? Boolean(options.flareEnabled)
+      : options.flare !== undefined
+        ? Boolean(options.flare)
+        : true;
   let disposed = false;
 
   const manageFog = Boolean(options.manageFog);
@@ -1676,7 +1822,7 @@ export function createAtmosphereAndWater(THREE, scene, options = {}) {
   skyIBLScene.add(iblSky);
 
   const iblGroundUniforms = {
-    uHorizonColor: { value: new THREE.Color('#9ec5e8') },
+    uHorizonColor: { value: new THREE.Color('#86add4') },
     uGroundColor: { value: new THREE.Color('#5c594d') },
     uNightFactor: { value: 0 }
   };
@@ -1711,11 +1857,11 @@ export function createAtmosphereAndWater(THREE, scene, options = {}) {
     uSunDir: { value: new THREE.Vector3(0.86, 0.41, 0.28).normalize() },
     uSunColor: { value: new THREE.Color('#fff2d6') },
     uMoonDir: { value: new THREE.Vector3(-0.62, 0.56, -0.55).normalize() },
-    uSkyZenith: { value: new THREE.Color('#3a7bd5') },
-    uHorizonColor: { value: new THREE.Color('#9ec5e8') },
+    uSkyZenith: { value: new THREE.Color('#2a64c3') },
+    uHorizonColor: { value: new THREE.Color('#86add4') },
     uCameraXZ: { value: new THREE.Vector3() },
-    uCoverage: { value: 0.46 },
-    uOpacity: { value: 0.86 },
+    uCoverage: { value: 0.50 },
+    uOpacity: { value: 0.94 },
     uNightFactor: { value: 0 }
   };
 
@@ -1803,12 +1949,12 @@ export function createAtmosphereAndWater(THREE, scene, options = {}) {
   const texAnamorphic = createAnamorphicHaloTexture(THREE);
 
   const flareElements = [
-    new LensflareElement(texStarburst, 340, 0.0, new THREE.Color('#fff4dc')),
-    new LensflareElement(texAnamorphic, 460, 0.0, new THREE.Color('#ffdca8')),
-    new LensflareElement(texHexGhost, 132, 0.24, new THREE.Color('#ffd69a')),
-    new LensflareElement(texHexGhost, 78, 0.48, new THREE.Color('#ffcca0')),
-    new LensflareElement(texHexGhost, 52, 0.72, new THREE.Color('#9ce4f4')),
-    new LensflareElement(texHexGhost, 112, 1.02, new THREE.Color('#f4b68c'))
+    new LensflareElement(texStarburst, 260, 0.0, new THREE.Color('#d8cca8')),
+    new LensflareElement(texAnamorphic, 380, 0.0, new THREE.Color('#9c8260')),
+    new LensflareElement(texHexGhost, 58, 0.26, new THREE.Color('#5a4630')),
+    new LensflareElement(texHexGhost, 36, 0.50, new THREE.Color('#4a3c2e')),
+    new LensflareElement(texHexGhost, 26, 0.74, new THREE.Color('#344c56')),
+    new LensflareElement(texHexGhost, 48, 0.98, new THREE.Color('#503b2c'))
   ];
   const flareBaseColors = flareElements.map((el) => el.color.clone());
 
@@ -1858,13 +2004,13 @@ export function createAtmosphereAndWater(THREE, scene, options = {}) {
   const sunColor = new THREE.Color('#fff2d6');
   const kelvinColor = new THREE.Color('#fff2d6');
   const moonColor = new THREE.Color('#9ab8ee');
-  const skyColor = new THREE.Color('#3a7bd5');
-  const horizonColor = new THREE.Color('#9ec5e8');
+  const skyColor = new THREE.Color('#2a64c3');
+  const horizonColor = new THREE.Color('#86add4');
   const ambientColor = new THREE.Color('#79746b');
-  const fogColor = new THREE.Color('#9ec5e8');
+  const fogColor = new THREE.Color('#86add4');
   const groundBounceColor = new THREE.Color('#5c594d');
-  const skyZenithTint = new THREE.Color().setRGB(0.012, 0.145, 0.76);
-  const skyHorizonTint = new THREE.Color().setRGB(0.22, 0.54, 0.98);
+  const skyZenithTint = new THREE.Color().setRGB(0.008, 0.095, 0.56);
+  const skyHorizonTint = new THREE.Color().setRGB(0.18, 0.42, 0.78);
 
   const scratchCamPos = new THREE.Vector3(0, 8, 0);
   const scratchCamFwd = new THREE.Vector3(1, 0, 0);
@@ -1874,20 +2020,20 @@ export function createAtmosphereAndWater(THREE, scene, options = {}) {
   const scratchColA = new THREE.Color();
   const scratchColB = new THREE.Color();
   const waterExtra = {
-    sunIntensity: 1.85,
+    sunIntensity: 2.05,
     horizonColor,
     fogColor,
-    fogDensity: 0.00038
+    fogDensity: 0.00024
   };
 
   let elapsed = 0;
-  let currentSunIntensity = 1.85;
+  let currentSunIntensity = 2.05;
   let currentKelvin = 5600;
   let currentElevationDeg = 24.0;
   let currentAzimuthDeg = 18.0;
   let currentNightFactor = 0.0;
-  let currentFogDensity = 0.00038;
-  let currentCloudCoverage = 0.46;
+  let currentFogDensity = 0.00024;
+  let currentCloudCoverage = 0.50;
   let currentCloudShadow = 1.0;
 
   let iblForceDirty = true;
@@ -1917,11 +2063,12 @@ export function createAtmosphereAndWater(THREE, scene, options = {}) {
 
   function getCloudShadowAt(x, z) {
     if (!cloudsEnabled) return 1.0;
-    const sx = finiteOr(x, 0) * 0.0012 + elapsed * 0.011;
-    const sz = finiteOr(z, 0) * 0.0012 + elapsed * 0.0045;
+    // Synchronized with Layer 1 cumulus windLow (0.014, 0.0055) and coverage threshold (0.62..0.37)
+    const sx = finiteOr(x, 0) * 0.00105 + elapsed * 0.014;
+    const sz = finiteOr(z, 0) * 0.00105 + elapsed * 0.0055;
     const n = fbm2D(sx, sz);
-    const thresh = lerp(0.64, 0.38, clamp(currentCloudCoverage, 0, 1));
-    const density = smoothstep(thresh, thresh + 0.22, n);
+    const thresh = lerp(0.62, 0.37, clamp(currentCloudCoverage, 0, 1));
+    const density = smoothstep(thresh, thresh + 0.20, n);
     return lerp(1.0, 0.78, density * (1.0 - currentNightFactor * 0.7));
   }
 
@@ -2030,15 +2177,15 @@ export function createAtmosphereAndWater(THREE, scene, options = {}) {
     kelvin: 5600,
     elevationDeg: 24.0,
     azimuthDeg: 18.0,
-    turbidity: 2.8,
-    rayleigh: 2.00,
-    mieCoefficient: 0.0030,
-    mieDirectionalG: 0.78,
-    radianceScale: 0.28,
-    sunIntensity: 1.85,
-    fogDensity: 0.00038,
-    cloudCoverage: 0.46,
-    cloudOpacity: 0.86,
+    turbidity: 2.5,
+    rayleigh: 2.15,
+    mieCoefficient: 0.0026,
+    mieDirectionalG: 0.80,
+    radianceScale: 0.26,
+    sunIntensity: 2.05,
+    fogDensity: 0.00024,
+    cloudCoverage: 0.50,
+    cloudOpacity: 0.94,
     godRayStrength: 0.06,
     heatBase: 0.0
   };
@@ -2202,7 +2349,7 @@ export function createAtmosphereAndWater(THREE, scene, options = {}) {
     // ------------------------------------------------------------------------
     cloudMesh.visible = cloudsEnabled && !isIndoors;
     if (cloudMesh.visible) {
-      cloudMesh.position.set(scratchCamPos.x, scratchCamPos.y - 60, scratchCamPos.z);
+      cloudMesh.position.set(scratchCamPos.x, scratchCamPos.y - 36, scratchCamPos.z);
       const cloudRadiusScale = clamp((camFar * 0.62) / 3800, 0.35, 1.0);
       cloudMesh.scale.setScalar(cloudRadiusScale);
 
@@ -2267,24 +2414,25 @@ export function createAtmosphereAndWater(THREE, scene, options = {}) {
     }
 
     // ------------------------------------------------------------------------
-    // Update Optical Lens Flare
+    // Update Optical Lens Flare (subtle cinema-grade specular glint & soft streak)
     // ------------------------------------------------------------------------
     const flareVis =
       flareEnabled && !isIndoors && currentElevationDeg > -1.0
-        ? smoothstep(-1.0, 5.5, currentElevationDeg) * smoothstep(0.05, 0.45, sunDotCam)
+        ? smoothstep(-1.0, 5.5, currentElevationDeg) * smoothstep(0.22, 0.65, sunDotCam)
         : 0;
     lensflare.visible = flareVis > 0.01;
     if (lensflare.visible) {
       const flareDist = Math.min(4100, camFar * 0.72);
       sunAnchorLight.position.copy(scratchCamPos).addScaledVector(rawSunDir, flareDist);
 
-      // Tint flare warmly by current Kelvin sun temperature and fade gently near horizon
+      // Tint flare warmly by current Kelvin sun temperature; keep outer ghosts ultra-delicate
       scratchColA.copy(kelvinColor).lerp(scratchColB.setRGB(1, 1, 1), 0.35);
       for (let i = 0; i < flareElements.length; i++) {
+        const gain = i < 2 ? 0.36 + 0.64 * flareVis : 0.22 + 0.48 * flareVis;
         flareElements[i].color
           .copy(flareBaseColors[i])
           .multiply(scratchColA)
-          .multiplyScalar(0.45 + 0.55 * flareVis);
+          .multiplyScalar(gain);
       }
     }
 

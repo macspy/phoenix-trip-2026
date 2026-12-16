@@ -1515,11 +1515,13 @@ varying vec3 vFoliageWorldPos;`
     #ifdef USE_UV
       fFrond = clamp(uv.y, 0.0, 1.0);
     #endif
-    fWeight = pow(fFrond, 1.65);
+    fWeight = fFrond > 0.0 ? pow(fFrond, 1.65) : 0.0;
   } else if (uWindMode < 2.5) {
-    fWeight = pow(clamp(position.y / max(uWindHeightRef, 0.25), 0.0, 1.0), 1.55);
+    float fGroundH = clamp(position.y / max(uWindHeightRef, 0.25), 0.0, 1.0);
+    fWeight = fGroundH > 0.0 ? pow(fGroundH, 1.55) : 0.0;
   } else {
-    fWeight = pow(clamp(-position.y / max(uWindHeightRef, 0.5), 0.0, 1.0), 1.45);
+    float fSkirtH = clamp(-position.y / max(uWindHeightRef, 0.5), 0.0, 1.0);
+    fWeight = fSkirtH > 0.0 ? pow(fSkirtH, 1.45) : 0.0;
   }
   float fT1 = uWindTime * uWindFreq + fPhase;
   float fT2 = uWindTime * (uWindFreq * 2.45) + fPhase * 1.73 + position.x * 1.15 + position.z * 0.95;
@@ -1814,6 +1816,8 @@ function buildCurvedTubeGeometry(THREE, points, radii, radialSegs = 8, options =
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
   return geo;
 }
 
@@ -1879,6 +1883,8 @@ function buildCurvedLeafCard(THREE, width, height, opts = {}) {
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
   return geo;
 }
 
@@ -2011,53 +2017,88 @@ function applyCanopyLightingAndNormals(THREE, geo, canopyCenter, canopyRadius, o
 
 /**
  * Custom procedural weathered stratified desert boulder (built directly from parametric
- * longitude/latitude vertex grid with 3D FBM crags, sedimentary terrace stepping, flattened
- * ground-settled underside, and crevice AO — zero platonic polyhedron primitives!).
+ * longitude/latitude vertex grid with 3D FBM crags, sedimentary terrace stepping, crevice AO,
+ * and a solid flared grounded earth-skirt base spanning y in [-0.45, +1.0] so boulders embed
+ * deeply even on steep 35° desert hillsides with zero floating undersides).
  */
 function buildStratifiedRockGeometry(THREE, seed = 8801) {
-  const segsU = 14;
-  const segsV = 9;
+  const segsU = 16;
+  const skirtSegs = 4;
+  const upperSegs = 8;
+  const segsV = skirtSegs + upperSegs;
   const positions = [];
   const uvs = [];
   const colors = [];
   const indices = [];
 
   const rx = 1.25;
-  const ry = 0.82;
+  const ry = 0.92;
   const rz = 1.05;
 
   for (let iv = 0; iv <= segsV; iv++) {
-    const vf = iv / segsV; // 0 = bottom pole, 1 = top pole
-    const phi = lerp(Math.PI * 0.96, Math.PI * 0.04, vf);
-    const sinPhi = Math.sin(phi);
-    const cosPhi = Math.cos(phi);
+    const vf = iv / segsV; // 0 = bottom of embedded skirt, 1 = upper rock crown
+    const isSkirt = iv < skirtSegs;
+    const ts = isSkirt ? (skirtSegs - iv) / skirtSegs : 0.0; // 0 at groundline y=0 -> 1 at skirt base y=-0.455
+    const tu = isSkirt ? 0.0 : (iv - skirtSegs) / upperSegs; // 0 at groundline y=0 -> 1 at rock apex
+
+    let sinPhi;
+    let dy;
+    let skirtFlare;
+    if (isSkirt) {
+      sinPhi = 1.0;
+      dy = -ts * 0.52;
+      // Gentle outward earth-skirt flare so steep 35° downhill slopes never expose an undercut gap
+      skirtFlare = 1.0 + 0.11 * smoothstep(0.0, 0.85, ts) - 0.03 * smoothstep(0.85, 1.0, ts);
+    } else {
+      const phi = lerp(Math.PI * 0.5, Math.PI * 0.05, tu);
+      sinPhi = Math.sin(phi);
+      dy = Math.cos(phi);
+      skirtFlare = 1.0;
+    }
 
     for (let iu = 0; iu <= segsU; iu++) {
       const uf = iu / segsU;
-      const theta = uf * Math.PI * 2;
+      const theta = iu === segsU ? 0 : uf * Math.PI * 2;
       const dx = sinPhi * Math.cos(theta);
-      const dy = cosPhi;
       const dz = sinPhi * Math.sin(theta);
 
-      // Periodic-safe 3D sampling via unit sphere coordinates (seam at iu=0 and iu=segsU matches!)
+      // Periodic-safe 3D sampling via continuous coordinates (seam at iu=0 and iu=segsU matches exactly)
       const nMacro = fbm3D(dx * 1.65 + 4.1, dy * 1.85 + 2.3, dz * 1.65 + 7.4, 3, seed);
       const nDetail = fbm3D(dx * 4.2 + 9.2, dy * 5.0 + 1.1, dz * 4.2 + 3.8, 2, seed + 19);
-      // Horizontal sedimentary stratification ledges
-      const strataStep = Math.sin(dy * 9.5 + nMacro * 2.2) * 0.065;
+      // Horizontal sedimentary stratification ledges (continuous across ground collar into skirt)
+      const strataStep = Math.sin(dy * 9.5 + nMacro * 2.2) * 0.068;
       const disp = 0.72 + nMacro * 0.42 + (nDetail - 0.5) * 0.14 + strataStep;
 
-      let px = dx * rx * disp;
-      let py = dy * ry * disp + 0.48;
-      let pz = dz * rz * disp;
-
-      // Ground-settle the underside smoothly so boulders nestle naturally into desert sand
-      if (py < -0.14) py = -0.14 + (py + 0.14) * 0.2;
+      const px = dx * rx * disp * skirtFlare;
+      const pz = dz * rz * disp * skirtFlare;
+      const py = isSkirt
+        ? -0.455 * ts + strataStep * 0.12 * Math.sin(ts * Math.PI)
+        : dy * ry * disp;
 
       positions.push(px, py, pz);
-      uvs.push(uf * 2.0, vf * 1.5);
+      uvs.push(uf * 2.0, vf * 1.6);
 
-      const creviceAO = clamp(0.62 + 0.42 * smoothstep(0.68, 1.15, disp) + clamp(dy, -0.5, 1.0) * 0.12, 0.45, 1.08);
-      colors.push(creviceAO, creviceAO * 0.98, creviceAO * 0.95);
+      const creviceAO = clamp(
+        0.62 + 0.42 * smoothstep(0.68, 1.15, disp) + clamp(dy, -0.5, 1.0) * 0.14,
+        0.44,
+        1.08
+      );
+      const skirtDarken = isSkirt ? lerp(1.0, 0.66, smoothstep(0.0, 1.0, ts)) : 1.0;
+      const ao = clamp(creviceAO * skirtDarken, 0.34, 1.08);
+      const earthWarm = isSkirt ? ts * 0.05 : 0.0;
+      colors.push(ao, ao * (0.98 - earthWarm * 0.35), ao * (0.95 - earthWarm));
+    }
+  }
+
+  // Normalize upper exposed crown strictly into [0, 0.96] (with apex cap -> <= 1.0) regardless of seed
+  let rawMaxY = 0;
+  for (let i = 1; i < positions.length; i += 3) {
+    if (positions[i] > rawMaxY) rawMaxY = positions[i];
+  }
+  if (rawMaxY > 1e-4) {
+    const yUpperScale = 0.96 / rawMaxY;
+    for (let i = 1; i < positions.length; i += 3) {
+      if (positions[i] > 0) positions[i] *= yUpperScale;
     }
   }
 
@@ -2072,12 +2113,65 @@ function buildStratifiedRockGeometry(THREE, seed = 8801) {
     }
   }
 
+  // Close top apex smoothly so zero pinhole appears from overhead views
+  let topAvgX = 0;
+  let topAvgY = 0;
+  let topAvgZ = 0;
+  let topAvgR = 0;
+  let topAvgG = 0;
+  let topAvgB = 0;
+  const topRingStart = segsV * row;
+  for (let iu = 0; iu < segsU; iu++) {
+    const o = (topRingStart + iu) * 3;
+    topAvgX += positions[o];
+    topAvgY += positions[o + 1];
+    topAvgZ += positions[o + 2];
+    topAvgR += colors[o];
+    topAvgG += colors[o + 1];
+    topAvgB += colors[o + 2];
+  }
+  const topCenterIdx = positions.length / 3;
+  positions.push(topAvgX / segsU, Math.min(1.0, topAvgY / segsU + 0.03), topAvgZ / segsU);
+  uvs.push(1.0, 1.6);
+  colors.push(topAvgR / segsU, topAvgG / segsU, topAvgB / segsU);
+  for (let iu = 0; iu < segsU; iu++) {
+    const a = topRingStart + iu;
+    const b = a + 1;
+    indices.push(topCenterIdx, b, a);
+  }
+
+  // Close bottom earth-skirt watertight at y = -0.46 so shadows & steep slopes stay rock-solid
+  const botCenterIdx = positions.length / 3;
+  positions.push(0, -0.46, 0);
+  uvs.push(1.0, 0.0);
+  colors.push(0.38, 0.36, 0.33);
+  for (let iu = 0; iu < segsU; iu++) {
+    const a = iu;
+    const b = iu + 1;
+    indices.push(botCenterIdx, a, b);
+  }
+
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
+
+  // Weld seam normals across iu=0 and iu=segsU for seamless circumferential lighting
+  const norm = geo.getAttribute('normal');
+  for (let iv = 0; iv <= segsV; iv++) {
+    const i0 = iv * row;
+    const i1 = i0 + segsU;
+    const nx = norm.getX(i0) + norm.getX(i1);
+    const ny = norm.getY(i0) + norm.getY(i1);
+    const nz = norm.getZ(i0) + norm.getZ(i1);
+    const len = Math.hypot(nx, ny, nz) || 1.0;
+    norm.setXYZ(i0, nx / len, ny / len, nz / len);
+    norm.setXYZ(i1, nx / len, ny / len, nz / len);
+  }
+  norm.needsUpdate = true;
+
   geo.computeBoundingBox();
   geo.computeBoundingSphere();
   return geo;
@@ -2175,7 +2269,7 @@ export function createFoliageBuilders(THREE, options = {}) {
   // --------------------------------------------------------------------------
   // BUILDER 1: CALIFORNIA FAN PALM (Washingtonia robusta / filifera)
   // Unit scale contract:
-  //   trunkGeo: y in [0.0, 1.0], top ring centered cleanly at (0, 1.0, 0).
+  //   trunkGeo: y in [-0.045, 1.0] (buried root flare below 0), top ring strictly at (0, 1.0, 0).
   //             Scale Y by desired trunk height (default 13.5m).
   //   skirtGeo: anchored at crown base (0, 0, 0), hangs down to y = -2.3m.
   //   crownGeo: anchored at crown base (0, 0, 0), 18 arched serrated fan fronds.
@@ -2187,13 +2281,13 @@ export function createFoliageBuilders(THREE, options = {}) {
     const frondTex = getAlphaTex('fanPalmFrond', () => createFanPalmFrondTexture(THREE, texSize, anisotropy));
     const skirtTex = getAlphaTex('palmSkirt', () => createPalmSkirtAndDatesTexture(THREE, texSize, anisotropy));
 
-    // Curved slender unit-height trunk (starts at 0,0,0 -> gentle mid bow -> ends dead-center at 0,1,0)
-    const trunkPts = [];
-    const trunkRads = [];
+    // Curved slender unit-height trunk (buried root flare at y=-0.045 -> gentle mid bow -> ends dead-center at 0,1,0)
+    const trunkPts = [[0, -0.045, 0]];
+    const trunkRads = [(0.41 + 0.14) * 1.16];
     const segs = 8;
     for (let i = 0; i <= segs; i++) {
       const t = i / segs;
-      const bow = Math.sin(t * Math.PI) * 0.22;
+      const bow = i === segs ? 0 : Math.sin(t * Math.PI) * 0.22;
       const flare = Math.pow(1 - t, 4.5) * 0.14;
       const r = lerp(0.41, 0.21, Math.pow(t, 0.72)) + flare;
       trunkPts.push([bow, t, bow * 0.35]);
@@ -2202,9 +2296,9 @@ export function createFoliageBuilders(THREE, options = {}) {
     const trunkGeo = trackGeo(
       buildCurvedTubeGeometry(THREE, trunkPts, trunkRads, 9, {
         uvRepeatU: 1.0,
-        uvRepeatV: 5.5,
+        uvRepeatV: 5.75,
         horizontalRings: true,
-        baseAO: 0.74,
+        baseAO: 0.68,
         topAO: 0.94,
         baseColor: [0.95, 0.93, 0.9]
       })
@@ -2376,7 +2470,7 @@ export function createFoliageBuilders(THREE, options = {}) {
   // --------------------------------------------------------------------------
   // BUILDER 2: COACHELLA DATE PALM (Phoenix dactylifera)
   // Unit scale contract:
-  //   trunkGeo: y in [0.0, 1.0], fuller diamond-scarred trunk ending at (0, 1.0, 0).
+  //   trunkGeo: y in [-0.045, 1.0] (buried root flare below 0), top ring strictly at (0, 1.0, 0).
   //   skirtGeo: anchored at (0, 0, 0), trimmed petiole collar + golden date clusters.
   //   crownGeo: anchored at (0, 0, 0), 20 sweeping feathery pinnate fronds.
   // --------------------------------------------------------------------------
@@ -2387,13 +2481,13 @@ export function createFoliageBuilders(THREE, options = {}) {
     const frondTex = getAlphaTex('datePalmFrond', () => createDatePalmFrondTexture(THREE, texSize, anisotropy));
     const skirtTex = getAlphaTex('palmSkirt', () => createPalmSkirtAndDatesTexture(THREE, texSize, anisotropy));
 
-    // Fuller diamond-scarred trunk with sculpted petiole collar near crown (y in [0..1])
-    const trunkPts = [];
-    const trunkRads = [];
+    // Fuller diamond-scarred trunk with buried root flare at y=-0.045 & sculpted petiole collar near crown
+    const trunkPts = [[0, -0.045, 0]];
+    const trunkRads = [(0.54 + 0.16) * 1.15];
     const segs = 9;
     for (let i = 0; i <= segs; i++) {
       const t = i / segs;
-      const bow = Math.sin(t * Math.PI) * 0.14;
+      const bow = i === segs ? 0 : Math.sin(t * Math.PI) * 0.14;
       const rootFlare = Math.pow(1 - t, 4.0) * 0.16;
       const crownCollar = smoothstep(0.88, 0.98, t) * 0.11;
       const r = lerp(0.54, 0.36, t) + rootFlare + crownCollar;
@@ -2403,9 +2497,9 @@ export function createFoliageBuilders(THREE, options = {}) {
     const trunkGeo = trackGeo(
       buildCurvedTubeGeometry(THREE, trunkPts, trunkRads, 10, {
         uvRepeatU: 1.25,
-        uvRepeatV: 4.5,
+        uvRepeatV: 4.7,
         horizontalRings: true,
-        baseAO: 0.72,
+        baseAO: 0.66,
         topAO: 0.96,
         baseColor: [1.0, 0.95, 0.86]
       })
@@ -2704,21 +2798,28 @@ export function createFoliageBuilders(THREE, options = {}) {
     const foliageAnchors = [];
 
     if (!p.multiStem) {
-      // Sculpted root-flared organically bent main trunk
+      // Sculpted root-flared organically bent main trunk (buried root collar at y = -0.35)
       const leanX = (rand() - 0.5) * 0.28;
       const leanZ = (rand() - 0.5) * 0.28;
       const forkPt = new THREE.Vector3(leanX, p.trunkH, leanZ);
       const tPts = [
+        new THREE.Vector3(0, -0.35, 0),
         new THREE.Vector3(0, 0, 0),
         new THREE.Vector3(leanX * 0.25, p.trunkH * 0.28, leanZ * 0.25),
         new THREE.Vector3(leanX * 0.65, p.trunkH * 0.66, leanZ * 0.65),
         forkPt
       ];
-      const tRads = [p.trunkR[0] * 1.28, p.trunkR[0] * 0.94, lerp(p.trunkR[0], p.trunkR[1], 0.55), p.trunkR[1]];
+      const tRads = [
+        p.trunkR[0] * 1.48,
+        p.trunkR[0] * 1.28,
+        p.trunkR[0] * 0.94,
+        lerp(p.trunkR[0], p.trunkR[1], 0.55),
+        p.trunkR[1]
+      ];
       branchGeos.push(
         buildCurvedTubeGeometry(THREE, tPts, tRads, 7, {
-          uvRepeatV: 2.2,
-          baseAO: 0.68,
+          uvRepeatV: 2.45,
+          baseAO: 0.62,
           topAO: 0.92,
           baseColor: p.barkTint
         })
@@ -2793,17 +2894,24 @@ export function createFoliageBuilders(THREE, options = {}) {
           Math.cos(pitch),
           Math.sin(pitch) * Math.sin(yaw)
         ).normalize();
+        const sRoot = new THREE.Vector3(Math.cos(yaw) * 0.08, -0.35, Math.sin(yaw) * 0.08);
         const s0 = new THREE.Vector3(Math.cos(yaw) * 0.08, 0, Math.sin(yaw) * 0.08);
         const s1 = s0.clone().addScaledVector(dir, len * 0.45).add(new THREE.Vector3(0, 0.22, 0));
         const s2 = s0.clone().addScaledVector(dir, len);
         branchGeos.push(
-          buildCurvedTubeGeometry(THREE, [s0, s1, s2], [p.trunkR[0], p.trunkR[0] * 0.68, p.trunkR[1] * 0.6], 6, {
-            uvRepeatV: 2.0,
-            capTop: true,
-            baseAO: 0.7,
-            topAO: 0.96,
-            baseColor: p.barkTint
-          })
+          buildCurvedTubeGeometry(
+            THREE,
+            [sRoot, s0, s1, s2],
+            [p.trunkR[0] * 1.32, p.trunkR[0], p.trunkR[0] * 0.68, p.trunkR[1] * 0.6],
+            6,
+            {
+              uvRepeatV: 2.2,
+              capTop: true,
+              baseAO: 0.64,
+              topAO: 0.96,
+              baseColor: p.barkTint
+            }
+          )
         );
         foliageAnchors.push({ pos: s2.clone(), dir: dir.clone(), radius: 0.95 });
 
@@ -2986,19 +3094,20 @@ export function createFoliageBuilders(THREE, options = {}) {
 
     const rand = mulberry32(7601);
     const trunkParts = [];
-    // Tapered woody interior stem (visible subtly at base and through feathery needle gaps)
+    // Tapered woody interior stem (buried root base at y = -0.35, visible subtly at base and through feathery needle gaps)
     trunkParts.push(
       buildCurvedTubeGeometry(
         THREE,
         [
+          [0, -0.35, 0],
           [0, 0, 0],
           [0.03, 2.8, -0.02],
           [-0.02, 6.2, 0.03],
           [0, 9.4, 0]
         ],
-        [0.24, 0.16, 0.09, 0.03],
+        [0.29, 0.24, 0.16, 0.09, 0.03],
         6,
-        { uvRepeatV: 4.0, capTop: true, baseAO: 0.66, topAO: 0.9, baseColor: [0.85, 0.78, 0.72] }
+        { uvRepeatV: 4.15, capTop: true, baseAO: 0.60, topAO: 0.9, baseColor: [0.85, 0.78, 0.72] }
       )
     );
     const trunkGeo = trackGeo(mergeIndexedGeometries(THREE, trunkParts));
@@ -3233,9 +3342,9 @@ export function createFoliageBuilders(THREE, options = {}) {
     const bodyParts = [];
     const crownTips = [];
 
-    // Main 12-ribbed pleated vertical column (slight organic mid-trunk swell + subtle lean)
-    const trunkPts = [];
-    const trunkRads = [];
+    // Main 12-ribbed pleated vertical column (buried root base at y = -0.40 + organic mid-trunk swell)
+    const trunkPts = [[0, -0.40, 0]];
+    const trunkRads = [cfg.r * 0.98];
     const tSegs = 7;
     for (let i = 0; i <= tSegs; i++) {
       const t = i / tSegs;
@@ -3249,16 +3358,17 @@ export function createFoliageBuilders(THREE, options = {}) {
         ribCount: 12,
         ribDepth: 0.135,
         uvRepeatU: 1.0,
-        uvRepeatV: cfg.h * 0.34,
+        uvRepeatV: (cfg.h + 0.40) * 0.34,
         capTop: true,
         capDomeScale: 0.85,
-        baseAO: 0.68,
+        baseAO: 0.62,
         topAO: 1.04,
         valleyAO: 0.64,
         crestTint: [0.92, 0.96, 0.78]
       })
     );
-    crownTips.push({ pos: new THREE.Vector3(0, cfg.h + trunkRads[tSegs] * 0.72, 0), r: trunkRads[tSegs] * 1.35 });
+    const topTrunkRad = trunkRads[trunkRads.length - 1];
+    crownTips.push({ pos: new THREE.Vector3(0, cfg.h + topTrunkRad * 0.72, 0), r: topTrunkRad * 1.35 });
 
     // Gracefully curved elbowed upward-reaching ribbed arms (seamless swept curve!)
     for (const arm of cfg.arms) {
@@ -3397,8 +3507,8 @@ export function createFoliageBuilders(THREE, options = {}) {
       const cosY = Math.cos(yaw);
       const sinY = Math.sin(yaw);
 
-      const canePts = [];
-      const caneRads = [];
+      const canePts = [new THREE.Vector3(cosY * 0.08, -0.25, sinY * 0.08)];
+      const caneRads = [0.052];
       const cSegs = 4;
       for (let s = 0; s <= cSegs; s++) {
         const t = s / cSegs;
@@ -3411,17 +3521,17 @@ export function createFoliageBuilders(THREE, options = {}) {
 
       ocCaneParts.push(
         buildCurvedTubeGeometry(THREE, canePts, caneRads, 4, {
-          uvRepeatV: 2.5,
+          uvRepeatV: 2.7,
           capTop: false,
-          baseAO: 0.65,
+          baseAO: 0.60,
           topAO: 0.96,
           baseColor: [0.64, 0.72, 0.46]
         })
       );
 
       // Vivid scarlet-vermilion flame blossom plume at exact tip of every cane
-      const pPrev = canePts[cSegs - 1];
-      const pTip = canePts[cSegs];
+      const pPrev = canePts[canePts.length - 2];
+      const pTip = canePts[canePts.length - 1];
       const dir = pTip.clone().sub(pPrev).normalize();
       const tipLen = 0.34 + randO() * 0.14;
       const tipPts = [
@@ -3491,13 +3601,16 @@ export function createFoliageBuilders(THREE, options = {}) {
     );
 
     // ---- 6B. 14-RIBBED GOLDEN BARREL CACTUS (Ferocactus cylindraceus) ----
-    const barrelPts = [];
-    const barrelRads = [];
+    const barrelPts = [
+      [0, -0.24, 0],
+      [0, -0.12, 0]
+    ];
+    const barrelRads = [0.28, 0.27];
     const bSegs = 7;
     const bH = 0.96;
     for (let i = 0; i <= bSegs; i++) {
       const t = i / bSegs;
-      const profile = Math.sin(lerp(0.24, Math.PI - 0.28, t));
+      const profile = Math.sin(lerp(0.52, Math.PI - 0.28, t));
       barrelPts.push([0, t * bH, 0]);
       barrelRads.push(0.52 * profile);
     }
@@ -3506,10 +3619,10 @@ export function createFoliageBuilders(THREE, options = {}) {
         ribCount: 14,
         ribDepth: 0.145,
         uvRepeatU: 1.166,
-        uvRepeatV: 0.72,
+        uvRepeatV: 0.90,
         capTop: true,
         capDomeScale: 0.48,
-        baseAO: 0.64,
+        baseAO: 0.60,
         topAO: 1.08,
         valleyAO: 0.60,
         crestTint: [1.14, 1.04, 0.56],
@@ -3550,7 +3663,7 @@ export function createFoliageBuilders(THREE, options = {}) {
       const leanOut = tier === 0 ? 0.38 + randCr() * 0.22 : 0.14 + randCr() * 0.14;
       card.rotateX(leanOut);
       card.rotateZ((randCr() - 0.5) * 0.24);
-      card.translate(0, -0.04, tier === 0 ? 0.24 : 0.08);
+      card.translate(0, -0.16, tier === 0 ? 0.24 : 0.08);
       card.rotateY(yaw);
       creoParts.push(card);
     }
@@ -3604,7 +3717,7 @@ export function createFoliageBuilders(THREE, options = {}) {
         tipTint: [1.06, 1.05, 0.98]
       });
       card.rotateX(0.28 + randG() * 0.22);
-      card.translate(0, -0.02, 0.08 + randG() * 0.08);
+      card.translate(0, -0.12, 0.08 + randG() * 0.08);
       card.rotateY(yaw);
       grassParts.push(card);
     }
