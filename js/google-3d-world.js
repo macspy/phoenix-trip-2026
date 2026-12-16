@@ -234,18 +234,19 @@ const LOCATION_ALIASES = Object.freeze({
 });
 
 // Floating 3D destination landmark beacon layout & callouts (sibling of northAlignGroup; never raycasted)
-const BEACON_DISTANCE_M = 26.0;
+// Calibrated for default Chase camera (FOV 54°, pitch -7.9°, 10.2m back) so badges sit cleanly in the upper-middle sky!
+const BEACON_DISTANCE_M = 30.0;
 const BEACON_RING_Y = 0.25;
 const BEACON_PILLAR_BOTTOM_Y = 0.3;
-const BEACON_PILLAR_TOP_Y = 19.0;
+const BEACON_PILLAR_TOP_Y = 9.6;
 const BEACON_PILLAR_HEIGHT = BEACON_PILLAR_TOP_Y - BEACON_PILLAR_BOTTOM_Y;
 const BEACON_PILLAR_CENTER_Y = (BEACON_PILLAR_BOTTOM_Y + BEACON_PILLAR_TOP_Y) * 0.5;
-const BEACON_PIN_BASE_Y = 19.8;
-const BEACON_BADGE_BASE_Y = 23.5;
+const BEACON_PIN_BASE_Y = 10.2;
+const BEACON_BADGE_BASE_Y = 11.8;
 const BEACON_BADGE_CANVAS_W = 1024;
 const BEACON_BADGE_CANVAS_H = 256;
-const BEACON_BADGE_SCALE_X = 14.8;
-const BEACON_BADGE_SCALE_Y = 3.7;
+const BEACON_BADGE_SCALE_X = 10.4;
+const BEACON_BADGE_SCALE_Y = 2.6;
 const BEACON_ANIM_PERIOD = Math.PI * 20;
 
 const LANDMARK_BEACON_META = Object.freeze({
@@ -649,7 +650,7 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
   let beaconPin = new THREE.Mesh(beaconPinGeo, beaconPinMat);
   beaconPin.name = 'LandmarkBeaconPin';
   beaconPin.position.set(0, BEACON_PIN_BASE_Y, 0);
-  beaconPin.scale.set(0.85, 1.35, 0.85);
+  beaconPin.scale.set(0.42, 0.58, 0.42);
   beaconPin.castShadow = false;
   beaconPin.receiveShadow = false;
   beaconPin.renderOrder = 5;
@@ -1669,7 +1670,7 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
 
       beaconPillarMat.opacity = 0.34 + 0.10 * Math.sin(beaconAnimTime * 2.4 + 0.8);
 
-      const bobOffset = Math.sin(beaconAnimTime * 2.1) * 0.45;
+      const bobOffset = Math.sin(beaconAnimTime * 2.1) * 0.20;
       beaconPin.position.y = BEACON_PIN_BASE_Y + bobOffset;
       beaconPin.rotation.y = (beaconPin.rotation.y + safeDt * 1.15) % (Math.PI * 2);
 

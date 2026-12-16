@@ -885,6 +885,7 @@ function syncDrivePromptVisibility() {
     !app.drivePromptDismissed &&
     !app.openDrawer &&
     !app.phoneOpen &&
+    !app.pumpTerminalOpen &&
     !app.graphicsOpen &&
     !locBannerVisible &&
     !app.activeVenueId;
@@ -1831,24 +1832,27 @@ function cancelLocalPumpFallback() {
 
 function buildPumpReceipt(session, engineReceipt = null) {
   const { pumpPrice } = getEffectivePumpPricing(session);
-  const gallons = Number.isFinite(engineReceipt?.gallons)
-    ? engineReceipt.gallons
-    : Math.max(0, session.sessionGallons || 0);
+  const rawGal = Number.isFinite(engineReceipt?.gallonsPrecise)
+    ? engineReceipt.gallonsPrecise
+    : Number.isFinite(engineReceipt?.gallons)
+      ? engineReceipt.gallons
+      : Math.max(0, session.sessionGallons || 0);
+  const gallons = Number(Math.max(0, rawGal).toFixed(3));
   const unitPrice = Number.isFinite(engineReceipt?.pumpPrice)
     ? engineReceipt.pumpPrice
     : pumpPrice;
   const pumpTotal = Number.isFinite(engineReceipt?.pumpTotal)
-    ? engineReceipt.pumpTotal
-    : gallons * unitPrice;
+    ? Number(engineReceipt.pumpTotal.toFixed(2))
+    : Number((gallons * unitPrice).toFixed(2));
   const cashback5 = Number.isFinite(engineReceipt?.cashback5)
-    ? engineReceipt.cashback5
-    : (session.usePayPal5 ? pumpTotal * 0.05 : 0);
+    ? Number(engineReceipt.cashback5.toFixed(2))
+    : Number((session.usePayPal5 ? pumpTotal * 0.05 : 0).toFixed(2));
   const netTotal = Number.isFinite(engineReceipt?.netTotal)
-    ? engineReceipt.netTotal
-    : Math.max(0, pumpTotal - cashback5);
+    ? Number(engineReceipt.netTotal.toFixed(2))
+    : Number(Math.max(0, pumpTotal - cashback5).toFixed(2));
   const savedVsLa = Number.isFinite(engineReceipt?.savedVsLa)
-    ? engineReceipt.savedVsLa
-    : Math.max(0, gallons * LA_METRO_REG87_PRICE - netTotal);
+    ? Number(engineReceipt.savedVsLa.toFixed(2))
+    : Number(Math.max(0, gallons * LA_METRO_REG87_PRICE - netTotal).toFixed(2));
   return {
     gallons,
     pumpPrice: unitPrice,
@@ -1857,6 +1861,27 @@ function buildPumpReceipt(session, engineReceipt = null) {
     netTotal,
     savedVsLa
   };
+}
+
+function finalizePumpReceipt(session, engineReceipt = null) {
+  const rec = buildPumpReceipt(session, engineReceipt);
+  session.receipt = rec;
+  session.sessionGallons = rec.gallons;
+  session.sessionDollars = rec.pumpTotal;
+  return rec;
+}
+
+function syncResolvedPumpIdentity(session, payload) {
+  if (!session || !payload || typeof payload !== 'object') return;
+  if (typeof payload.pumpId === 'string' && payload.pumpId.trim()) {
+    session.pumpId = payload.pumpId;
+  }
+  if (Number.isFinite(payload.pumpNum)) {
+    session.pumpNum = payload.pumpNum;
+  } else if (typeof payload.pumpId === 'string') {
+    const m = payload.pumpId.match(/(\d+)$/);
+    if (m) session.pumpNum = Number(m[1]);
+  }
 }
 
 function openPumpTerminal(rawInfo = {}) {
@@ -1912,7 +1937,7 @@ function openPumpTerminal(rawInfo = {}) {
     address: rawInfo.address || catalog.address,
     brand,
     brandBadge: catalog.brandBadge,
-    pumpId: rawInfo.pumpId || `${stationKey}_pump_1`,
+    pumpId: rawInfo.pumpId || null,
     pumpNum: Number.isFinite(rawInfo.pumpNum) ? rawInfo.pumpNum : null,
     regularPrice,
     lovesDiscountedPrice,
@@ -1920,7 +1945,7 @@ function openPumpTerminal(rawInfo = {}) {
     fuelDoorOpen,
     useCostcoCard: Boolean(rawInfo.costcoCardActive),
     useLovesApp: Boolean(rawInfo.lovesAppActive),
-    usePayPal5: Boolean(rawInfo.usePayPal5),
+    usePayPal5: Boolean(rawInfo.usePayPal5 && rawInfo.authorized),
     authorized: Boolean(rawInfo.authorized),
     pumping: false,
     holding: false,
@@ -1955,12 +1980,16 @@ function renderPumpTerminal() {
   const { pumpPrice, netPrice } = getEffectivePumpPricing(s);
   const remaining = Math.max(0, s.tankCap - s.fuelGal);
   const pumpNumMatch = String(s.pumpId || '').match(/(\d+)$/);
-  const bayNum = Number.isFinite(s.pumpNum) ? String(s.pumpNum) : (pumpNumMatch ? pumpNumMatch[1] : '1');
+  const bayNum = Number.isFinite(s.pumpNum) ? String(s.pumpNum) : (pumpNumMatch ? pumpNumMatch[1] : null);
 
   // Header
   if (els.ptBrandBadge) els.ptBrandBadge.textContent = s.brandBadge;
   if (els.ptPumpBay) {
-    els.ptPumpBay.textContent = s.isE15Trap ? '⛔ E15 HAZARD' : `PUMP #${bayNum} · REG 87`;
+    els.ptPumpBay.textContent = s.isE15Trap
+      ? '⛔ E15 HAZARD'
+      : bayNum
+        ? `PUMP #${bayNum} · REG 87`
+        : 'AUTO BAY · REG 87';
   }
   if (els.ptStationName) els.ptStationName.textContent = s.stationName;
   if (els.ptStationAddr) els.ptStationAddr.textContent = s.address;
@@ -2100,7 +2129,8 @@ function renderPumpTerminal() {
     if (els.ptRecStation) els.ptRecStation.textContent = s.stationName.toUpperCase();
     if (els.ptRecMeta) {
       const lovesTag = s.brand === 'loves' && s.useLovesApp ? " · LOVE'S APP -10¢" : '';
-      els.ptRecMeta.textContent = `PUMP #${bayNum} · REGULAR 87${lovesTag}`;
+      const bayTag = bayNum ? `PUMP #${bayNum}` : 'REG 87 BAY';
+      els.ptRecMeta.textContent = `${bayTag} · REGULAR 87${lovesTag}`;
     }
     if (els.ptRecGallons) els.ptRecGallons.textContent = `${r.gallons.toFixed(3)} GAL`;
     if (els.ptRecUnit) els.ptRecUnit.textContent = `$${r.pumpPrice.toFixed(3)} / gal`;
@@ -2155,6 +2185,7 @@ function syncPumpPaymentToEngine() {
         usePayPal5: s.usePayPal5
       });
       if (res && res.ok) {
+        syncResolvedPumpIdentity(s, res);
         if (s.brand === 'loves' && res.lovesAppActive) s.useLovesApp = true;
       }
     } catch {}
@@ -2204,7 +2235,7 @@ function runLocalPumpFallback(mode, targetGallons) {
       s.holding = false;
       cancelLocalPumpFallback();
       app.game?.refuelNow?.();
-      s.receipt = buildPumpReceipt(s);
+      finalizePumpReceipt(s);
       renderPumpTerminal();
       return;
     }
@@ -2247,24 +2278,25 @@ function startTerminalPump(mode) {
         usePayPal5: s.usePayPal5,
         unitPrice: pumpPrice
       });
+      if (res && typeof res === 'object') {
+        syncResolvedPumpIdentity(s, res);
+      }
       if (res && typeof res.then === 'function') {
         res.then((receipt) => {
           if (app.pumpSession !== s) return;
-          if (receipt && typeof receipt === 'object' && Number.isFinite(receipt.gallons)) {
+          if (receipt && typeof receipt === 'object' && (Number.isFinite(receipt.gallons) || Number.isFinite(receipt.gallonsPrecise))) {
             s.pumping = false;
             s.holding = false;
-            s.sessionGallons = receipt.gallons;
-            s.sessionDollars = Number.isFinite(receipt.pumpTotal) ? receipt.pumpTotal : receipt.gallons * pumpPrice;
-            s.receipt = buildPumpReceipt(s, receipt);
+            finalizePumpReceipt(s, receipt);
             renderPumpTerminal();
           }
         }).catch(() => {});
-      } else if (res && typeof res === 'object' && Number.isFinite(res.gallons) && res.done) {
+      } else if (res && typeof res === 'object' && (Number.isFinite(res.gallons) || Number.isFinite(res.gallonsPrecise)) && res.done) {
         s.pumping = false;
         s.holding = false;
-        s.sessionGallons = res.gallons;
-        s.sessionDollars = Number.isFinite(res.pumpTotal) ? res.pumpTotal : res.gallons * pumpPrice;
-        s.receipt = buildPumpReceipt(s, res);
+        finalizePumpReceipt(s, res);
+        renderPumpTerminal();
+      } else {
         renderPumpTerminal();
       }
       return;
@@ -2297,7 +2329,7 @@ function stopTerminalPump({ showReceiptIfDone = false } = {}) {
 
   const tankFull = s.fuelGal >= s.tankCap - 0.08;
   if ((showReceiptIfDone || tankFull) && s.sessionGallons > 0.01) {
-    s.receipt = buildPumpReceipt(s);
+    finalizePumpReceipt(s);
   }
   renderPumpTerminal();
 }
@@ -2306,6 +2338,7 @@ function updatePumpTerminalFromEngine(pumpState) {
   const s = app.pumpSession;
   if (!s || !pumpState) return;
   if (pumpState.finished) return;
+  syncResolvedPumpIdentity(s, pumpState);
   const { pumpPrice } = getEffectivePumpPricing(s);
   const active = Boolean(pumpState.active);
   const isPaused = Boolean(pumpState.paused);
@@ -2331,14 +2364,14 @@ function updatePumpTerminalFromEngine(pumpState) {
   if (finishedAuto) {
     s.pumping = false;
     s.holding = false;
-    s.receipt = buildPumpReceipt(s, pumpState.receipt || null);
+    finalizePumpReceipt(s, pumpState.receipt || null);
   } else if (active) {
     s.pumping = true;
   } else if (!s.holding || isPaused) {
     s.pumping = false;
     s.holding = false;
     if (s.fuelGal >= s.tankCap - 0.08 && s.sessionGallons > 0.01) {
-      s.receipt = buildPumpReceipt(s, pumpState.receipt || null);
+      finalizePumpReceipt(s, pumpState.receipt || null);
     }
   }
   renderPumpTerminal();
@@ -2349,6 +2382,12 @@ function hangUpAndClosePumpTerminal({ quiet = false } = {}) {
   if (!app.pumpTerminalOpen) return;
   cancelLocalPumpFallback();
 
+  if (s?.pumping) {
+    s.pumping = false;
+    s.holding = false;
+    try { app.game?.stopPumping?.(); } catch {}
+  }
+
   let receipt = s?.receipt || null;
   if (!receipt && s && s.sessionGallons > 0.01) {
     receipt = buildPumpReceipt(s);
@@ -2358,7 +2397,8 @@ function hangUpAndClosePumpTerminal({ quiet = false } = {}) {
     try {
       const engineRes = app.game.finishPumpSession();
       const engineRec = engineRes?.receipt || engineRes;
-      if (engineRec && typeof engineRec === 'object' && Number.isFinite(engineRec.gallons) && engineRec.gallons > 0) {
+      const engGal = Number.isFinite(engineRec?.gallonsPrecise) ? engineRec.gallonsPrecise : engineRec?.gallons;
+      if (engineRec && typeof engineRec === 'object' && Number.isFinite(engGal) && engGal > 0) {
         receipt = buildPumpReceipt(s, engineRec);
       }
     } catch {}
@@ -3191,7 +3231,7 @@ function triggerRefuel() {
     stationId: catalog.stationId,
     stationName: stop?.label || stop?.name || catalog.stationName,
     brand: catalog.brand,
-    pumpId: `${catalog.stationId}_pump_1`,
+    pumpId: null,
     regularPrice: Number.isFinite(stop?.price) ? stop.price : catalog.regularPrice,
     lovesDiscountedPrice: catalog.lovesDiscountedPrice,
     isE15Trap: catalog.isE15Trap,

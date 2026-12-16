@@ -4649,6 +4649,7 @@ function buildCompleteStation(THREE, pad, ctx) {
   const topperFaceTs = [];
   const stallOpenTs = [];
   const stallOccTs = [];
+  const stallStalkTs = [];
 
   // Registry of EVERY SINGLE fuel dispenser bay at this station!
   const pumps = [];
@@ -4829,9 +4830,16 @@ function buildCompleteStation(THREE, pad, ctx) {
 
       if (profile.hasStallLights) {
         const isOpen = pumpCounter % 3 !== 0;
-        const pos = { x: ix - sideSign * 1.4, y: clearY - 0.24, z: pzLocal };
+        const podX = ix - sideSign * 1.4;
+        const pos = { x: podX, y: clearY - 0.24, z: pzLocal };
         if (isOpen) stallOpenTs.push(pos);
         else stallOccTs.push(pos);
+        // Dark-steel top housing bezel + vertical mounting stalk + soffit flange flush into canopy ceiling (clearY - 0.03)
+        stallStalkTs.push(
+          { x: podX, y: clearY - 0.125, z: pzLocal, sx: 0.4, sy: 0.045, sz: 0.4 },
+          { x: podX, y: clearY - 0.06, z: pzLocal, sx: 0.08, sy: 0.16, sz: 0.08 },
+          { x: podX, y: clearY - 0.036, z: pzLocal, sx: 0.18, sy: 0.025, sz: 0.18 }
+        );
       }
 
       // Tight individual per-pump collider (leaves ~4.2m wide walkable gaps straight to C-store doors!)
@@ -4909,6 +4917,9 @@ function buildCompleteStation(THREE, pad, ctx) {
     shared.matsToDispose.push(openMat, occMat);
     const openBatch = addInstancedBatch(THREE, stationGroup, shared.stallPodGeo, openMat, stallOpenTs);
     const occBatch = addInstancedBatch(THREE, stationGroup, shared.stallPodGeo, occMat, stallOccTs);
+    if (stallStalkTs.length) {
+      addInstancedBatch(THREE, stationGroup, shared.unitBoxGeo, shared.darkSteelMat, stallStalkTs);
+    }
     if (openBatch) excludeSet.add(openBatch);
     if (occBatch) excludeSet.add(occBatch);
     stationStallLights.push({ mat: openMat, phase: 0.5, isOpen: true }, { mat: occMat, phase: 2.1, isOpen: false });

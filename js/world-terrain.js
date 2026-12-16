@@ -2677,6 +2677,16 @@ function buildWickenburgWesternTown(THREE, emissiveMats, getPointAtMile, pbr = n
   plaque.position.set(0, 9.2, 0);
   archGroup.add(plaque);
 
+  // Wrought-iron hanger rods anchoring the welcome plaque flush to the overhead crossbeam
+  for (const px of [-5.4, 5.4]) {
+    const plaqueRod = new THREE.Mesh(
+      tintGeoVertexColors(THREE, ensureUv1(new THREE.CylinderGeometry(0.08, 0.08, 1.15, 8)), '#2b2725'),
+      woodMat
+    );
+    plaqueRod.position.set(px, 11.15, 0);
+    archGroup.add(plaqueRod);
+  }
+
   const f = new THREE.Mesh(makeAtlasPlaneGeo(THREE, 14.8, 3.1, 0, 0, 3, 3), wAtlasMat);
   f.position.set(0, 9.2, -0.25);
   f.rotation.y = Math.PI;
@@ -2684,10 +2694,31 @@ function buildWickenburgWesternTown(THREE, emissiveMats, getPointAtMile, pbr = n
   b.position.set(0, 9.2, 0.25);
   archGroup.add(f, b);
 
+  // Suspended wrought-iron arch lanterns anchored straight to the y=11.65 crossbeam (ZERO floating lanterns!)
   for (const x of [-9.4, 9.4]) {
+    const beamCollar = new THREE.Mesh(
+      tintGeoVertexColors(THREE, ensureUv1(new THREE.CylinderGeometry(0.18, 0.18, 0.30, 8)), '#2b2725'),
+      woodMat
+    );
+    beamCollar.position.set(x, 11.30, 0);
+    const hangerRod = new THREE.Mesh(
+      tintGeoVertexColors(THREE, ensureUv1(new THREE.CylinderGeometry(0.075, 0.075, 2.85, 8)), '#2b2725'),
+      woodMat
+    );
+    hangerRod.position.set(x, 10.225, 0);
+    const lanternCap = new THREE.Mesh(
+      tintGeoVertexColors(THREE, ensureUv1(new THREE.ConeGeometry(0.58, 0.36, 6)), '#2b2725'),
+      woodMat
+    );
+    lanternCap.position.set(x, 8.90, 0);
+    const lanternFinial = new THREE.Mesh(
+      tintGeoVertexColors(THREE, ensureUv1(new THREE.CylinderGeometry(0.26, 0.08, 0.22, 6)), '#2b2725'),
+      woodMat
+    );
+    lanternFinial.position.set(x, 7.88, 0);
     const lantern = new THREE.Mesh(new THREE.OctahedronGeometry(0.48, 0), warmWindowMat);
     lantern.position.set(x, 8.4, 0);
-    archGroup.add(lantern);
+    archGroup.add(beamCollar, hangerRod, lanternCap, lanternFinial, lantern);
   }
   orientOnRoad(archGroup, getPointAtMile(351.2), 0, 0);
   g.add(archGroup);
@@ -4282,7 +4313,7 @@ function buildLAFreewayAndUrbanCorridor(THREE, ctx) {
   }
 
   // 5. BURBANK / GLENDALE / PASADENA / SAN GABRIEL VALLEY / ONTARIO URBAN SKYLINE & INDUSTRIAL CORRIDOR!
-  //    Replaces empty green rolling hills along Mi 8.5–68.0 with authentic SoCal metropolis buildings!
+  //    Replaces empty green rolling hills along Mi 9.0–62.5 (terminating cleanly before Mi 63 steep San Gorgonio foothills!).
   const uRand = mulberry32(210134);
   const urbanPalette = ['#c8c3ba', '#b7b3ac', '#d1c7b8', '#a8adb2', '#c2b09c', '#9da4aa', '#b8947e'];
 
@@ -4294,7 +4325,7 @@ function buildLAFreewayAndUrbanCorridor(THREE, ctx) {
     return false;
   }
 
-  for (let m = 9.0; m <= 68.5; m += 2.35) {
+  for (let m = 9.0; m <= 62.5; m += 2.35) {
     const uVal = getTFromMile(m);
     const f = getPointAtMile(m);
     const hdg = Math.atan2(f.tangent.x, f.tangent.z);
@@ -4303,10 +4334,10 @@ function buildLAFreewayAndUrbanCorridor(THREE, ctx) {
     //   Mi 9–14: Burbank media studios & commercial offices
     //   Mi 14–26: Glendale downtown mid-rise glass & concrete towers (6–13 stories!)
     //   Mi 26–42: Pasadena / Arcadia commercial & residential mid-rises
-    //   Mi 42–68: Rancho Cucamonga / Ontario tilt-up logistics warehouses & industrial parks
+    //   Mi 42–62.5: Rancho Cucamonga / Ontario tilt-up logistics warehouses & industrial parks (stops before Mi 63 foothills!)
     const isGlendaleSkyline = m >= 14.0 && m <= 26.5;
     const isPasadena = m > 26.5 && m <= 42.0;
-    const isOntarioIndustrial = m > 42.0;
+    const isOntarioIndustrial = m > 42.0 && m < 63.0;
 
     for (const side of [-1, 1]) {
       const tiers = isGlendaleSkyline || isPasadena ? 2 : 1;
@@ -4340,15 +4371,30 @@ function buildLAFreewayAndUrbanCorridor(THREE, ctx) {
           bh = 10 + uRand() * 14;
         }
 
-        const radius = Math.hypot(bw, bd) * 0.52;
+        const yaw = hdg + (uRand() - 0.5) * 0.14;
+        const cosY = Math.cos(yaw);
+        const sinY = Math.sin(yaw);
+        const hx = bw * 0.5 + 0.6;
+        const hz = bd * 0.5 + 0.6;
+        const radius = Math.hypot(hx, hz);
         const centerY = sampleSurfaceY(wx, wz);
-        const minY = sampleMinSurfaceY(wx, wz, radius);
-        const foundH = Math.max(5.0, centerY - minY + 5.0);
+        let minY = Math.min(centerY, sampleMinSurfaceY(wx, wz, radius));
+        // Sample exact rotated 4 corners + 4 edge midpoints so NO warehouse or tower corner ever floats on a slope!
+        for (const lx of [-hx, 0, hx]) {
+          for (const lz of [-hz, 0, hz]) {
+            if (lx === 0 && lz === 0) continue;
+            const cx = wx + lx * cosY + lz * sinY;
+            const cz = wz - lx * sinY + lz * cosY;
+            const cy = sampleSurfaceY(cx, cz);
+            if (cy < minY) minY = cy;
+          }
+        }
+        const foundH = Math.max(12.0, centerY - minY + 12.0);
 
-        q.setFromAxisAngle(UP, hdg + (uRand() - 0.5) * 0.14);
+        q.setFromAxisAngle(UP, yaw);
         m4.compose(new THREE.Vector3(wx, centerY, wz), q, sc);
 
-        // Deep concrete foundation extending >= 5.0m below minY (ZERO floating!)
+        // Deep concrete foundation extending >= 12.0m below rotated 4-corner minY (ZERO floating corners!)
         const fnd = new THREE.BoxGeometry(bw + 0.8, foundH, bd + 0.8);
         fnd.translate(0, -foundH * 0.5 + 0.15, 0);
         fnd.applyMatrix4(m4);

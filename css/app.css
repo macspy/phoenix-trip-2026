@@ -1155,7 +1155,11 @@ body.has-loc-banner .drive-prompt {
   pointer-events: none;
 }
 
-body.graphics-open .drive-prompt {
+body.graphics-open .drive-prompt,
+body.pump-terminal-open .drive-prompt {
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
   display: none !important;
 }
 

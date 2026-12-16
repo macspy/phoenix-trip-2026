@@ -2511,10 +2511,10 @@ export function createDesertGame({
     authorized: false,
     useLovesApp: false,
     useCostcoCard: false,
-    usePayPal5: true,
+    usePayPal5: false,
     regularPrice: 3.099,
     pumpPrice: 3.099,
-    cashbackRate: PAYPAL_CASHBACK_RATE,
+    cashbackRate: 0,
     sessionGallons: 0,
     mode: null,
   };
@@ -2530,7 +2530,7 @@ export function createDesertGame({
     lastDeltaGal: 0,
     sessionStartGal: 0,
     unitPrice: 3.099,
-    cashbackRate: PAYPAL_CASHBACK_RATE,
+    cashbackRate: 0,
     stationId: null,
     pumpId: null,
     mode: 'splash',
@@ -4001,20 +4001,70 @@ export function createDesertGame({
     };
   }
 
+  function findNearestStationPump(stationId, refWorldPos = null) {
+    const normId = normalizeStationKey(stationId);
+    if (!normId || !Array.isArray(worldInteractables) || worldInteractables.length === 0) {
+      return null;
+    }
+    const ref = refWorldPos || getTruckFuelPortWorldPos(tmpFuelPortWorld);
+    let best = null;
+    let bestDistSq = Infinity;
+    for (let i = 0; i < worldInteractables.length; i++) {
+      const it = worldInteractables[i];
+      if (!it || normalizeStationKey(it.stationId) !== normId) continue;
+      const isPumpKind =
+        it.kind === 'pump' ||
+        it.kind === 'fuel_pump' ||
+        it.kind === 'costco_pump' ||
+        it.kind === 'pump_e15_warning' ||
+        it.action === 'refuel_pump' ||
+        it.action === 'warn_e15' ||
+        Boolean(it.pumpId);
+      if (!isPumpKind) continue;
+      const px = Number.isFinite(it.pumpWorldPos?.x) ? it.pumpWorldPos.x : it.x;
+      const pz = Number.isFinite(it.pumpWorldPos?.z) ? it.pumpWorldPos.z : it.z;
+      if (!Number.isFinite(px) || !Number.isFinite(pz)) continue;
+      const dx = px - ref.x;
+      const dz = pz - ref.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        best = it;
+      }
+    }
+    if (!best) return null;
+    return {
+      pumpId: best.pumpId || best.id || null,
+      pumpNum: Number.isFinite(best.pumpNum) ? best.pumpNum : null,
+    };
+  }
+
   function buildPumpTerminalInfo(stationIdHint, pumpId = null, pumpNum = null) {
     const meta = resolveStationMeta(stationIdHint);
     const lovesApplied = meta.brand === 'loves' && state.lovesAppActive;
     const effectivePrice = lovesApplied
       ? round3(meta.regularPrice - LOVES_APP_DISCOUNT)
       : meta.regularPrice;
-    const resolvedPumpId = pumpId || `${meta.stationId}_pump_1`;
+
+    let resolvedPumpId = pumpId || null;
+    let resolvedPumpNum = Number.isFinite(pumpNum) ? pumpNum : null;
+    if (!resolvedPumpId) {
+      const nearest = findNearestStationPump(meta.stationId, getTruckFuelPortWorldPos(tmpFuelPortWorld));
+      if (nearest) {
+        resolvedPumpId = nearest.pumpId;
+        if (resolvedPumpNum === null && nearest.pumpNum !== null) {
+          resolvedPumpNum = nearest.pumpNum;
+        }
+      }
+    }
+
     const targetSplash = computeTargetSplashForStation(meta);
     return {
       stationId: meta.stationId,
       stationName: meta.stationName,
       brand: meta.brand,
       pumpId: resolvedPumpId,
-      pumpNum: Number.isFinite(pumpNum) ? pumpNum : null,
+      pumpNum: resolvedPumpNum,
       regularPrice: meta.regularPrice,
       lovesDiscountedPrice: meta.lovesDiscountedPrice,
       effectivePrice,
@@ -4036,13 +4086,22 @@ export function createDesertGame({
       stationIdOrOpts && typeof stationIdOrOpts === 'object'
         ? stationIdOrOpts
         : { stationId: stationIdOrOpts, pumpId: pumpIdArg };
-    const info = buildPumpTerminalInfo(opts.stationId || state.activeStop?.id, opts.pumpId || pumpIdArg, opts.pumpNum);
+    const meta = resolveStationMeta(opts.stationId || state.activeStop?.id);
 
-    if (pumpSession.stationId !== info.stationId) {
+    // P1-PUMP-PAYPAL fix: Reset session toggles cleanly on any fresh terminal open so PayPal 5% starts OFF
+    // and tapping "Tap PayPal Debit (5% Cashback)" activates the 5% discount on click #1!
+    if (!pumpSession.terminalOpen || pumpSession.stationId !== meta.stationId) {
       pumpSession.authorized = false;
       pumpSession.sessionGallons = 0;
       pumpSession.useCostcoCard = false;
+      pumpSession.usePayPal5 = false;
+      pumpSession.cashbackRate = 0;
+      pumpSession.pumpId = null;
+      pumpSession.pumpNum = null;
     }
+
+    const info = buildPumpTerminalInfo(meta.stationId, opts.pumpId || pumpIdArg || null, opts.pumpNum);
+
     pumpSession.terminalOpen = true;
     pumpSession.stationId = info.stationId;
     pumpSession.pumpId = info.pumpId;
@@ -4055,7 +4114,7 @@ export function createDesertGame({
       audio.playWarningBeep();
       if (typeof stations?.startPumping === 'function') {
         try {
-          stations.startPumping('pilot_e15', null, info.pumpId);
+          stations.startPumping('pilot_e15', getTruckFuelPortWorldPos(tmpFuelPortWorld), info.pumpId || null);
         } catch {}
       }
     }
@@ -4072,16 +4131,24 @@ export function createDesertGame({
     pumpId = null,
     useLovesApp = false,
     useCostcoCard = false,
-    usePayPal5 = true,
+    usePayPal5,
   } = {}) {
     const meta = resolveStationMeta(stationId || pumpSession.stationId || state.activeStop?.id);
-    const resolvedPumpId = pumpId || pumpSession.pumpId || `${meta.stationId}_pump_1`;
+    let resolvedPumpId = pumpId || (pumpSession.stationId === meta.stationId ? pumpSession.pumpId : null) || null;
+    let resolvedPumpNum = pumpSession.stationId === meta.stationId ? pumpSession.pumpNum : null;
+    if (!resolvedPumpId) {
+      const nearest = findNearestStationPump(meta.stationId, getTruckFuelPortWorldPos(tmpFuelPortWorld));
+      if (nearest) {
+        resolvedPumpId = nearest.pumpId;
+        if (resolvedPumpNum === null && nearest.pumpNum !== null) resolvedPumpNum = nearest.pumpNum;
+      }
+    }
 
     if (meta.isE15Trap) {
       audio.playWarningBeep();
       if (typeof stations?.startPumping === 'function') {
         try {
-          stations.startPumping('pilot_e15', null, resolvedPumpId);
+          stations.startPumping('pilot_e15', getTruckFuelPortWorldPos(tmpFuelPortWorld), resolvedPumpId || null);
         } catch {}
       }
       return {
@@ -4094,6 +4161,7 @@ export function createDesertGame({
         stationName: meta.stationName,
         brand: meta.brand,
         pumpId: resolvedPumpId,
+        pumpNum: resolvedPumpNum,
         message:
           "DO NOT PUMP [E15] (15% Ethanol) in 2009 F-150! Drive across Exit 17 to Love's #286 for pure Regular 87!",
       };
@@ -4112,7 +4180,7 @@ export function createDesertGame({
     const pumpPrice = applyLoves
       ? round3(meta.regularPrice - LOVES_APP_DISCOUNT)
       : meta.regularPrice;
-    const payPalEnabled = usePayPal5 !== false;
+    const payPalEnabled = typeof usePayPal5 === 'boolean' ? usePayPal5 : Boolean(pumpSession.usePayPal5);
     const cashbackRate = payPalEnabled ? PAYPAL_CASHBACK_RATE : 0;
     const netPrice = round3(pumpPrice * (1 - cashbackRate));
 
@@ -4122,10 +4190,11 @@ export function createDesertGame({
     pumpSession.terminalOpen = true;
     pumpSession.stationId = meta.stationId;
     pumpSession.pumpId = resolvedPumpId;
+    pumpSession.pumpNum = resolvedPumpNum;
     pumpSession.brand = meta.brand;
     pumpSession.authorized = true;
     pumpSession.useLovesApp = applyLoves;
-    pumpSession.useCostcoCard = meta.brand === 'costco' ? Boolean(useCostcoCard || true) : false;
+    pumpSession.useCostcoCard = meta.brand === 'costco' ? Boolean(useCostcoCard || pumpSession.useCostcoCard) : false;
     pumpSession.usePayPal5 = payPalEnabled;
     pumpSession.regularPrice = meta.regularPrice;
     pumpSession.pumpPrice = pumpPrice;
@@ -4156,6 +4225,7 @@ export function createDesertGame({
       stationName: meta.stationName,
       brand: meta.brand,
       pumpId: resolvedPumpId,
+      pumpNum: resolvedPumpNum,
       regularPrice: meta.regularPrice,
       pumpPrice,
       netPrice,
@@ -4173,13 +4243,21 @@ export function createDesertGame({
     targetGallons = null,
   } = {}) {
     const meta = resolveStationMeta(stationId || pumpSession.stationId || state.activeStop?.id);
-    const resolvedPumpId = pumpId || pumpSession.pumpId || `${meta.stationId}_pump_1`;
+    let resolvedPumpId = pumpId || (pumpSession.stationId === meta.stationId ? pumpSession.pumpId : null) || null;
+    let resolvedPumpNum = pumpSession.stationId === meta.stationId ? pumpSession.pumpNum : null;
+    if (!resolvedPumpId) {
+      const nearest = findNearestStationPump(meta.stationId, getTruckFuelPortWorldPos(tmpFuelPortWorld));
+      if (nearest) {
+        resolvedPumpId = nearest.pumpId;
+        if (resolvedPumpNum === null && nearest.pumpNum !== null) resolvedPumpNum = nearest.pumpNum;
+      }
+    }
 
     if (meta.isE15Trap) {
       audio.playWarningBeep();
       if (typeof stations?.startPumping === 'function') {
         try {
-          stations.startPumping('pilot_e15', null, resolvedPumpId);
+          stations.startPumping('pilot_e15', getTruckFuelPortWorldPos(tmpFuelPortWorld), resolvedPumpId || null);
         } catch {}
       }
       return {
@@ -4189,6 +4267,7 @@ export function createDesertGame({
         reason: 'E15_WARNING',
         stationId: meta.stationId,
         pumpId: resolvedPumpId,
+        pumpNum: resolvedPumpNum,
         receipt: buildPumpReceipt(0, meta.regularPrice, 0),
         message:
           "DO NOT PUMP [E15] (15% Ethanol) in 2009 F-150! Drive across Exit 17 to Love's #286 for pure Regular 87!",
@@ -4202,7 +4281,7 @@ export function createDesertGame({
         pumpId: resolvedPumpId,
         useLovesApp: meta.brand === 'loves' && state.lovesAppActive,
         useCostcoCard: meta.brand === 'costco',
-        usePayPal5: pumpSession.usePayPal5 !== false,
+        usePayPal5: Boolean(pumpSession.usePayPal5),
       });
     }
 
@@ -4218,6 +4297,7 @@ export function createDesertGame({
         : meta.regularPrice;
     pumpSession.pumpPrice = pumpPrice;
     pumpSession.pumpId = resolvedPumpId;
+    pumpSession.pumpNum = resolvedPumpNum;
     pumpSession.mode = mode || 'splash';
 
     if (spaceInTank <= 0.02) {
@@ -4234,6 +4314,7 @@ export function createDesertGame({
         reason: 'TANK_FULL',
         stationId: meta.stationId,
         pumpId: resolvedPumpId,
+        pumpNum: resolvedPumpNum,
         fuelDoorOpen: state.fuelDoorOpen,
         receipt: fullReceipt,
       };
@@ -4282,17 +4363,20 @@ export function createDesertGame({
 
     refueledStopIds.add(meta.stationId);
 
-    // Connect 3D rubber hose from THAT EXACT pump straight into the open F-150 fuel neck!
+    // Connect 3D rubber hose from THAT EXACT (or nearest!) pump bay straight into the open F-150 fuel neck!
     let connectedPumpId = resolvedPumpId;
+    let connectedPumpNum = resolvedPumpNum;
     if (typeof stations?.startPumping === 'function') {
       getTruckFuelPortWorldPos(tmpFuelPortWorld);
       try {
-        const res = stations.startPumping(meta.stationId, tmpFuelPortWorld, resolvedPumpId);
+        const res = stations.startPumping(meta.stationId, tmpFuelPortWorld, resolvedPumpId || null);
         if (res && res.pumpId) connectedPumpId = res.pumpId;
+        if (res && Number.isFinite(res.pumpNum)) connectedPumpNum = res.pumpNum;
       } catch {}
     }
     fuelAnim.pumpId = connectedPumpId;
     pumpSession.pumpId = connectedPumpId;
+    pumpSession.pumpNum = connectedPumpNum;
     audio.setPumping(true);
 
     const projectedReceipt = buildPumpReceipt(
@@ -4308,6 +4392,7 @@ export function createDesertGame({
         mode: reqMode,
         stationId: meta.stationId,
         pumpId: connectedPumpId,
+        pumpNum: connectedPumpNum,
         gallons: pumpSession.sessionGallons,
         dollars: round2(pumpSession.sessionGallons * pumpPrice),
         unitPrice: pumpPrice,
@@ -4329,6 +4414,7 @@ export function createDesertGame({
       stationId: meta.stationId,
       stationName: meta.stationName,
       pumpId: connectedPumpId,
+      pumpNum: connectedPumpNum,
       mode: reqMode,
       targetGallons: round2(addGal),
       pumpPrice,
@@ -4403,7 +4489,12 @@ export function createDesertGame({
 
     pumpSession.terminalOpen = false;
     pumpSession.authorized = false;
+    pumpSession.useCostcoCard = false;
+    pumpSession.usePayPal5 = false;
+    pumpSession.cashbackRate = 0;
     pumpSession.sessionGallons = 0;
+    pumpSession.pumpId = null;
+    pumpSession.pumpNum = null;
     pumpSession.mode = null;
     fuelAnim.isTerminalSession = false;
 
@@ -4623,7 +4714,7 @@ export function createDesertGame({
 
     if (isPump) {
       const stationId = normalizeStationKey(item.stationId) || item.stationId || state.activeStop?.id || 'quartzsite';
-      const pumpId = item.pumpId || item.id || `${stationId}_pump_1`;
+      const pumpId = item.pumpId || item.id || null;
       if (typeof onOpenPumpTerminal === 'function') {
         openPumpTerminal({
           stationId,
@@ -5833,10 +5924,10 @@ export function createDesertGame({
    * Immediately stops an active live 3D gas pump session, retracts the hose, plays shutoff clunk,
    * and reconciles fuel spend/savings to the exact gallons pumped so far (P0-11 fix).
    */
-  function stopPumping() {
+  function stopPumping(opts = {}) {
     const wasActive = fuelAnim.active;
     const wasTerminal = fuelAnim.isTerminalSession;
-    const isHoldMode = wasTerminal && fuelAnim.mode === 'hold';
+    const keepNozzle = Boolean(opts && opts.keepNozzle);
 
     if (wasActive) {
       if (!wasTerminal) {
@@ -5852,18 +5943,18 @@ export function createDesertGame({
       fuelAnim.active = false;
       fuelAnim.physicalPump = false;
       audio.setPumping(false);
-      if (!isHoldMode || fuelAnim.lastDeltaGal > 0.03) {
+      if (!keepNozzle || fuelAnim.lastDeltaGal > 0.03) {
         audio.playPumpShutoff();
       }
     } else {
       audio.setPumping(false);
     }
 
-    // For Hold-to-Pump pause inside an active terminal session, keep the fuel door & nozzle ready
-    // until finishPumpSession() is called; for non-terminal refuel, retract hose immediately.
-    if (!isHoldMode && typeof stations?.stopPumping === 'function') {
+    // Always holster the 3D hose/nozzle cleanly on stopPumping() (e.g. closing #pump-terminal via X mid-pump)
+    // unless caller explicitly requests keepNozzle (pauseAuthorizedPump handles Hold-to-Pump pause!).
+    if (!keepNozzle && typeof stations?.stopPumping === 'function') {
       try {
-        stations.stopPumping();
+        stations.stopPumping(fuelAnim.stationId || pumpSession.stationId || undefined);
       } catch {}
     }
 
@@ -5874,11 +5965,12 @@ export function createDesertGame({
     if (typeof onPumpUpdate === 'function') {
       onPumpUpdate({
         active: false,
-        done: !isHoldMode,
-        paused: isHoldMode,
+        done: !keepNozzle,
+        paused: keepNozzle,
         mode: fuelAnim.mode,
         stationId: fuelAnim.stationId || pumpSession.stationId,
         pumpId: fuelAnim.pumpId || pumpSession.pumpId,
+        pumpNum: pumpSession.pumpNum,
         gallons: receipt.gallonsPrecise,
         dollars: receipt.pumpTotal,
         unitPrice: receipt.pumpPrice,
@@ -7330,6 +7422,7 @@ export function createDesertGame({
         mode: fuelAnim.mode,
         stationId: fuelAnim.stationId,
         pumpId: fuelAnim.pumpId,
+        pumpNum: pumpSession.pumpNum,
         gallons: displayGal,
         dollars: displayDollars,
         unitPrice: fuelAnim.unitPrice,
