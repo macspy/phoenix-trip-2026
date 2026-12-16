@@ -301,7 +301,8 @@
     <a href="#map-sec">Interactive Map</a>
     <a href="#calc-sec">Cost &amp; Fuel Calc</a>
     <a href="#launch-sec">1-Tap Launch Deck</a>
-    <a href="#check-sec">Pre-Trip Checklist</a>
+    <a href="#plan-sec">Wed–Mon Plan</a>
+      <a href="#check-sec">Checklist</a>
     <a href="#gallery-sec">Trip Graphics</a>
   </div>
 </nav>
@@ -334,7 +335,7 @@
         <div class="kpi">
           <div class="lbl">All-In Est. Net</div>
           <div class="val" style="color:var(--sky)" id="hero-allin">$849.84</div>
-          <div class="sub">Excl. $200 paid tickets</div>
+          <div class="sub">Excl. $100 Rally III ticket (AmFest comped!)</div>
         </div>
       </div>
     </div>
@@ -461,7 +462,7 @@
             <div class="sum-box primary">
               <div class="k">All-In Trip Total (Tank-Neutral Net)</div>
               <div class="v" style="color:var(--emerald)" id="out-total-net">$849.84</div>
-              <div class="s" id="out-total-sub">Hotel + Local + Net Fuel • Excl. $200 paid tickets</div>
+              <div class="s" id="out-total-sub">Hotel + Local + Net Fuel • Excl. $100 Rally III ticket (AmFest comped!)</div>
             </div>
             <div class="sum-box">
               <div class="k">Road Cash Outlay (Incl. Extra AZ Gas)</div>
@@ -915,7 +916,7 @@ function renderCalc() {
   document.getElementById('out-total-net').textContent = `$${totalNet.toFixed(2)}`;
   document.getElementById('hero-allin').textContent = `$${totalNet.toFixed(2)}`;
   document.getElementById('out-total-cash').textContent = `$${totalCash.toFixed(2)}`;
-  document.getElementById('out-total-sub').textContent = `${h.name.split('(')[0].trim()} + ${l.name.split('(')[0].trim()} + Net Fuel • Excl. $200 paid tickets`;
+  document.getElementById('out-total-sub').textContent = `${h.name.split('(')[0].trim()} + ${l.name.split('(')[0].trim()} + Net Fuel • Excl. $100 Rally III ticket (AmFest comped!)`;
   document.getElementById('out-credit-sub').textContent = `Arrives LA w/ ${f.end_gal.toFixed(1)} gal AZ gas (+$${f.home_credit.toFixed(2)} replacement value!)`;
 
   document.getElementById('out-fuel-net').textContent = `$${fuelNet.toFixed(2)}`;
