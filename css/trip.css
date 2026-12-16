@@ -790,21 +790,33 @@ button { font-family: inherit; color: inherit; cursor: pointer; background: none
 
 .sched-list { display: flex; flex-direction: column; gap: 9px; }
 
+.gc-tag { font-size: 11px; font-weight: 700; color: var(--ink-mute); }
+.gc-tag.pine { color: var(--pine); }
+.gc-tag.amber { color: var(--amber); }
+
 .sched-item {
   display: grid;
-  grid-template-columns: 106px 1fr;
+  grid-template-columns: 92px 1fr;
+  align-items: center;
   gap: 12px;
   background: var(--bg-card);
   border: 1px solid var(--line);
   border-radius: var(--r-md);
-  padding: 14px;
+  padding: 12px 14px;
 }
 
-.sched-time { font-family: var(--mono); font-size: 12.5px; font-weight: 700; color: var(--amber); line-height: 1.25; }
-.sched-sub { font-family: var(--mono); font-size: 10.5px; color: var(--ink-mute); margin-top: 3px; }
-.sched-title { font-family: var(--display); font-size: 15.5px; font-weight: 700; letter-spacing: -0.015em; }
-.sched-desc { font-size: 13px; color: var(--ink-soft); margin-top: 4px; line-height: 1.42; }
-.sched-acts { display: flex; gap: 7px; flex-wrap: wrap; margin-top: 10px; }
+.sched-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sched-time { font-family: var(--mono); font-size: 12px; font-weight: 700; color: var(--amber); line-height: 1.2; }
+.sched-title { font-family: var(--display); font-size: 15px; font-weight: 700; letter-spacing: -0.015em; }
+.sched-desc { font-size: 12.5px; color: var(--ink-soft); margin-top: 2px; line-height: 1.35; }
+.sched-acts { display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* ==========================================================================
    SUITS & STAY VIEW
@@ -889,10 +901,10 @@ button { font-family: inherit; color: inherit; cursor: pointer; background: none
 
 .pack-card {
   display: grid;
-  grid-template-columns: 28px 1fr;
+  grid-template-columns: 24px 1fr;
   gap: 12px;
   align-items: flex-start;
-  padding: 14px;
+  padding: 12px 14px;
   border-radius: var(--r-md);
   background: var(--bg-card);
   border: 1px solid var(--line);

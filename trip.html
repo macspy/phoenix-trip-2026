@@ -8,11 +8,11 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Desert Run" />
-  <title>Desert Run Co-Pilot · LA → Phoenix · Dec 16–21, 2026</title>
+  <title>Desert Run · LA → PHX</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700&family=JetBrains+Mono:wght@600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
 
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -20,60 +20,49 @@
   <link rel="stylesheet" href="css/trip.css" />
 </head>
 <body>
-  <!-- Sticky Telemetry Header -->
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
         <span class="brand-dot" aria-hidden="true"></span>
-        <div>
-          <div class="brand-title">DESERT RUN</div>
-          <div class="brand-sub">CO-PILOT · DEC 16–21</div>
-        </div>
+        <div class="brand-title">DESERT RUN</div>
       </div>
 
-      <!-- Desktop Dual Live Clock -->
-      <div class="clock-strip mono" aria-label="Live Pacific and Phoenix Clocks">
-        <span class="clock-zone"><span class="clock-lbl">LA PT</span><span class="clock-val" data-clock-pt>--:--</span></span>
+      <div class="clock-strip mono" aria-label="Live Clocks">
+        <span class="clock-zone"><span class="clock-lbl">LA</span><span class="clock-val" data-clock-pt>--:--</span></span>
         <span class="clock-sep">|</span>
-        <span class="clock-zone"><span class="clock-lbl phx">PHX +1H</span><span class="clock-val" data-clock-phx>--:--</span></span>
+        <span class="clock-zone"><span class="clock-lbl phx">PHX +1h</span><span class="clock-val" data-clock-phx>--:--</span></span>
       </div>
 
       <div class="top-actions">
-        <button type="button" class="icon-pill" id="btn-theme" title="Toggle Obsidian Dark / Bright Sunlight Mode">☀️ Sun Mode</button>
-        <a class="icon-pill game-link" href="./" title="Open Full 3D Desert Run Game">🎮 3D Game</a>
+        <button type="button" class="icon-pill" id="btn-theme">☀️ Sun</button>
+        <a class="icon-pill game-link" href="./">🎮 3D</a>
       </div>
     </div>
 
-    <!-- Mobile Dual Live Clock -->
-    <div class="mobile-clock-bar mono" aria-label="Live Clocks">
-      <span><span class="clock-lbl">LA (PT)</span> <strong data-clock-pt>--:--</strong></span>
-      <span><span class="clock-lbl phx">PHOENIX (+1 HR)</span> <strong data-clock-phx>--:--</strong></span>
+    <div class="mobile-clock-bar mono">
+      <span><span class="clock-lbl">LA</span> <strong data-clock-pt>--:--</strong></span>
+      <span><span class="clock-lbl phx">PHX (+1h)</span> <strong data-clock-phx>--:--</strong></span>
     </div>
   </header>
 
-  <!-- Desktop Top Pill Navigation -->
-  <nav class="desk-tabs" aria-label="Planner Views">
+  <nav class="desk-tabs" aria-label="Views">
     <div class="desk-tabs-track">
-      <button type="button" class="desk-tab active" data-nav="overview">🧭 Overview</button>
-      <button type="button" class="desk-tab" data-nav="gas">⛽ Gas &amp; Map</button>
-      <button type="button" class="desk-tab" data-nav="days">📅 Schedule</button>
-      <button type="button" class="desk-tab" data-nav="suits">👔 Suits &amp; Stay</button>
+      <button type="button" class="desk-tab active" data-nav="overview">🧭 Drive</button>
+      <button type="button" class="desk-tab" data-nav="gas">⛽ Gas</button>
+      <button type="button" class="desk-tab" data-nav="days">📅 Days</button>
+      <button type="button" class="desk-tab" data-nav="suits">👔 Stay &amp; Suits</button>
       <button type="button" class="desk-tab" data-nav="pack">✓ Pack</button>
     </div>
   </nav>
 
-  <!-- Main Content Shell -->
   <main class="shell">
-    <!-- ==================================================================
-         VIEW 1: OVERVIEW (Glanceable Cockpit & Checkable Corridor)
-         ================================================================== -->
-    <section id="view-overview" class="view-pane active" aria-label="Trip Overview">
+    <!-- VIEW 1: DRIVE OVERVIEW -->
+    <section id="view-overview" class="view-pane active">
       <div class="hero-card">
         <div class="hero-top">
           <div>
-            <div class="eyebrow">WED DEC 16 · RESTED LAUNCH (~10:00–10:15 AM PT)</div>
-            <h1 class="hero-h1">LA → Phoenix Co-Pilot</h1>
-            <p class="hero-sub">2009 F-150 4×4 · Drive times in <strong>PT</strong> · Event times in <strong>Phoenix (+1 hr)</strong> · Sonesta &amp; Central Station both <strong>BOOKED</strong>.</p>
+            <div class="eyebrow">WED DEC 16 · ~10:00 AM PT</div>
+            <h1 class="hero-h1">LA → Phoenix</h1>
           </div>
           <span class="pill-badge pine">66–76°F SUNNY</span>
         </div>
@@ -81,196 +70,144 @@
         <div class="route-switcher" id="route-switcher"></div>
 
         <div class="cta-row">
-          <a id="hero-launch-cta" class="btn btn-primary btn-grow" href="https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&waypoints=7157+Sepulveda+Blvd,+Van+Nuys,+CA+91405%7C45761+Dillon+Rd,+Coachella,+CA+92236%7C760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346&travelmode=driving" target="_blank" rel="noopener">🚀 Launch Direct I-10 in Google Maps ↗</a>
+          <a id="hero-launch-cta" class="btn btn-primary btn-grow" href="https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&waypoints=7157+Sepulveda+Blvd,+Van+Nuys,+CA+91405%7C45761+Dillon+Rd,+Coachella,+CA+92236%7C760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346&travelmode=driving" target="_blank" rel="noopener">🚀 Start in Google Maps ↗</a>
           <a class="btn" href="https://www.google.com/maps/dir/?api=1&origin=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&destination=Studio+City,+CA+91604&waypoints=760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346%7C34.137734,-117.240295&travelmode=driving" target="_blank" rel="noopener">🏁 Mon Return</a>
         </div>
       </div>
 
-      <!-- 4 Big Glance Cards -->
       <div class="glance-grid">
         <article class="glance-card confirmed">
           <div>
             <div class="gc-top">
-              <span class="pill-badge pine">BOOKED ✓</span>
-              <span class="mono" style="font-size:11px;color:var(--ink-mute);">4 PM IN</span>
+              <span class="pill-badge pine">BOOKED</span>
+              <span class="mono gc-tag">4 PM IN</span>
             </div>
             <div class="gc-title">Sonesta Select</div>
-            <div class="gc-meta">2101 E Camelback · Deluxe King · $561.28 incl. tax</div>
+            <div class="gc-meta">2101 E Camelback · $561.28</div>
           </div>
           <div class="gc-actions">
-            <a class="btn btn-pine" href="https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&travelmode=driving" target="_blank" rel="noopener">🗺️ Nav</a>
-            <a class="btn" href="tel:+16029555200">📞 Desk</a>
+            <a class="btn btn-pine" href="https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&travelmode=driving" target="_blank" rel="noopener">Nav</a>
+            <a class="btn" href="tel:+16029555200">Call</a>
           </div>
         </article>
 
         <article class="glance-card confirmed">
           <div>
             <div class="gc-top">
-              <span class="pill-badge pine">4×24 HR ✓</span>
-              <span class="mono" style="font-size:11px;color:var(--pine);font-weight:700;">8'2" CLEAR</span>
+              <span class="pill-badge pine">4×24 HR</span>
+              <span class="mono gc-tag pine">8'2"</span>
             </div>
             <div class="gc-title">Central Station</div>
-            <div class="gc-meta">300 N Central · Enter S-side W Polk St ramp</div>
+            <div class="gc-meta">300 N Central · W Polk Ramp</div>
           </div>
           <div class="gc-actions">
-            <a class="btn btn-primary" href="https://drive.google.com/file/d/1Pztr30t9GfMkhxDhq1U2PeNLJL0jOW7T/view" target="_blank" rel="noopener">🖨️ QR PDF</a>
-            <a class="btn" href="https://www.google.com/maps/dir/?api=1&destination=300+N+Central+Ave,+Phoenix,+AZ+85004&travelmode=driving" target="_blank" rel="noopener">🗺️ Ramp</a>
+            <a class="btn btn-primary" href="https://drive.google.com/file/d/1Pztr30t9GfMkhxDhq1U2PeNLJL0jOW7T/view" target="_blank" rel="noopener">QR PDF</a>
+            <a class="btn" href="https://www.google.com/maps/dir/?api=1&destination=300+N+Central+Ave,+Phoenix,+AZ+85004&travelmode=driving" target="_blank" rel="noopener">Nav</a>
           </div>
         </article>
 
         <article class="glance-card crown">
           <div>
             <div class="gc-top">
-              <span class="pill-badge amber">★ CROWN STOP</span>
-              <span class="mono" style="font-size:11px;color:var(--amber);font-weight:700;">EX 17</span>
+              <span class="pill-badge amber">★ FILL FULL</span>
+              <span class="mono gc-tag amber">EX 17</span>
             </div>
             <div class="gc-title">Love's Quartzsite</div>
-            <div class="gc-meta">$2.849* Net Reg 87 · Fill FULL · Skip Pilot [E15]!</div>
+            <div class="gc-meta">$2.849* Net · Skip Pilot E15</div>
           </div>
           <div class="gc-actions">
-            <a class="btn" href="https://www.google.com/maps/dir/?api=1&destination=760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346&travelmode=driving" target="_blank" rel="noopener">🗺️ Nav</a>
-            <button type="button" class="btn" data-nav="gas">⛽ Math</button>
+            <a class="btn" href="https://www.google.com/maps/dir/?api=1&destination=760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346&travelmode=driving" target="_blank" rel="noopener">Nav</a>
+            <button type="button" class="btn" data-nav="gas">Gas</button>
           </div>
         </article>
 
         <article class="glance-card">
           <div>
             <div class="gc-top">
-              <span class="pill-badge">PRIVATE VAULT</span>
-              <span class="mono" style="font-size:11px;color:var(--ink-mute);">OFFLINE</span>
+              <span class="pill-badge">FILES</span>
+              <span class="mono gc-tag">OFFLINE</span>
             </div>
-            <div class="gc-title">Maps &amp; Tickets</div>
-            <div class="gc-meta">4-Layer My Map + Private Google Drive Pack</div>
+            <div class="gc-title">Tickets &amp; Map</div>
+            <div class="gc-meta">My Map · Private Drive</div>
           </div>
           <div class="gc-actions">
-            <a class="btn" href="https://www.google.com/maps/d/viewer?mid=18p3_lq6B_wdgZq7FvTKMMUJv9k79v-Y" target="_blank" rel="noopener">📌 My Map</a>
-            <a class="btn" href="https://drive.google.com/drive/folders/1WjpnvplW_mPseCRgyJ3m2SX2t4njL6bs" target="_blank" rel="noopener">📁 Drive</a>
+            <a class="btn" href="https://www.google.com/maps/d/viewer?mid=18p3_lq6B_wdgZq7FvTKMMUJv9k79v-Y" target="_blank" rel="noopener">My Map</a>
+            <a class="btn" href="https://drive.google.com/drive/folders/1WjpnvplW_mPseCRgyJ3m2SX2t4njL6bs" target="_blank" rel="noopener">Drive</a>
           </div>
         </article>
       </div>
 
-      <!-- Checkable Corridor Tracker -->
       <div class="sec-head">
-        <div>
-          <h2 class="sec-title">Today's Drive Corridor</h2>
-          <div class="sec-hint">Tap any milepost box to check it off as you roll</div>
-        </div>
+        <h2 class="sec-title">Route Stops</h2>
         <div style="display:flex;align-items:center;gap:8px;">
-          <span class="pill-badge pine" id="corridor-progress-badge">0 / 7 STOPS PASSED</span>
-          <button type="button" class="icon-pill" id="btn-reset-stops" style="height:28px;font-size:11px;">Reset</button>
+          <span class="pill-badge pine" id="corridor-progress-badge">0 / 7</span>
+          <button type="button" class="icon-pill" id="btn-reset-stops" style="height:26px;font-size:11px;">Reset</button>
         </div>
       </div>
       <div class="corridor-list" id="corridor-list"></div>
 
-      <!-- Active Hazards -->
-      <div class="sec-head">
-        <h2 class="sec-title">Active Road Alerts</h2>
-        <span class="sec-hint">Dec 16–21 Verified</span>
-      </div>
       <div class="hazard-grid">
-        <div class="hazard-pill">
-          <strong>🚫 Box Canyon CLOSED</strong>
-          Flood-damaged Oct 21. Stay on I-10 across CA!
-        </div>
-        <div class="hazard-pill">
-          <strong>🚫 CA Rest Areas CLOSED</strong>
-          Whitewater &amp; Cactus City closed 24/7. Use Love's Ex 146.
-        </div>
-        <div class="hazard-pill warn">
-          <strong>⚠️ Dome Rock 1-Lane</strong>
-          AZ I-10 MP 0–12 (+15–30 min both ways). Skip Blythe gas.
-        </div>
-        <div class="hazard-pill warn">
-          <strong>⚠️ Mon I-210 Bypass</strong>
-          WB I-10 Tippecanoe 1-lane — exit I-210 W at Redlands!
-        </div>
+        <div class="hazard-pill"><strong>🚫 Box Canyon</strong>Closed (flood)</div>
+        <div class="hazard-pill"><strong>🚫 CA Rest Areas</strong>Both closed 24/7</div>
+        <div class="hazard-pill warn"><strong>⚠️ Dome Rock</strong>1-lane (+20m)</div>
+        <div class="hazard-pill warn"><strong>⚠️ Mon Return</strong>I-210 W bypass</div>
       </div>
     </section>
 
-    <!-- ==================================================================
-         VIEW 2: GAS & MAP
-         ================================================================== -->
-    <section id="view-gas" class="view-pane" aria-label="Fuel Playbook and Route Map">
+    <!-- VIEW 2: GAS & MAP -->
+    <section id="view-gas" class="view-pane">
       <div class="reminder-card">
         <div>
-          <div class="eyebrow" style="margin-bottom:2px;">📍 APPLE REMINDERS ARRIVAL TRIGGER</div>
-          <div style="font-weight:700;font-size:14px;">"Check F-150 tire pressure at Love's Coachella"</div>
-          <div style="font-size:12.5px;color:var(--ink-soft);margin-top:2px;">
-            Open reminder → <strong>Details → Location → Custom</strong> → set <span class="mono">45-761 Dillon Rd, Coachella</span> → confirm <strong>Arriving</strong>. Use door-placard cold PSI (do NOT bleed warm tires!).
-          </div>
+          <div class="eyebrow" style="margin-bottom:2px;">📍 TIRE CHECK REMINDER</div>
+          <div style="font-weight:700;font-size:14px;">Love's Coachella · <span class="mono">45-761 Dillon Rd</span></div>
+          <div style="font-size:12px;color:var(--ink-soft);">Set <strong>Arriving</strong> trigger · Door-placard cold PSI (don't bleed warm)</div>
         </div>
-        <button type="button" class="btn btn-sm btn-primary" id="btn-copy-loves-addr">📋 Copy Address</button>
+        <button type="button" class="btn btn-sm btn-primary" id="btn-copy-loves-addr">Copy Addr</button>
       </div>
 
       <div class="panel">
-        <div class="sec-head" style="margin-top:0;">
-          <div>
-            <h2 class="sec-title">Fuel Arbitrage (Pure Reg 87 ONLY)</h2>
-            <div class="sec-hint">Love's Connect (-10¢ CA &amp; AZ) + PayPal Debit 5% Gas</div>
-          </div>
-        </div>
         <div class="seg-bar" id="gas-controls"></div>
         <div class="kpi-3" id="gas-kpis"></div>
         <div class="price-list" id="gas-price-list"></div>
       </div>
 
       <div class="panel">
-        <div class="sec-head" style="margin-top:0;">
-          <div>
-            <h2 class="sec-title">Live Corridor Map</h2>
-            <div class="sec-hint">Red = Scenic US-60 · Dashed = Direct I-10 · Green = Mon I-210</div>
-          </div>
-          <a class="btn btn-sm" href="https://www.google.com/maps/d/viewer?mid=18p3_lq6B_wdgZq7FvTKMMUJv9k79v-Y" target="_blank" rel="noopener">My Map ↗</a>
-        </div>
         <div class="map-chip-row">
-          <button type="button" class="map-chip active" data-map-view="full">Full Corridor</button>
-          <button type="button" class="map-chip" data-map-view="la">LA / Wash / Ontario</button>
-          <button type="button" class="map-chip" data-map-view="border">Coachella / Quartzsite</button>
-          <button type="button" class="map-chip" data-map-view="phx">Phoenix &amp; Scottsdale</button>
+          <button type="button" class="map-chip active" data-map-view="full">All</button>
+          <button type="button" class="map-chip" data-map-view="la">LA / Ontario</button>
+          <button type="button" class="map-chip" data-map-view="border">AZ Border</button>
+          <button type="button" class="map-chip" data-map-view="phx">Phoenix</button>
+          <a class="map-chip" style="margin-left:auto;" href="https://www.google.com/maps/d/viewer?mid=18p3_lq6B_wdgZq7FvTKMMUJv9k79v-Y" target="_blank" rel="noopener">My Map ↗</a>
         </div>
         <div id="cp-map" class="map-frame"></div>
       </div>
     </section>
 
-    <!-- ==================================================================
-         VIEW 3: SCHEDULE (Wed–Mon)
-         ================================================================== -->
-    <section id="view-days" class="view-pane" aria-label="Day-by-Day Schedule">
+    <!-- VIEW 3: DAYS -->
+    <section id="view-days" class="view-pane">
       <div class="day-rail" id="day-rail" role="tablist"></div>
       <div id="day-stage"></div>
     </section>
 
-    <!-- ==================================================================
-         VIEW 4: SUITS & STAY
-         ================================================================== -->
-    <section id="view-suits" class="view-pane" aria-label="Suits, Hotel and Parking">
-      <div class="sec-head" style="margin-top:0;">
-        <div>
-          <h2 class="sec-title">Locked-In Phoenix Basecamp</h2>
-          <div class="sec-hint">All existing bookings confirmed &amp; unchanged</div>
-        </div>
-      </div>
-
+    <!-- VIEW 4: STAY & SUITS -->
+    <section id="view-suits" class="view-pane">
       <div class="cards-2">
         <article class="info-card pine">
           <div>
             <div class="ic-head">
               <div>
-                <span class="pill-badge pine">✓ BOOKED &amp; CONFIRMED</span>
+                <span class="pill-badge pine">BOOKED ✓</span>
                 <h3 class="ic-title">Sonesta Select Camelback</h3>
               </div>
               <div class="ic-price">
                 <div class="ic-pv mono">$561.28</div>
-                <div class="ic-ps">5nt Deluxe King</div>
+                <div class="ic-ps">Deluxe King · 5nt</div>
               </div>
             </div>
-            <p class="ic-meta">
-              <strong>2101 E Camelback Rd, Phoenix, AZ 85016</strong><br/>
-              Check-in <strong>Wed 4:00 PM MST</strong> · Check-out <strong>Mon 11:00 AM MST</strong> · $100 refundable card deposit (verify parking fee at desk). 12 min straight down SR-51 S to PCC; 4.8 mi W of Nick's Menswear Scottsdale.
-            </p>
+            <p class="ic-meta">2101 E Camelback Rd · In 4 PM / Out 11 AM · $100 card deposit · 12m via SR-51</p>
           </div>
           <div class="ic-foot">
-            <a class="btn btn-sm btn-pine" href="https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&travelmode=driving" target="_blank" rel="noopener">🗺️ Navigate</a>
+            <a class="btn btn-sm btn-pine" href="https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&travelmode=driving" target="_blank" rel="noopener">Nav</a>
             <a class="btn btn-sm" href="tel:+16029555200">📞 (602) 955-5200</a>
           </div>
         </article>
@@ -279,53 +216,42 @@
           <div>
             <div class="ic-head">
               <div>
-                <span class="pill-badge pine">✓ BOOKED 4×24 HR</span>
-                <h3 class="ic-title">Central Station Garage (8'2")</h3>
+                <span class="pill-badge pine">BOOKED 4×24 HR</span>
+                <h3 class="ic-title">Central Station (8'2")</h3>
               </div>
               <div class="ic-price">
                 <div class="ic-pv mono">$115.44</div>
                 <div class="ic-ps">$28.86/day</div>
               </div>
             </div>
-            <p class="ic-meta"><strong>300 N Central Ave</strong> · Enter down-ramp on S side of W Polk St · 6-min walk to PCC North. Print Quad-Fold QR before leaving!</p>
             <div class="pass-grid">
-              <div class="pass-slot"><span>THU DEC 17</span>9:30 AM → Fri 9:30a</div>
-              <div class="pass-slot"><span>FRI DEC 18</span>8:30 AM → Sat 8:30a</div>
-              <div class="pass-slot"><span>SAT DEC 19</span>7:30 AM → Sun 7:30a</div>
-              <div class="pass-slot"><span>SUN DEC 20</span>7:30 AM → Mon 7:30a</div>
+              <div class="pass-slot"><span>THU</span>9:30a → Fri 9:30a</div>
+              <div class="pass-slot"><span>FRI</span>8:30a → Sat 8:30a</div>
+              <div class="pass-slot"><span>SAT</span>7:30a → Sun 7:30a</div>
+              <div class="pass-slot"><span>SUN</span>7:30a → Mon 7:30a</div>
             </div>
           </div>
           <div class="ic-foot">
-            <a class="btn btn-sm btn-primary" href="https://drive.google.com/file/d/1Pztr30t9GfMkhxDhq1U2PeNLJL0jOW7T/view" target="_blank" rel="noopener">🖨️ Quad-Fold QR PDF</a>
-            <a class="btn btn-sm" href="https://www.google.com/maps/dir/?api=1&destination=300+N+Central+Ave,+Phoenix,+AZ+85004&travelmode=driving" target="_blank" rel="noopener">🗺️ Ramp Nav</a>
+            <a class="btn btn-sm btn-primary" href="https://drive.google.com/file/d/1Pztr30t9GfMkhxDhq1U2PeNLJL0jOW7T/view" target="_blank" rel="noopener">QR PDF</a>
+            <a class="btn btn-sm" href="https://www.google.com/maps/dir/?api=1&destination=300+N+Central+Ave,+Phoenix,+AZ+85004&travelmode=driving" target="_blank" rel="noopener">W Polk Ramp</a>
           </div>
         </article>
       </div>
 
       <div class="sec-head">
-        <div>
-          <h2 class="sec-title">Suit &amp; Tailoring Quick-Dial</h2>
-          <div class="sec-hint">Sat Rally Priority: Navy Suit + Red Tie · Suit Cap ~$500 · Bring dress shoes!</div>
-        </div>
+        <h2 class="sec-title">Suits &amp; Tailors</h2>
+        <span class="pill-badge amber">SAT: NAVY + RED TIE · ≤$500</span>
       </div>
       <div class="cards-2" id="suit-grid"></div>
-      <p style="font-size:12px;color:var(--ink-mute);margin-top:-4px;">
-        Fallback notes: Buy 2 white dress shirts &amp; 2 dark dress socks separately. BOSS Outlet Cabazon is optional only if confirmed under budget off-the-rack. Suitsupply Scottsdale ($599+ before alterations) is out. Nothing is booked — confirm price &amp; pickup deadline before leaving a garment.
-      </p>
     </section>
 
-    <!-- ==================================================================
-         VIEW 5: PACKING CHECKLIST (Synced to 3D Game!)
-         ================================================================== -->
-    <section id="view-pack" class="view-pane" aria-label="Packing and Truck Checklist">
+    <!-- VIEW 5: PACK -->
+    <section id="view-pack" class="view-pane">
       <div class="pack-head">
-        <div>
-          <h2 class="sec-title">Before You Roll — Full Pack &amp; Truck Check</h2>
-          <div class="sec-hint">Auto-saves &amp; syncs with 3D F-150 oil light</div>
-        </div>
+        <h2 class="sec-title">Pack &amp; Truck</h2>
         <div style="display:flex;align-items:center;gap:8px;">
-          <span class="pill-badge pine" id="pack-progress-badge">0 / 8 READY</span>
-          <button type="button" class="icon-pill" id="btn-reset-pack" style="height:30px;font-size:11.5px;">Reset</button>
+          <span class="pill-badge pine" id="pack-progress-badge">0 / 8</span>
+          <button type="button" class="icon-pill" id="btn-reset-pack" style="height:28px;font-size:11px;">Reset</button>
         </div>
       </div>
       <div class="prog-track"><div class="prog-fill" id="pack-progress-fill" style="width:0%"></div></div>
@@ -333,27 +259,21 @@
     </section>
   </main>
 
-  <!-- Floating Mobile Bottom Navigation Dock -->
   <nav class="bottom-dock" aria-label="Mobile Navigation">
     <button type="button" class="dock-btn active" data-nav="overview">
-      <span class="di" aria-hidden="true">🧭</span>
-      <span class="dl">Overview</span>
+      <span class="di">🧭</span><span class="dl">Drive</span>
     </button>
     <button type="button" class="dock-btn" data-nav="gas">
-      <span class="di" aria-hidden="true">⛽</span>
-      <span class="dl">Gas/Map</span>
+      <span class="di">⛽</span><span class="dl">Gas</span>
     </button>
     <button type="button" class="dock-btn" data-nav="days">
-      <span class="di" aria-hidden="true">📅</span>
-      <span class="dl">Days</span>
+      <span class="di">📅</span><span class="dl">Days</span>
     </button>
     <button type="button" class="dock-btn" data-nav="suits">
-      <span class="di" aria-hidden="true">👔</span>
-      <span class="dl">Suits/Stay</span>
+      <span class="di">👔</span><span class="dl">Suits</span>
     </button>
     <button type="button" class="dock-btn" data-nav="pack">
-      <span class="di" aria-hidden="true">✓</span>
-      <span class="dl">Pack</span>
+      <span class="di">✓</span><span class="dl">Pack</span>
     </button>
   </nav>
 
