@@ -286,6 +286,8 @@
 .rule-box{background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.35);border-radius:12px;padding:13px 15px;font-size:12.5px;line-height:1.5}
 .rule-box.ok{background:rgba(16,185,129,.08);border-color:rgba(16,185,129,.35)}
 
+
+.leaflet-tile-pane{filter:invert(100%) hue-rotate(180deg) brightness(88%) contrast(94%) saturate(75%);}
 </style>
 </head>
 <body>
@@ -783,8 +785,8 @@ function initMap() {
     return;
   }
   map = L.map('trip-map', { zoomControl: true, scrollWheelZoom: true }).setView([33.78, -115.20], 7);
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-    attribution: '&copy; OpenStreetMap &copy; CARTO',
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '&copy; OpenStreetMap contributors',
     maxZoom: 19
   }).addTo(map);
 
