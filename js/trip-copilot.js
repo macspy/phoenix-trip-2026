@@ -263,7 +263,7 @@ function renderRoute() {
         <g class="${cls}" data-pin="${s.id}" transform="translate(${s.x}, ${s.y})">
           <circle class="node-hit" r="28" />
           <circle class="node-ring" r="${active ? 10 : 7.5}" />
-          <text class="node-val" y="-22">${done ? "✓" : s.val}</text>
+          <text class="node-val" y="${active ? -31 : -19}">${done ? "✓" : s.val}</text>
           <text class="node-lbl" y="27">${s.pin}</text>
         </g>
       `;
