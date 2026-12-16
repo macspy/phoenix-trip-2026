@@ -13,24 +13,29 @@ import {
 } from './live-charts.js';
 
 // ============================================================================
-// CONSTANTS & METADATA
+// CONSTANTS & VERIFIED WORLD METADATA
 // ============================================================================
 
 const TOTAL_MILES = 406.2;
 const BORDER_MILE = 240.6;
-const CAMERA_CYCLE = ['chase', 'hood', 'orbit', 'bird'];
+const CAMERA_CYCLE = ['chase', 'cab', 'hood', 'orbit', 'bird'];
 const CAMERA_LABELS = {
   chase: 'Chase',
+  cab: 'In-Cab',
   hood: 'Hood',
+  engine: '5.4L V8',
   orbit: 'Orbit',
   bird: 'Bird'
 };
+const CHECKLIST_STORAGE_KEY = 'desert_run_checks_v3';
+const COMPASS_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
 const STOP_MILES = {
   start: 0,
   studiocity: 0,
   burbank: 7.5,
   palmdesert: 128.8,
+  coachella: 142.9,
   boxcanyon: 158.0,
   border: 240.6,
   quartzsite: 257.2,
@@ -38,12 +43,162 @@ const STOP_MILES = {
   phoenix: 406.2
 };
 
+const FAST_TRAVEL_STATIONS = [
+  {
+    id: 'burbank',
+    mile: 7.5,
+    badge: 'STOP 01 · I-5 EXIT 146B',
+    title: 'Costco #677 Burbank',
+    price: '$4.839 Reg 87',
+    sub: '1051 W Burbank Blvd · 16 pumps, attendant kiosk & outdoor food court · Splash 11–12g.'
+  },
+  {
+    id: 'palmdesert',
+    mile: 128.8,
+    badge: 'STOP 02 · I-10 EXIT 131',
+    title: 'Costco #441 Palm Desert',
+    price: '$4.159 Reg 87',
+    sub: '72800 Dinah Shore Dr · Cheapest CA Reg 87 (-30¢ vs IE) · Solar carports & restrooms.'
+  },
+  {
+    id: 'coachella',
+    mile: 142.9,
+    badge: '24/7 CA UPSET · EXIT 146',
+    title: "Love's #207 Coachella",
+    price: '$3.989* Net',
+    sub: "45761 Dillon Rd · Walk-in C-store + Carl's Jr. · Love's App (-10¢) + PayPal 5% beats Costco!"
+  },
+  {
+    id: 'quartzsite',
+    mile: 257.2,
+    badge: '★ CROWN STOP · I-10 EXIT 17',
+    title: "Love's #286 Quartzsite, AZ",
+    price: '$2.849* Net',
+    crown: true,
+    sub: "760 S Quartzsite Blvd · Pure Reg 87 (NO E15!) · Walk-in C-store, Subway & Chester's · Fill 100%!"
+  }
+];
+
+const LOCATION_ZONES = [
+  { maxMile: 5.2, id: 'studiocity', kicker: 'LOS ANGELES COUNTY · CA', title: 'STUDIO CITY — VENTURA BLVD', sub: '2009 F-150 4×4 · US-101 / SR-134 East Launch', short: 'Studio City' },
+  { maxMile: 14.5, id: 'burbank', kicker: 'I-5 EXIT 146B · BURBANK, CA', title: 'COSTCO GAS #677 — BURBANK', sub: 'Regular 87 · $4.839 · Splash 11–12 gal only', short: 'Burbank' },
+  { maxMile: 74, id: 'ie', kicker: 'I-210 / I-10 EAST · CALIFORNIA', title: 'SAN GABRIEL FOOTHILLS & IE', sub: 'Heading east toward San Gorgonio Wind Pass', short: 'Inland Empire' },
+  { maxMile: 118, id: 'sangorgonio', kicker: 'I-10 EAST · ELEV 2,600 FT', title: 'SAN GORGONIO WIND PASS', sub: 'Mt. San Jacinto · Whitewater Rest Area CLOSED', short: 'Wind Pass' },
+  { maxMile: 136, id: 'palmdesert', kicker: 'I-10 EXIT 131 · DINAH SHORE DR', title: 'COSTCO GAS #441 — PALM DESERT', sub: 'Cheapest CA Regular 87 · $4.159 · Restrooms', short: 'Palm Desert' },
+  { maxMile: 152, id: 'coachella', kicker: 'I-10 EXIT 146 · DILLON RD', title: "LOVE'S TRAVEL STOP #207 — COACHELLA", sub: "Regular 87 · $4.299 ($3.989 Net) · Walk-In + Carl's Jr.", short: 'Coachella' },
+  { maxMile: 234, id: 'mojave', kicker: 'I-10 EAST · COLORADO DESERT', title: 'MECCA HILLS & MOJAVE CORRIDOR', sub: 'Box Canyon Rd CLOSED (flood) · Stay on I-10 E', short: 'Mojave I-10' },
+  { maxMile: 249, id: 'border', kicker: 'CALIFORNIA / ARIZONA STATE LINE', title: 'COLORADO RIVER — ENTERING ARIZONA', sub: 'Instant -$1.70/gal Tax Cliff Ahead · MST (+1 Hr)', short: 'AZ Border' },
+  { maxMile: 274, id: 'quartzsite', kicker: 'I-10 EXIT 17 · QUARTZSITE, AZ', title: "LOVE'S TRAVEL STOP #286 — QUARTZSITE", sub: "★ Crown Stop · $3.099 ($2.849 Net) · Skip Pilot [E15]!", short: 'Quartzsite' },
+  { maxMile: 334, id: 'us60', kicker: 'I-10 EXIT 31 BRENDA · SCENIC US-60', title: 'SONORAN SAGUARO HIGHWAY — US-60', sub: 'Salome & Aguila · Stratified Mesas (+$4.38 vs I-10)', short: 'Scenic US-60' },
+  { maxMile: 368, id: 'wickenburg', kicker: 'US-60 / US-93 · MARICOPA COUNTY', title: 'HISTORIC WICKENBURG, AZ', sub: 'Western Brick Strip · Coffee Stop Only (Do Not Refuel)', short: 'Wickenburg' },
+  { maxMile: 398, id: 'approach', kicker: 'US-60 / I-10 EAST · PHOENIX METRO', title: 'VALLEY OF THE SUN APPROACH', sub: 'Exit 145A 7th St → Polk St → Central Station 8\'2"', short: 'PHX Approach' },
+  { maxMile: 999, id: 'phoenix', kicker: 'DOWNTOWN PHOENIX · ARIZONA', title: 'PHOENIX CAMPUS & BASECAMP', sub: 'Central Station 8\'2" (Booked) · PCC North · Sonesta · Rally III', short: 'Phoenix' }
+];
+
 const DRAWER_META = {
-  fuel: { eyebrow: 'LIVE FUEL STUDIO', title: 'Fuel Arbitrage & Budget' },
-  map: { eyebrow: 'ESRI TOPOGRAPHIC CORRIDOR', title: 'Interactive 2D Route Map' },
-  plan: { eyebrow: 'WED DEC 16 – MON DEC 21', title: 'Itinerary & Checklist' },
-  stay: { eyebrow: 'PHOENIX BASECAMP', title: 'Parking, Hotels & Rally III' },
-  poster: { eyebrow: 'GALLERY PRINT ARCHIVE', title: 'Vintage Poster & Plates' }
+  travel: {
+    icon: '📍',
+    eyebrow: 'OPEN-WORLD FAST TRAVEL',
+    title: 'Gas Stations, Route & Phoenix',
+    submeta: 'DRIVE UNDER ANY CANOPY OR WALK INSIDE EVERY BUILDING',
+    artifact: 'travel',
+    paneKey: 'travel'
+  },
+  fuel: {
+    icon: '📱',
+    eyebrow: 'DASH VENT · IPHONE FUEL COMPUTER',
+    title: 'Fuel Arbitrage & GasBuddy',
+    submeta: "COSTCO #677 · COSTCO #441 · LOVE'S #286 ($2.849 NET)",
+    artifact: 'fuel',
+    paneKey: 'fuel'
+  },
+  map: {
+    icon: '🗺️',
+    eyebrow: 'PASSENGER SEAT · ROAD ATLAS',
+    title: 'Southwest Route Atlas (LA → PHX)',
+    submeta: '34°08′N 118°24′W → 33°27′N 112°04′W · SCENIC US-60',
+    artifact: 'map',
+    paneKey: 'map'
+  },
+  plan: {
+    icon: '📋',
+    eyebrow: 'CENTER CONSOLE · FIELD CLIPBOARD',
+    title: 'Wed–Mon Plan & F-150 Checklist',
+    submeta: 'DEC 16–21, 2026 · LIVE 3D DASHBOARD OIL SYNC',
+    artifact: 'plan',
+    paneKey: 'plan'
+  },
+  stay: {
+    icon: '🏨',
+    eyebrow: 'GLOVEBOX FOLDER · PHOENIX BASECAMP',
+    title: 'Hotels, Booked Garage & Rally III',
+    submeta: 'CENTRAL STATION 8′2″ BOOKED · SONESTA #1 · HIE #2',
+    artifact: 'stay',
+    paneKey: 'stay'
+  },
+  visor: {
+    icon: '🅿️',
+    eyebrow: 'OVERHEAD SUN VISOR · BOOKED PASS',
+    title: 'Central Station 8′2″ Pass & Basecamp',
+    submeta: 'QUAD-FOLD 4×24 HR QR PASS · 300 N CENTRAL AVE',
+    artifact: 'visor',
+    paneKey: 'stay'
+  },
+  poster: {
+    icon: '🖼️',
+    eyebrow: 'SUN-VISOR PRINT PORTFOLIO',
+    title: 'Vintage WPA Poster & Plates',
+    submeta: 'UNCROPPED 3:4 PRINT + 3 TACTICAL PLATES',
+    artifact: 'poster',
+    paneKey: 'poster'
+  }
+};
+
+const CAB_HOVER_LABELS = {
+  radio: 'Click to Tune 2009 Ford Stereo',
+  radio_next: 'Click to Tune Next FM Station',
+  radio_toggle: 'Click to Toggle Ford Stereo',
+  map: 'Grab 2D Southwest Road Atlas',
+  plan: 'Grab Leather Trip Clipboard',
+  fuel_phone: 'Open Dash Vent Fuel Phone',
+  visor_pass: 'Flip Down Visor Parking Pass',
+  glovebox: 'Open Glovebox Hotels Folder',
+  hood_latch: 'Pull Hood Release · Inspect 5.4L V8'
+};
+
+const CAB_LOOK_TO_DRAWER = {
+  map: { drawer: 'map', tip: 'Looking at Road Atlas · Click it (or tap Atlas again) to unfold' },
+  plan: { drawer: 'plan', tip: 'Looking at Clipboard · Click it (or tap Clipboard again) to open' },
+  fuel_phone: { drawer: 'fuel', tip: 'Looking at Dash Phone · Click it (or tap Fuel again) to open' },
+  visor_pass: { drawer: 'visor', tip: 'Looking at Sun Visor · Click it (or tap Visor again) to flip down' },
+  glovebox: { drawer: 'stay', tip: 'Looking at Glovebox · Click it (or tap Glovebox again) to open' }
+};
+
+const ENGINE_PART_CATALOG = {
+  triton_v8: {
+    title: '5.4L Triton V8 3-Valve',
+    info: '310 hp · 365 lb-ft · 13–14 MPG hwy · 36-gal tank = 468–504 mi range across the Sonoran desert.'
+  },
+  oil_dipstick: {
+    title: 'Oil Dipstick & SAE 5W-20 Cap',
+    info: '11+ months since last recorded oil service — critical for 5.4L 3V cam phasers. Verify level & pack 2 spare quarts of 5W-20 before Studio City launch!'
+  },
+  fuse_27: {
+    title: 'Battery Junction Box · Fuse #27 (20A)',
+    info: 'Ford TSB 15-0137: 2009–2014 F-150 fuel-pump relay fuse can overheat/melt on long highway runs. Inspect slot for browning & pack spare 20A fuses or relocate kit!'
+  },
+  intake: {
+    title: 'Cold Air Intake & Throttle Body',
+    info: "Pure Regular 87 Octane ONLY — skip Pilot #328 Quartzsite [E15] pumps and fill 100% full at Love's #286 across Exit 17!"
+  },
+  battery: {
+    title: 'Motorcraft Group 65 12V Battery',
+    info: '650 CCA — inspect terminals & cold-cranking health before 30°F–40°F desert nights in Quartzsite and Phoenix.'
+  },
+  coolant: {
+    title: 'Coolant Degas Tank (16 PSI)',
+    info: 'Verify Motorcraft Gold coolant level before the San Gorgonio climb and wide-open Scenic US-60 desert stretch!'
+  }
 };
 
 const POSTER_PLATES = [
@@ -75,51 +230,60 @@ const POSTER_PLATES = [
 
 const FALLBACK_VENUES = [
   {
-    id: 'truck',
-    name: 'Your 2009 F-150 4×4',
-    subtitle: 'XL SuperCab · Red · 5.4L V8',
-    badge: 'YOUR RIG',
-    description: '12th-gen SuperCab 4×4 outfitted for 406 miles of open Sonoran highway and 8\'2" downtown Phoenix clearance.',
-    actions: []
+    id: 'garage',
+    name: "Central Station Garage (8'2\")",
+    subtitle: '300 N Central Ave · BOOKED 4×24 hr',
+    badge: 'BOOKED ✓',
+    booked: true,
+    bearingNote: 'NW Downtown Core (Central Ave & W Polk St) · 6-min walk W of PCC',
+    description: 'Paid covered F-150 garage 6 min from PCC. Drive down the W Polk St south ramp or walk up to scan the animated QR entry gate.',
+    actions: [
+      { label: 'Quad-Fold QR PDF (Drive) →', url: 'https://drive.google.com/file/d/1Pztr30t9GfMkhxDhq1U2PeNLJL0jOW7T/view', primary: true },
+      { label: 'Google Maps Ramp', url: 'https://www.google.com/maps/dir/?api=1&destination=300+N+Central+Ave,+Phoenix,+AZ+85004&travelmode=driving' }
+    ]
   },
   {
     id: 'pcc',
     name: 'Phoenix Convention Center North',
     subtitle: 'AmericaFest 2026 · Dec 17–20',
     badge: 'MAIN VENUE',
-    description: '100 N 3rd St · Lower Level North Building · Clear bags ≤12"×6"×12" ONLY (no bag check). Early badge pickup Wed 2–7 PM MST.',
+    bearingNote: '2 blocks E & 1 block S of Central Station · 6-min walk',
+    description: '100 N 3rd St · Walk straight inside the glass North Atrium for Clear-Bag security lanes (≤12"×6"×12") & early badge check-in.',
     actions: [{ label: 'AmFest Portal →', url: 'https://tpevents.tpusa.com/e/americafest-2026', primary: true }]
-  },
-  {
-    id: 'garage',
-    name: 'Central Station Garage (8\'2")',
-    subtitle: '300 N Central Ave · BOOKED 4×24 hr',
-    badge: 'BOOKED ✓',
-    description: 'Locked-in covered F-150 garage 6 min from PCC. Enter down-ramp on south side of W Polk St. Avoid 6\'4" Chase/Regency decks.',
-    actions: [
-      { label: 'Quad-Fold QR PDF (Drive) →', url: 'https://drive.google.com/file/d/1Pztr30t9GfMkhxDhq1U2PeNLJL0jOW7T/view', primary: true },
-      { label: 'Navigate to Ramp', url: 'https://www.google.com/maps/dir/?api=1&destination=300+N+Central+Ave,+Phoenix,+AZ+85004&travelmode=driving' }
-    ]
   },
   {
     id: 'sonesta',
     name: 'Sonesta Select Camelback',
     subtitle: '#1 Hotel Pick · $552.50 · Free F-150 Lot',
     badge: '#1 PICK',
-    description: '2101 E Camelback Rd (Biltmore/Arcadia) · 9.0 Cleanliness · Free well-lit open-air lot · 12 min cruise straight down SR-51 S.',
+    bearingNote: '6.3 mi NNE of Downtown via SR-51 N · 12-min cruise',
+    description: '2101 E Camelback Rd (Biltmore) · 9.0 Cleanliness · Walk inside the travertine lobby, Commons Bar & turquoise courtyard pool!',
     actions: [
-      { label: 'Check Priceline ($552.50) →', url: 'https://www.priceline.com/relax/at/45038/from/20261216/to/20261221/rooms/1/adults/1', primary: true },
+      { label: 'Priceline ($552.50) →', url: 'https://www.priceline.com/relax/at/45038/from/20261216/to/20261221/rooms/1/adults/1', primary: true },
       { label: 'Sonesta Direct', url: 'https://www.sonesta.com/hotels/az3328-sonesta-select-phoenix-camelback' }
     ]
   },
   {
     id: 'hie',
     name: 'Holiday Inn Express Airport North',
-    subtitle: '#2 Upgrade · $669 · Free Breakfast',
+    subtitle: '#2 Upgrade · $669 · Free Hot Breakfast',
     badge: '#2 PICK',
-    description: '800 N 44th St · 4.5★ · Free hot breakfast buffet + free open-air F-150 surface lot · 10 min straight into downtown.',
+    bearingNote: '5.8 mi due E of Downtown via E Washington St · 10-min cruise',
+    description: '800 N 44th St · 4.5★ · Walk into the Formula Blue lobby & Express Start hot breakfast bar + free open-air F-150 lot.',
     actions: [
-      { label: 'Check IHG Direct ($669) →', url: 'https://www.ihg.com/holidayinnexpress/hotels/us/en/phoenix/phxne/hoteldetail', primary: true }
+      { label: 'IHG Direct ($669) →', url: 'https://www.ihg.com/holidayinnexpress/hotels/us/en/phoenix/phxne/hoteldetail', primary: true }
+    ]
+  },
+  {
+    id: 'nightlife',
+    name: 'Downtown Nightlife & Arena',
+    subtitle: 'Cornish Pasty 2 AM · Valley Bar · Last Exit Live',
+    badge: 'AFTER HOURS',
+    bearingNote: '1–2 blocks S/SW of Central Station · Arena 2 blocks S of PCC',
+    description: 'Walk inside Cornish Pasty pub (7 W Monroe, till 2 AM) & Valley Bar neon alley speakeasy (130 N Central) right beside Central Station.',
+    actions: [
+      { label: 'RSVP Delphica Thu →', url: 'https://luma.com/delphica-ysni', primary: true },
+      { label: 'Last Exit Live Fri', url: 'https://www.eventbrite.com/e/llama-tickets-2003694216339' }
     ]
   },
   {
@@ -127,19 +291,18 @@ const FALLBACK_VENUES = [
     name: 'Fuentes Rally III (Classified)',
     subtitle: 'Sat Dec 19 · 8:00–11:59 PM MST',
     badge: 'CLASSIFIED',
-    description: 'Order confirmed · Exact Phoenix venue drops 24–72 hrs prior. Gov photo ID required; go bag-free / pockets-only.',
+    bearingNote: 'SE Metro Phoenix · Exact venue drops 24–72 hrs prior',
+    description: 'Order confirmed · Walk between the 3 crimson monoliths into the obsidian VIP entry hall. Gov photo ID required; pockets-only.',
     actions: []
   },
   {
-    id: 'nightlife',
-    name: 'Downtown Nightlife & Side Events',
-    subtitle: 'Delphica HH · Last Exit Live · Cornish Pasty 2 AM',
-    badge: 'AFTER HOURS',
-    description: 'Thu 8 PM Delphica & Passage Press Mixer (2 min from Central Stn), Fri 8 PM Phish Tribute at Last Exit Live, and 2 AM pasties post-Rally.',
-    actions: [
-      { label: 'RSVP Delphica Thu →', url: 'https://luma.com/delphica-ysni', primary: true },
-      { label: 'Last Exit Live Fri', url: 'https://www.eventbrite.com/e/llama-tickets-2003694216339' }
-    ]
+    id: 'truck',
+    name: 'Your 2009 F-150 4×4',
+    subtitle: 'XL SuperCab · Vermilion Red · 5.4L V8',
+    badge: 'YOUR RIG',
+    bearingNote: 'Free-Roam 4×4 · Sit inside cab, pop hood, or drive anywhere',
+    description: '12th-gen SuperCab 4×4 outfitted for 406 miles of open Sonoran highway and 8\'2" downtown Phoenix clearance.',
+    actions: []
   }
 ];
 
@@ -157,25 +320,69 @@ const els = {
   webglFallback: $('webgl-fallback'),
   webglFallbackMsg: $('webgl-fallback-msg'),
 
-  hudBrandPill: $('hud-brand-pill'),
-  hudMile: $('hud-mile'),
-  hudZone: $('hud-zone'),
-  hudClock: $('hud-clock'),
-  hudClockLg: $('hud-clock-lg'),
-  hudSpeed: $('hud-speed'),
-  hudFuelFill: $('hud-fuel-fill'),
-  hudFuelText: $('hud-fuel-text'),
-  btnFuelPill: $('btn-fuel-pill'),
-
   btnMode: $('btn-mode'),
   btnModeLabel: $('btn-mode-label'),
+  btnCab: $('btn-cab'),
+  btnCabLabel: $('btn-cab-label'),
+  btnWalk: $('btn-walk'),
+  btnWalkLabel: $('btn-walk-label'),
+  btnHood: $('btn-hood'),
+  btnHoodLabel: $('btn-hood-label'),
+  btnTravel: $('btn-travel'),
+  btnTravelLabel: $('btn-travel-label'),
+
+  btnPhone: $('btn-phone'),
   btnCam: $('btn-cam'),
   btnCamLabel: $('btn-cam-label'),
-  btnTouchToggle: $('btn-touch-toggle'),
   btnAudio: $('btn-audio'),
+  btnTouchToggle: $('btn-touch-toggle'),
   btnHelp: $('btn-help'),
   helpPopover: $('help-popover'),
+
+  radioTuner: $('radio-tuner'),
+  radioFreq: $('radio-freq'),
+  radioName: $('radio-name'),
+  btnRadioPrev: $('btn-radio-prev'),
+  btnRadioNext: $('btn-radio-next'),
+  btnRadioOff: $('btn-radio-off'),
+
+  locationBanner: $('location-banner'),
+  locKicker: $('loc-kicker'),
+  locTitle: $('loc-title'),
+  locSub: $('loc-sub'),
   statusToast: $('status-toast'),
+  drivePrompt: $('drive-prompt'),
+  drivePromptText: $('drive-prompt-text'),
+  cabHoverPill: $('cab-hover-pill'),
+  cabHoverLabel: $('cab-hover-label'),
+
+  minimapWrap: $('minimap-wrap'),
+  minimapCanvas: $('minimap-canvas'),
+  minimapZone: $('minimap-zone'),
+  hudCompassDir: $('hud-compass-dir'),
+  hudCompassDeg: $('hud-compass-deg'),
+
+  hudBr: $('hud-br'),
+  telSpeedPill: $('tel-speed-pill'),
+  hudSpeed: $('hud-speed'),
+  hudSpeedUnit: $('hud-speed-unit'),
+  hudGears: $('hud-gears'),
+  btnFuelPill: $('btn-fuel-pill'),
+  hudFuelFill: $('hud-fuel-fill'),
+  hudFuelText: $('hud-fuel-text'),
+  hudZone: $('hud-zone'),
+  hudMile: $('hud-mile'),
+  hudClock: $('hud-clock'),
+
+  pumpHud: $('pump-hud'),
+  pumpDollars: $('pump-dollars'),
+  pumpGallons: $('pump-gallons'),
+  pumpUnitPrice: $('pump-unit-price'),
+  btnPumpStop: $('btn-pump-stop'),
+
+  walkInteractPill: $('walk-interact-pill'),
+  walkInteractKey: $('walk-interact-key'),
+  walkInteractText: $('walk-interact-text'),
 
   pitstopToast: $('pitstop-toast'),
   pitstopTag: $('pitstop-tag'),
@@ -184,12 +391,17 @@ const els = {
   pitstopNote: $('pitstop-note'),
   btnRefuel: $('btn-refuel'),
   btnRefuelLabel: $('btn-refuel-label'),
+  btnPitWalk: $('btn-pit-walk'),
   btnPitstopDismiss: $('btn-pitstop-dismiss'),
+
+  cabStrip: $('cab-strip'),
 
   venueCard: $('venue-card'),
   venueBadge: $('venue-badge'),
   venueName: $('venue-name'),
   venueSubtitle: $('venue-subtitle'),
+  venueBearing: $('venue-bearing'),
+  venueBearingText: $('venue-bearing-text'),
   venueDesc: $('venue-desc'),
   venueActions: $('venue-actions'),
   venueCounter: $('venue-counter'),
@@ -199,23 +411,59 @@ const els = {
   btnVenueNext: $('btn-venue-next'),
   btnBackDrive: $('btn-back-drive'),
 
+  engineCard: $('engine-card'),
+  engineRpm: $('engine-rpm'),
+  enginePartTitle: $('engine-part-title'),
+  enginePartInfo: $('engine-part-info'),
+  enginePartChips: $('engine-part-chips'),
+  btnEngineClose: $('btn-engine-close'),
+  btnEngineRev: $('btn-engine-rev'),
+  btnEngineOilCheck: $('btn-engine-oil-check'),
+  btnEngineCloseHood: $('btn-engine-close-hood'),
+
   touchPad: $('touch-pad'),
-  venueStrip: $('venue-strip'),
-  routeScrubber: $('route-scrubber'),
-  scrubberRail: $('scrubber-rail'),
-  scrubberFill: $('scrubber-fill'),
-  scrubberThumb: $('scrubber-thumb'),
+  touchBrakeLbl: $('touch-brake-lbl'),
+  touchBrakeSub: $('touch-brake-sub'),
+  touchGasLbl: $('touch-gas-lbl'),
+
+  phoneBackdrop: $('phone-backdrop'),
+  tripPhone: $('trip-phone'),
+  phoneClock: $('phone-clock'),
+  btnPhoneClose: $('btn-phone-close'),
+  btnPhoneTravel: $('btn-phone-travel'),
+  btnPhoneRadio: $('btn-phone-radio'),
 
   drawerBackdrop: $('drawer-backdrop'),
   appDrawer: $('app-drawer'),
   drawerBody: $('drawer-body'),
+  artifactBadgeIc: $('artifact-badge-ic'),
   drawerEyebrow: $('drawer-eyebrow'),
   drawerTitle: $('drawer-title'),
+  drawerSubmeta: $('drawer-submeta'),
+  drawerCloseLbl: $('drawer-close-lbl'),
   btnDrawerClose: $('btn-drawer-close'),
+
+  paneTravel: $('pane-travel'),
+  ftMileReadout: $('ft-mile-readout'),
+  scrubberRail: $('scrubber-rail'),
+  scrubberFill: $('scrubber-fill'),
+  scrubberThumb: $('scrubber-thumb'),
+  ftStationsGrid: $('ft-stations-grid'),
+  ftVenuesGrid: $('ft-venues-grid'),
+
   paneFuel: $('pane-fuel'),
   paneMap: $('pane-map'),
   panePlan: $('pane-plan'),
+  panePlanContent: $('pane-plan-content'),
+  planOilBanner: $('plan-oil-banner'),
+  planOilText: $('plan-oil-text'),
+  btnJumpChecklist: $('btn-jump-checklist'),
   paneStay: $('pane-stay'),
+  paneStayContent: $('pane-stay-content'),
+  visorPassHero: $('visor-pass-hero'),
+  btnVisorDriveGarage: $('btn-visor-drive-garage'),
+  btnVisorWalkGarage: $('btn-visor-walk-garage'),
+  btnVisorOpenPoster: $('btn-visor-open-poster'),
   panePoster: $('pane-poster'),
 
   posterMat: $('poster-mat'),
@@ -243,18 +491,34 @@ const app = {
   venues: null,
   venueList: FALLBACK_VENUES,
   activeVenueId: null,
-  venueStripOpen: false,
   openDrawer: null,
+  phoneOpen: false,
   mounted: { fuel: false, map: false, plan: false, stay: false },
   mapController: null,
+  planController: null,
   currentPosterSrc: POSTER_PLATES[0].src,
   activePitStop: null,
   dismissedStopId: null,
-  touchPadManual: null, // null = auto, true = force on, false = force off
+  touchPadManual: null,
   audioOn: false,
   truckPaint: 'vermilion',
   truckBed: 6.5,
   toastTimer: null,
+  locBannerTimer: null,
+  locBannerFadeTimer: null,
+  lastZoneId: null,
+  drivePromptDismissed: false,
+  driveEnteredAt: 0,
+  drivePromptFadeTimer: null,
+  drivePromptAutoFadeTimer: null,
+  cabInteractTimer: null,
+  activeCabLook: 'windshield',
+  activeEnginePart: 'triton_v8',
+  nearbyInteractable: null,
+  preVenueMode: 'cruise',
+  radioState: { index: 0, count: 5, freq: 'OFF', name: '5.4L V8 RAW', playing: false },
+  minimapRaf: null,
+  minimapLastDraw: 0,
   lastState: {
     mile: 0,
     speedMph: 65,
@@ -263,6 +527,13 @@ const app = {
     mpg: 14,
     mode: 'cruise',
     cameraView: 'chase',
+    hoodOpen: false,
+    throttle: 0,
+    headingDeg: 90,
+    compassDir: 'E',
+    steerAngle: 0,
+    reversing: false,
+    pumping: false,
     totalSpent: 0,
     savedVsLa: 0
   },
@@ -270,27 +541,17 @@ const app = {
 };
 
 // ============================================================================
-// HELPERS: ZONE NAME, CLOCK INTERPOLATION, TOASTS
+// HELPERS: ZONE LOOKUP, CLOCK, COMPASS, GTA BANNERS & TOASTS
 // ============================================================================
 
-function getZoneLabel(mile) {
-  if (mile < 5) return 'Studio City';
-  if (mile < 22) return 'Burbank · Costco';
-  if (mile < 78) return 'Inland Empire · I-10 E';
-  if (mile < 116) return 'San Gorgonio Wind Pass';
-  if (mile < 146) return 'Palm Desert · Costco';
-  if (mile < 180) return 'Coachella Valley';
-  if (mile < 232) return 'Mojave Corridor';
-  if (mile < 248) return 'Colorado River · AZ Line';
-  if (mile < 276) return "Quartzsite · Love's $3.099";
-  if (mile < 334) return 'Scenic US-60 · Salome';
-  if (mile < 368) return 'Historic Wickenburg';
-  if (mile < 396) return 'Sonoran Approach';
-  return 'Phoenix Venues';
+function getZoneRecord(mile) {
+  for (const z of LOCATION_ZONES) {
+    if (mile < z.maxMile) return z;
+  }
+  return LOCATION_ZONES[LOCATION_ZONES.length - 1];
 }
 
 function formatTripClock(mile) {
-  // 6:30 AM PT (390 min) at mile 0 -> 8h drive = 480 min (2:30 PM PT / 3:30 PM MST)
   const frac = Math.max(0, Math.min(1, mile / TOTAL_MILES));
   const ptMinutes = Math.round(390 + frac * 480);
   const inArizona = mile >= BORDER_MILE;
@@ -299,8 +560,7 @@ function formatTripClock(mile) {
   const mins = displayMin % 60;
   const ampm = h24 >= 12 ? 'PM' : 'AM';
   const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
-  const tz = inArizona ? 'MST' : 'PT';
-  return `${h12}:${String(mins).padStart(2, '0')} ${ampm} ${tz}`;
+  return `${h12}:${String(mins).padStart(2, '0')} ${ampm} ${inArizona ? 'MST' : 'PT'}`;
 }
 
 function setTextCached(el, key, value) {
@@ -309,71 +569,982 @@ function setTextCached(el, key, value) {
   el.textContent = value;
 }
 
+function normalizeCompass(headingDeg, compassDir) {
+  const deg = Number.isFinite(headingDeg)
+    ? ((Math.round(headingDeg) % 360) + 360) % 360
+    : 90;
+  const dir = typeof compassDir === 'string' && compassDir.trim()
+    ? compassDir.trim().toUpperCase()
+    : COMPASS_DIRS[Math.round(deg / 45) % 8];
+  const degStr = `${String(deg).padStart(3, '0')}°`;
+  return { deg, dir, degStr };
+}
+
+function showLocationBanner(kicker, title, sub, durationMs = 3600) {
+  if (!els.locationBanner || app.openDrawer || app.phoneOpen) return;
+  if (els.locKicker) els.locKicker.textContent = kicker || 'THE DESERT RUN';
+  if (els.locTitle) els.locTitle.textContent = title || '';
+  if (els.locSub) els.locSub.textContent = sub || '';
+
+  clearTimeout(app.locBannerTimer);
+  clearTimeout(app.locBannerFadeTimer);
+  els.locationBanner.classList.remove('is-fading');
+  els.locationBanner.hidden = false;
+  document.body.classList.add('has-loc-banner');
+
+  app.locBannerTimer = setTimeout(() => {
+    els.locationBanner.classList.add('is-fading');
+    document.body.classList.remove('has-loc-banner');
+    app.locBannerFadeTimer = setTimeout(() => {
+      els.locationBanner.hidden = true;
+    }, 660);
+  }, durationMs);
+}
+
 function showStatusToast(msg, tone = '') {
   if (!els.statusToast) return;
   els.statusToast.textContent = msg;
   els.statusToast.className = `status-toast${tone ? ' tone-' + tone : ''}`;
   els.statusToast.hidden = false;
+  document.body.classList.add('has-status-toast');
   clearTimeout(app.toastTimer);
   app.toastTimer = setTimeout(() => {
     els.statusToast.hidden = true;
-  }, 2800);
+    document.body.classList.remove('has-status-toast');
+  }, 2600);
 }
 
 // ============================================================================
-// HUD & VISIBILITY SYNCHRONIZATION
+// AUTO-FADING CONTEXTUAL DRIVING / CAB / WALK HINT
 // ============================================================================
 
-function syncBottomChrome() {
+function syncDrivePromptText() {
+  if (!els.drivePromptText) return;
   const mode = app.lastState.mode || 'cruise';
-  const inVenueMode = Boolean(app.activeVenueId) || app.venueStripOpen || mode === 'orbit';
-  const shouldShowTouch =
+  const inCab = app.lastState.cameraView === 'cab';
+  const touchVisible = !els.touchPad.hidden || isTouchCapable();
+  let text;
+  if (mode === 'walk') {
+    text = touchVisible
+      ? 'On Foot · Drag to look 360° · Walk inside any gas station or Phoenix lobby'
+      : 'On Foot · WASD to walk (Shift: Sprint) · Drag to look 360° · E: Interact · F: Enter F-150';
+  } else if (inCab) {
+    text = touchVisible
+      ? 'In-Cab · Drag to look around F-150 · Tap Radio, Atlas, Clipboard, Visor or Glovebox'
+      : 'In-Cab · Drag to look around F-150 · Click Radio, Atlas, Clipboard, Visor, Glovebox or Hood Latch';
+  } else {
+    text = touchVisible
+      ? 'Free Drive · Steer anywhere & pull under gas canopies · Tap Walk to step out'
+      : 'WASD / Arrows to steer & reverse · Pull into gas canopies or Phoenix streets · F: Step Out';
+  }
+  setTextCached(els.drivePromptText, 'drivePromptText', text);
+}
+
+function syncDrivePromptVisibility() {
+  if (!els.drivePrompt) return;
+  const mode = app.lastState.mode || 'cruise';
+  const inCab = app.lastState.cameraView === 'cab';
+  const inEngine = app.lastState.cameraView === 'engine' || Boolean(app.lastState.hoodOpen);
+  const canShow =
+    (mode === 'drive' || mode === 'walk' || inCab) &&
+    !inEngine &&
+    !app.drivePromptDismissed &&
     !app.openDrawer &&
-    !inVenueMode &&
-    (app.touchPadManual === true ||
-      (app.touchPadManual === null && isTouchCapable() && mode === 'drive'));
+    !app.phoneOpen &&
+    !app.activeVenueId;
+  if (!canShow) {
+    els.drivePrompt.hidden = true;
+    return;
+  }
+  syncDrivePromptText();
+  els.drivePrompt.classList.remove('is-fading');
+  els.drivePrompt.hidden = false;
+}
 
-  els.touchPad.hidden = !shouldShowTouch;
-  document.body.classList.toggle('touch-pad-open', shouldShowTouch);
-  els.btnTouchToggle.classList.toggle('is-active', shouldShowTouch);
-  els.btnTouchToggle.setAttribute('aria-pressed', String(shouldShowTouch));
+function showDrivePrompt() {
+  if (!els.drivePrompt) return;
+  app.drivePromptDismissed = false;
+  app.driveEnteredAt = performance.now();
+  clearTimeout(app.drivePromptFadeTimer);
+  clearTimeout(app.drivePromptAutoFadeTimer);
+  syncDrivePromptVisibility();
+}
 
-  // Keep bottom screen airy: never stack scrubber under touch pad or venue strip
-  els.venueStrip.hidden = !inVenueMode || Boolean(app.openDrawer);
-  els.routeScrubber.hidden = inVenueMode || shouldShowTouch || Boolean(app.openDrawer);
+function dismissDrivePrompt(immediate = false) {
+  if (!els.drivePrompt) return;
+  clearTimeout(app.drivePromptAutoFadeTimer);
+  if (immediate) {
+    app.drivePromptDismissed = true;
+    clearTimeout(app.drivePromptFadeTimer);
+    els.drivePrompt.classList.remove('is-fading');
+    els.drivePrompt.hidden = true;
+    return;
+  }
+  if (app.drivePromptDismissed || els.drivePrompt.hidden) return;
+  app.drivePromptDismissed = true;
+  els.drivePrompt.classList.add('is-fading');
+  clearTimeout(app.drivePromptFadeTimer);
+  app.drivePromptFadeTimer = setTimeout(() => {
+    if (app.drivePromptDismissed) els.drivePrompt.hidden = true;
+  }, 580);
+}
 
-  // Sync dock active state
-  document.querySelectorAll('.dock-btn').forEach((btn) => {
-    const key = btn.dataset.dock;
-    let active = false;
-    if (app.openDrawer) {
-      active = key === app.openDrawer;
-    } else if (inVenueMode) {
-      active = key === 'venues';
-    } else {
-      active = key === 'drive';
+function noteUserSteeringInput() {
+  const mode = app.lastState.mode;
+  const inCab = app.lastState.cameraView === 'cab';
+  if ((mode !== 'drive' && mode !== 'walk' && !inCab) || app.drivePromptDismissed) return;
+  const elapsed = performance.now() - app.driveEnteredAt;
+  if (elapsed >= 400) {
+    dismissDrivePrompt(false);
+  } else {
+    clearTimeout(app.drivePromptAutoFadeTimer);
+    app.drivePromptAutoFadeTimer = setTimeout(() => dismissDrivePrompt(false), 1150);
+  }
+}
+
+// ============================================================================
+// GTA-6 LIVE ROTATING MINI-MAP RADAR (Canvas2D ~30 FPS)
+// ============================================================================
+
+function buildFallbackRadarData() {
+  const mile = app.lastState.mile || 0;
+  const headingDeg = Number.isFinite(app.lastState.headingDeg) ? app.lastState.headingDeg : 90;
+  let px = 0;
+  let pz = 0;
+  if (app.world?.getPointAtMile) {
+    const sample = app.world.getPointAtMile(mile);
+    if (sample?.pos) {
+      px = sample.pos.x;
+      pz = sample.pos.z;
     }
-    btn.classList.toggle('active', active);
-  });
+  }
+  const landmarks = [];
+  if (Array.isArray(app.world?.stationPads)) {
+    app.world.stationPads.forEach((pad) => {
+      landmarks.push({
+        id: pad.id,
+        x: pad.x,
+        z: pad.z,
+        kind: pad.id === 'pilot_e15' ? 'hazard' : pad.id === 'quartzsite' ? 'gas_crown' : 'gas',
+        label: pad.id === 'pilot_e15' ? 'E15' : '⛽'
+      });
+    });
+  }
+  if (Array.isArray(app.venues?.venues)) {
+    app.venues.venues.forEach((v) => {
+      if (v.id === 'truck' || !v.target) return;
+      const t = v.target;
+      landmarks.push({
+        id: v.id,
+        x: t.x ?? t[0] ?? 0,
+        z: t.z ?? t[2] ?? 0,
+        kind: v.id === 'garage' ? 'garage' : v.id === 'rally' ? 'rally' : v.id === 'pcc' ? 'pcc' : 'venue',
+        label: v.id === 'garage' ? 'P' : v.id === 'pcc' ? 'AF' : v.id === 'rally' ? 'III' : v.id === 'sonesta' || v.id === 'hie' ? 'H' : '♪'
+      });
+    });
+  }
+  return {
+    x: px,
+    z: pz,
+    headingDeg,
+    mode: app.lastState.mode || 'cruise',
+    landmarks
+  };
+}
 
-  // Sync mode pill (compact clear label visible at all viewport widths)
-  const isManual = mode === 'drive';
-  const compactScreen = window.innerWidth <= 520;
-  els.btnMode.classList.toggle('is-active', isManual);
+function drawMiniMapFrame(ts) {
+  app.minimapRaf = requestAnimationFrame(drawMiniMapFrame);
+  if (!els.minimapCanvas || els.minimapWrap?.hidden || app.openDrawer) return;
+  if (ts - app.minimapLastDraw < 33) return; // ~30 FPS crisp & battery-friendly
+  app.minimapLastDraw = ts;
+
+  const ctx = els.minimapCanvas.getContext('2d');
+  if (!ctx) return;
+
+  const W = els.minimapCanvas.width;
+  const H = els.minimapCanvas.height;
+  const cx = W * 0.5;
+  const cy = H * 0.5;
+
+  const mm = app.game?.getMiniMapState?.() || buildFallbackRadarData();
+  const px = Number.isFinite(mm.x) ? mm.x : 0;
+  const pz = Number.isFinite(mm.z) ? mm.z : 0;
+  const headingDeg = Number.isFinite(mm.headingDeg)
+    ? mm.headingDeg
+    : (Number.isFinite(app.lastState.headingDeg) ? app.lastState.headingDeg : 90);
+  const headingRad = (headingDeg * Math.PI) / 180;
+  const inWalk = (mm.mode || app.lastState.mode) === 'walk';
+  const hub = app.world?.phoenixHubOrigin;
+  const inPhoenix = hub && Math.hypot(px - hub.x, pz - hub.z) < 260;
+
+  // Dynamic zoom: closer on foot or in Downtown Phoenix, wider on highway
+  const scale = inWalk ? 2.4 : inPhoenix ? 0.92 : 0.72;
+
+  // Helper: transform world (wx, wz) into heading-up radar screen space
+  // 0 deg = North (-Z), 90 deg = East (+X), 180 deg = South (+Z), 270 deg = West (-X)
+  const sinH = Math.sin(headingRad);
+  const cosH = Math.cos(headingRad);
+  const toRadar = (wx, wz) => {
+    const dx = wx - px;
+    const dz = wz - pz;
+    // Forward unit vector in world: (sinH, -cosH); Right unit vector: (cosH, sinH)
+    const fwd = dx * sinH - dz * cosH;
+    const right = dx * cosH + dz * sinH;
+    return [cx + right * scale, cy - fwd * scale];
+  };
+
+  // Background desert tactical slate
+  ctx.clearRect(0, 0, W, H);
+  const bg = ctx.createRadialGradient(cx, cy, 12, cx, cy, W * 0.65);
+  bg.addColorStop(0, inPhoenix ? '#23201E' : '#1D1B18');
+  bg.addColorStop(1, '#100F0D');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle rotating world grid lines
+  ctx.save();
+  ctx.strokeStyle = 'rgba(245, 228, 198, 0.06)';
+  ctx.lineWidth = 1;
+  const gridStep = inWalk ? 20 : 60;
+  const gx0 = Math.floor((px - 360) / gridStep) * gridStep;
+  const gz0 = Math.floor((pz - 360) / gridStep) * gridStep;
+  for (let gx = gx0; gx <= px + 360; gx += gridStep) {
+    const [x1, y1] = toRadar(gx, pz - 360);
+    const [x2, y2] = toRadar(gx, pz + 360);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+  for (let gz = gz0; gz <= pz + 360; gz += gridStep) {
+    const [x1, y1] = toRadar(px - 360, gz);
+    const [x2, y2] = toRadar(px + 360, gz);
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  // Draw Phoenix Downtown street grid & boulevards when near Phoenix
+  if (hub && Math.hypot(px - hub.x, pz - hub.z) < 420) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(130, 122, 114, 0.55)';
+    ctx.lineWidth = Math.max(4, 9 * scale);
+    ctx.lineCap = 'round';
+    const streets = [
+      // Central Ave (N-S)
+      [hub.x - 18, hub.z - 150, hub.x - 18, hub.z + 90],
+      // N 3rd St (N-S)
+      [hub.x + 26, hub.z - 80, hub.x + 26, hub.z + 90],
+      // W Polk St (E-W)
+      [hub.x - 110, hub.z - 24, hub.x + 90, hub.z - 24],
+      // E Washington St -> HIE (E-W)
+      [hub.x - 90, hub.z + 8, hub.x + 150, hub.z + 8],
+      // SR-51 North -> Sonesta
+      [hub.x + 46, hub.z + 8, hub.x + 46, hub.z - 145],
+      // SE road -> Rally III
+      [hub.x + 26, hub.z + 42, hub.x + 125, hub.z + 120]
+    ];
+    for (const [ax, az, bx, bz] of streets) {
+      const [sx1, sy1] = toRadar(ax, az);
+      const [sx2, sy2] = toRadar(bx, bz);
+      ctx.beginPath();
+      ctx.moveTo(sx1, sy1);
+      ctx.lineTo(sx2, sy2);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // Draw nearby highway spline ribbon using game-engine's pre-sampled roadPoints (or fallback)
+  if (Array.isArray(mm.roadPoints) && mm.roadPoints.length > 1) {
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i < mm.roadPoints.length; i++) {
+      const pt = mm.roadPoints[i];
+      const [rx, ry] = toRadar(pt.x, pt.z);
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    }
+    ctx.strokeStyle = 'rgba(110, 102, 95, 0.72)';
+    ctx.lineWidth = Math.max(7, 13 * scale);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    ctx.strokeStyle = '#D44D2E';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.restore();
+  } else if (app.world?.getPointAtMile) {
+    const curMile = app.lastState.mile || 0;
+    const minM = Math.max(0, curMile - 24);
+    const maxM = Math.min(TOTAL_MILES, curMile + 24);
+    const steps = 28;
+    ctx.save();
+    ctx.beginPath();
+    for (let i = 0; i <= steps; i++) {
+      const m = minM + ((maxM - minM) * i) / steps;
+      const sample = app.world.getPointAtMile(m);
+      if (!sample?.pos) continue;
+      const [rx, ry] = toRadar(sample.pos.x, sample.pos.z);
+      if (i === 0) ctx.moveTo(rx, ry);
+      else ctx.lineTo(rx, ry);
+    }
+    ctx.strokeStyle = 'rgba(110, 102, 95, 0.72)';
+    ctx.lineWidth = Math.max(7, 13 * scale);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.stroke();
+
+    ctx.strokeStyle = '#D44D2E';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Draw Landmarks (gas stations, venues, parked truck)
+  const landmarks = Array.isArray(mm.landmarks) ? mm.landmarks : [];
+  for (const lm of landmarks) {
+    if (!Number.isFinite(lm.x) || !Number.isFinite(lm.z)) continue;
+    const [rx, ry] = toRadar(lm.x, lm.z);
+    if (rx < -18 || rx > W + 18 || ry < -18 || ry > H + 18) continue;
+
+    let fill = '#E59A3C';
+    if (lm.kind === 'garage') fill = '#2E8B6E';
+    else if (lm.kind === 'pcc') fill = '#D44D2E';
+    else if (lm.kind === 'rally' || lm.kind === 'hazard') fill = '#C93B3B';
+    else if (lm.kind === 'gas_crown') fill = '#F2B544';
+    else if (lm.kind === 'venue') fill = '#4FB2CC';
+
+    ctx.beginPath();
+    ctx.arc(rx, ry, 8.5, 0, Math.PI * 2);
+    ctx.fillStyle = fill;
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#141210';
+    ctx.stroke();
+
+    if (lm.label) {
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = '700 9px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(lm.label).slice(0, 3), rx, ry + 0.5);
+    }
+  }
+
+  // If on foot and truck position is reported, draw parked red F-150 blip!
+  if (inWalk && Number.isFinite(mm.truckX) && Number.isFinite(mm.truckZ)) {
+    const [tx, ty] = toRadar(mm.truckX, mm.truckZ);
+    ctx.save();
+    ctx.translate(tx, ty);
+    ctx.fillStyle = '#E55E3E';
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(-6, -9, 12, 18, 3);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Orbiting North ('N') Indicator on Radar Perimeter
+  const northAng = -headingRad - Math.PI * 0.5;
+  const nr = W * 0.42;
+  const nx = cx + Math.cos(northAng) * nr;
+  const ny = cy + Math.sin(northAng) * nr;
+  ctx.beginPath();
+  ctx.arc(nx, ny, 10, 0, Math.PI * 2);
+  ctx.fillStyle = '#C93B3B';
+  ctx.fill();
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#FAF6EE';
+  ctx.stroke();
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = '700 10px "Space Grotesk", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('N', nx, ny + 0.5);
+
+  // Center Player / F-150 Directional Arrow
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (inWalk) {
+    // Subtle view cone when walking on foot
+    const cone = ctx.createRadialGradient(0, 0, 2, 0, -24, 34);
+    cone.addColorStop(0, 'rgba(103, 232, 226, 0.42)');
+    cone.addColorStop(1, 'rgba(103, 232, 226, 0)');
+    ctx.fillStyle = cone;
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, 34, -Math.PI * 0.72, -Math.PI * 0.28);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(0, 0, 7, 0, Math.PI * 2);
+    ctx.fillStyle = '#67E8E2';
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.stroke();
+  } else {
+    // Crisp GTA directional vehicle chevron
+    ctx.beginPath();
+    ctx.moveTo(0, -13);
+    ctx.lineTo(10, 10);
+    ctx.lineTo(0, 5);
+    ctx.lineTo(-10, 10);
+    ctx.closePath();
+    ctx.fillStyle = '#FAF6EE';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#D44D2E';
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+// ============================================================================
+// RADIO MINI-TUNER, 3D HOVER RETICLE, CHECKLIST SYNC & BASECAMP ENHANCEMENT
+// ============================================================================
+
+function normalizeRadioPayload(raw) {
+  if (!raw) return null;
+  const station = raw.station && typeof raw.station === 'object' ? raw.station : raw;
+  const index = Number.isFinite(station.index)
+    ? station.index
+    : Number.isFinite(station.idx)
+      ? station.idx
+      : Number.isFinite(raw.index)
+        ? raw.index
+        : 0;
+  const count = Array.isArray(raw.stations) && raw.stations.length > 0
+    ? raw.stations.length
+    : (app.radioState.count || 5);
+  const rawFreq = station.freq || station.frequency || '';
+  const rawName = station.name || station.title || station.label || '';
+  const muted = Boolean(raw.muted || station.muted);
+  const playing =
+    typeof raw.playing === 'boolean'
+      ? raw.playing
+      : typeof raw.isPlaying === 'boolean'
+        ? raw.isPlaying
+        : index > 0 && !muted;
+  let freq = rawFreq;
+  let name = rawName;
+  if (!freq && rawName.includes('·')) {
+    const parts = rawName.split('·');
+    freq = parts[0].trim();
+    name = parts.slice(1).join('·').trim();
+  }
+  return {
+    index,
+    count,
+    freq: freq || (index === 0 ? 'OFF' : `PRESET ${index}`),
+    name: name || (index === 0 ? '5.4L V8 RAW' : 'FORD STEREO'),
+    playing: Boolean(playing && index > 0),
+    muted
+  };
+}
+
+function syncRadioTuner(raw) {
+  const next = normalizeRadioPayload(raw || app.game?.getRadioState?.());
+  if (!next) return;
+  app.radioState = next;
+  if (!els.radioTuner) return;
+
+  const shouldShow = next.index > 0 && !app.openDrawer;
+  els.radioTuner.hidden = !shouldShow;
+  els.radioTuner.classList.toggle('is-muted', !next.playing || next.muted);
+  if (shouldShow) {
+    setTextCached(els.radioFreq, 'radioFreq', next.freq);
+    setTextCached(els.radioName, 'radioName', next.name);
+  }
+}
+
+function setActiveCabChip(preset) {
+  app.activeCabLook = preset || 'windshield';
+  els.cabStrip?.querySelectorAll('.cab-chip').forEach((chip) => {
+    chip.classList.toggle('active', chip.dataset.cabLook === app.activeCabLook);
+  });
+}
+
+function enterCabView(lookPreset = 'windshield') {
+  closeOverlays();
+  app.activeVenueId = null;
+  els.venueCard.hidden = true;
+  if (app.lastState.mode === 'walk') {
+    app.game?.toggleWalkMode?.();
+    app.lastState.mode = 'drive';
+  }
+  if (app.lastState.hoodOpen || app.lastState.cameraView === 'engine') {
+    app.game?.toggleHoodInspect?.(false);
+    app.lastState.hoodOpen = false;
+  }
+
+  if (app.game?.lookAtCabItem) {
+    app.game.lookAtCabItem(lookPreset);
+  } else {
+    app.game?.setCameraView?.('cab');
+  }
+  app.lastState.cameraView = 'cab';
+  setActiveCabChip(lookPreset);
+  showDrivePrompt();
+  syncHudChrome();
+}
+
+function toggleCabView() {
+  if (app.lastState.cameraView === 'cab' && !app.openDrawer && !app.activeVenueId) {
+    app.game?.setCameraView?.('chase');
+    app.lastState.cameraView = 'chase';
+    handleCabHover(null);
+    dismissDrivePrompt(true);
+    syncHudChrome();
+    showStatusToast('Camera: Exterior Chase');
+    return;
+  }
+  enterCabView('windshield');
+}
+
+function handleCabHover(hoverInfo) {
+  if (!els.cabHoverPill || !els.cabHoverLabel) return;
+  const canHover =
+    app.lastState.cameraView === 'cab' ||
+    app.lastState.cameraView === 'engine' ||
+    Boolean(app.lastState.hoodOpen);
+  if (!hoverInfo || (!hoverInfo.id && !hoverInfo.label) || app.openDrawer || app.phoneOpen || !canHover) {
+    els.cabHoverPill.hidden = true;
+    return;
+  }
+  const label =
+    CAB_HOVER_LABELS[hoverInfo.id] ||
+    hoverInfo.label ||
+    ENGINE_PART_CATALOG[hoverInfo.id]?.title ||
+    'Click to Interact';
+  setTextCached(els.cabHoverLabel, 'cabHoverLbl', label);
+  const rawX = Number.isFinite(hoverInfo.screenX) ? hoverInfo.screenX : window.innerWidth * 0.5;
+  const rawY = Number.isFinite(hoverInfo.screenY) ? hoverInfo.screenY : window.innerHeight * 0.5;
+  const cx = Math.max(96, Math.min(window.innerWidth - 96, rawX));
+  const cy = Math.max(76, Math.min(window.innerHeight - 96, rawY));
+  els.cabHoverPill.style.left = `${cx}px`;
+  els.cabHoverPill.style.top = `${cy}px`;
+  els.cabHoverPill.hidden = false;
+}
+
+function handleCabInteract(payload) {
+  handleCabHover(null);
+  dismissDrivePrompt(false);
+  const id = typeof payload === 'string' ? payload : payload?.id;
+  if (!id) return;
+
+  if (id === 'hood_latch') {
+    toggleHoodInspect(true);
+    return;
+  }
+
+  if (id === 'radio' || id === 'radio_next' || id === 'radio_toggle') {
+    const radioInfo = payload?.station || app.game?.getRadioState?.();
+    syncRadioTuner(radioInfo);
+    setActiveCabChip('radio');
+    const st = app.radioState;
+    showStatusToast(st.index > 0 ? `📻 ${st.freq} · ${st.name}` : '📻 Radio OFF · 5.4L V8 Raw', st.index > 0 ? 'pine' : '');
+    return;
+  }
+
+  clearTimeout(app.cabInteractTimer);
+  const openMap = {
+    map: { key: 'map', delay: 230 },
+    plan: { key: 'plan', delay: 230 },
+    fuel_phone: { key: 'fuel', delay: 160 },
+    visor_pass: { key: 'visor', delay: 230 },
+    glovebox: { key: 'stay', delay: 230 }
+  };
+  const target = openMap[id];
+  if (target) {
+    setActiveCabChip(id);
+    app.cabInteractTimer = setTimeout(() => openDrawer(target.key), target.delay);
+  }
+}
+
+function readOilCheckState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CHECKLIST_STORAGE_KEY) || '{}');
+    return Boolean(raw && raw.oil);
+  } catch {
+    return false;
+  }
+}
+
+function syncOilChecklistToDash() {
+  const oilChecked = readOilCheckState();
+  app.game?.setChecklistDone?.(oilChecked);
+  if (els.planOilBanner && els.planOilText) {
+    els.planOilBanner.classList.toggle('is-verified', oilChecked);
+    els.planOilText.textContent = oilChecked
+      ? '5W-20 oil dipstick verified ✓ — 3D F-150 dash CHK OIL light is now GREEN!'
+      : 'Tick off 5W-20 oil dipstick on Checklist to turn the 3D F-150 dash light green.';
+  }
+}
+
+function enhanceBasecampWithDriveAndWalk() {
+  if (!els.paneStayContent) return;
+  els.paneStayContent.querySelectorAll('.lc-bcard').forEach((card) => {
+    const inspectBtn = card.querySelector('[data-inspect]');
+    const foot = card.querySelector('.lc-bcard-foot');
+    if (!inspectBtn || !foot || foot.querySelector('.lc-btn-drive-here')) return;
+    const venueId = inspectBtn.dataset.inspect;
+    const title = card.querySelector('h3')?.textContent?.trim() || venueId;
+
+    const driveBtn = document.createElement('button');
+    driveBtn.type = 'button';
+    driveBtn.className = 'lc-btn lc-btn-drive-here';
+    driveBtn.textContent = '🚗 Drive Here';
+    driveBtn.addEventListener('click', () => driveToVenueById(venueId, title));
+
+    const walkBtn = document.createElement('button');
+    walkBtn.type = 'button';
+    walkBtn.className = 'lc-btn lc-btn-walk-here';
+    walkBtn.textContent = '🚶 Walk Inside';
+    walkBtn.addEventListener('click', () => walkToVenueById(venueId, title));
+
+    foot.insertBefore(driveBtn, inspectBtn);
+    foot.insertBefore(walkBtn, inspectBtn);
+  });
+}
+
+// ============================================================================
+// ON-FOOT WALK MODE, LIVE GAS PUMP TICKER & 5.4L TRITON V8 INSPECTOR
+// ============================================================================
+
+function toggleWalkMode(forceState) {
+  closeOverlays();
+  app.activeVenueId = null;
+  els.venueCard.hidden = true;
+  if (app.lastState.hoodOpen || app.lastState.cameraView === 'engine') {
+    app.game?.toggleHoodInspect?.(false);
+    app.lastState.hoodOpen = false;
+  }
+
+  const currentlyWalking = app.lastState.mode === 'walk';
+  const targetWalk = typeof forceState === 'boolean' ? forceState : !currentlyWalking;
+  if (app.game?.toggleWalkMode) {
+    if (targetWalk !== currentlyWalking) app.game.toggleWalkMode();
+  } else {
+    app.game?.setMode?.(targetWalk ? 'walk' : 'drive');
+  }
+
+  app.lastState.mode = targetWalk ? 'walk' : 'drive';
+  if (targetWalk) {
+    showDrivePrompt();
+    showStatusToast('🚶 Stepped Out · Walk inside any gas station or Phoenix lobby', 'pine');
+  } else {
+    handleWalkInteractPrompt(null);
+    showDrivePrompt();
+    showStatusToast('🚗 Back behind the wheel of your 2009 F-150', 'amber');
+  }
+  syncHudChrome();
+}
+
+function driveToStationById(stationId) {
+  const st = FAST_TRAVEL_STATIONS.find((s) => s.id === stationId);
+  if (!st) return;
+  closeOverlays();
+  exitVenueMode('drive');
+  if (app.game?.driveToStation) {
+    app.game.driveToStation(stationId);
+  } else {
+    app.game?.jumpToMile?.(st.mile);
+    app.game?.setMode?.('drive');
+  }
+  app.lastState.mode = 'drive';
+  showDrivePrompt();
+  syncHudChrome();
+  showLocationBanner(st.badge, st.title, `${st.price} · Pull under the canopy or press F to step out`);
+}
+
+function walkToStationById(stationId) {
+  const st = FAST_TRAVEL_STATIONS.find((s) => s.id === stationId);
+  closeOverlays();
+  app.activeVenueId = null;
+  els.venueCard.hidden = true;
+  if (app.lastState.hoodOpen || app.lastState.cameraView === 'engine') {
+    app.game?.toggleHoodInspect?.(false);
+    app.lastState.hoodOpen = false;
+  }
+
+  if (app.game?.walkToStation) {
+    app.game.walkToStation(stationId);
+  } else {
+    if (st) app.game?.jumpToMile?.(st.mile);
+    if (app.lastState.mode !== 'walk') app.game?.toggleWalkMode?.();
+  }
+  app.lastState.mode = 'walk';
+  showDrivePrompt();
+  syncHudChrome();
+  if (st) {
+    showLocationBanner(`ON FOOT · ${st.badge}`, st.title, `${st.price} · Walk up to pumps or through sliding glass doors!`);
+  }
+}
+
+function walkToVenueById(venueId, venueName) {
+  closeOverlays();
+  app.activeVenueId = null;
+  els.venueCard.hidden = true;
+  if (app.lastState.hoodOpen || app.lastState.cameraView === 'engine') {
+    app.game?.toggleHoodInspect?.(false);
+    app.lastState.hoodOpen = false;
+  }
+
+  if (app.game?.walkToVenue) {
+    app.game.walkToVenue(venueId);
+  } else if (app.game?.driveToVenue) {
+    app.game.driveToVenue(venueId);
+    if (app.lastState.mode !== 'walk') app.game?.toggleWalkMode?.();
+  }
+  app.lastState.mode = 'walk';
+  showDrivePrompt();
+  syncHudChrome();
+  const found = app.venueList.find((v) => v.id === venueId) || FALLBACK_VENUES.find((v) => v.id === venueId);
+  showLocationBanner(
+    `ON FOOT · ${found?.badge || 'PHOENIX VENUE'}`,
+    (venueName || found?.name || 'Phoenix Building').toUpperCase(),
+    found?.bearingNote || 'Walk inside through the entry doors · E: Interact'
+  );
+}
+
+function driveToVenueById(venueId, venueName) {
+  closeOverlays();
+  app.activeVenueId = null;
+  els.venueCard.hidden = true;
+  els.pitstopToast.hidden = true;
+  if (app.lastState.mode === 'walk') {
+    app.game?.toggleWalkMode?.();
+  }
+  if (app.lastState.hoodOpen || app.lastState.cameraView === 'engine') {
+    app.game?.toggleHoodInspect?.(false);
+    app.lastState.hoodOpen = false;
+  }
+
+  if (app.game?.driveToVenue) {
+    app.game.driveToVenue(venueId);
+  } else {
+    app.game?.setMode?.('drive');
+    app.game?.setCameraView?.('chase');
+  }
+  app.lastState.mode = 'drive';
+  app.lastState.cameraView = 'chase';
+  showDrivePrompt();
+  syncHudChrome();
+  const found = app.venueList.find((v) => v.id === venueId) || FALLBACK_VENUES.find((v) => v.id === venueId);
+  showLocationBanner(
+    `FREE DRIVE · ${found?.badge || 'PHOENIX'}`,
+    (venueName || found?.name || 'Phoenix Street').toUpperCase(),
+    found?.bearingNote || 'WASD to drive Phoenix streets · F to step out & walk inside'
+  );
+}
+
+function handleWalkInteractPrompt(interactable) {
+  app.nearbyInteractable = interactable || null;
+  if (!els.walkInteractPill || !els.walkInteractText) return;
+  const shouldShow =
+    Boolean(interactable) &&
+    !app.lastState.pumping &&
+    !app.openDrawer &&
+    !app.phoneOpen;
+  els.walkInteractPill.hidden = !shouldShow;
+  if (shouldShow) {
+    const label = interactable.prompt || interactable.label || 'Interact';
+    const keyChar = interactable.key || 'E';
+    setTextCached(els.walkInteractKey, 'walkInteractKey', keyChar);
+    setTextCached(els.walkInteractText, 'walkInteractLbl', label);
+  }
+}
+
+function triggerCurrentWalkInteract() {
+  if (app.game?.triggerInteract) {
+    app.game.triggerInteract();
+    return;
+  }
+  if (app.game?.triggerWalkInteract) {
+    app.game.triggerWalkInteract();
+    return;
+  }
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', code: 'KeyE', bubbles: true }));
+}
+
+function syncPumpHud(pumpState) {
+  if (!els.pumpHud) return;
+  const active = Boolean(pumpState && pumpState.active);
+  app.lastState.pumping = active;
+  els.pumpHud.hidden = !active || Boolean(app.openDrawer);
+  if (active) {
+    const dollars = Number.isFinite(pumpState.dollars) ? pumpState.dollars : 0;
+    const gallons = Number.isFinite(pumpState.gallons) ? pumpState.gallons : 0;
+    const unit = Number.isFinite(pumpState.unitPrice) ? pumpState.unitPrice : 3.099;
+    setTextCached(els.pumpDollars, 'pumpDollars', `$${dollars.toFixed(2)}`);
+    setTextCached(els.pumpGallons, 'pumpGallons', gallons.toFixed(3));
+    setTextCached(els.pumpUnitPrice, 'pumpUnit', `$${unit.toFixed(3)}`);
+    if (els.walkInteractPill) els.walkInteractPill.hidden = true;
+  }
+}
+
+function selectEnginePart(partOrId) {
+  const id = typeof partOrId === 'string'
+    ? partOrId
+    : (partOrId?.id || partOrId?.partId || partOrId?.enginePart || 'triton_v8');
+  app.activeEnginePart = id;
+  const fallback = ENGINE_PART_CATALOG[id] || ENGINE_PART_CATALOG.triton_v8;
+  const title = (typeof partOrId === 'object' && (partOrId?.label || partOrId?.title || partOrId?.engineLabel)) || fallback.title;
+  const info = (typeof partOrId === 'object' && (partOrId?.info || partOrId?.description || partOrId?.engineInfo)) || fallback.info;
+
+  if (els.enginePartTitle) els.enginePartTitle.textContent = title;
+  if (els.enginePartInfo) els.enginePartInfo.textContent = info;
+  if (els.btnEngineOilCheck) {
+    const oilDone = readOilCheckState();
+    els.btnEngineOilCheck.hidden = id !== 'oil_dipstick';
+    els.btnEngineOilCheck.textContent = oilDone ? '✓ Oil Verified (Dash Green)' : '✓ Mark Oil Checked';
+  }
+  els.enginePartChips?.querySelectorAll('.ep-chip').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.epart === id);
+  });
+}
+
+function toggleHoodInspect(forceOpen) {
+  closeOverlays();
+  app.activeVenueId = null;
+  els.venueCard.hidden = true;
+  handleCabHover(null);
+  handleWalkInteractPrompt(null);
+
+  const isCurrentlyOpen = app.lastState.cameraView === 'engine' || Boolean(app.lastState.hoodOpen);
+  const nextOpen = typeof forceOpen === 'boolean' ? forceOpen : !isCurrentlyOpen;
+
+  if (app.game?.toggleHoodInspect) {
+    if (nextOpen !== isCurrentlyOpen) app.game.toggleHoodInspect();
+  } else {
+    app.game?.setCameraView?.(nextOpen ? 'engine' : 'chase');
+  }
+
+  app.lastState.hoodOpen = nextOpen;
+  app.lastState.cameraView = nextOpen ? 'engine' : 'chase';
+  if (nextOpen) {
+    selectEnginePart(app.activeEnginePart || 'triton_v8');
+    dismissDrivePrompt(true);
+    showLocationBanner('2009 FORD F-150 XL 4×4', '5.4L TRITON V8 · 3-VALVE ENGINE BAY', 'Click glowing parts: Oil Dipstick · Fuse #27 TSB · Intake · Battery · Coolant');
+  } else {
+    showStatusToast('Hood Closed · Back to Truck');
+  }
+  syncHudChrome();
+}
+
+function markOilCheckedFromEngine() {
+  try {
+    const cur = JSON.parse(localStorage.getItem(CHECKLIST_STORAGE_KEY) || '{}');
+    cur.oil = true;
+    localStorage.setItem(CHECKLIST_STORAGE_KEY, JSON.stringify(cur));
+  } catch {}
+  syncOilChecklistToDash();
+  selectEnginePart('oil_dipstick');
+  showStatusToast('✓ 5W-20 Oil Checked · 3D Cab Dash Lamp is now GREEN!', 'pine');
+}
+
+// ============================================================================
+// HUD CHROME SYNCHRONIZATION (ZERO OVERLAP, CLEAN GAME VIEWPORT)
+// ============================================================================
+
+function syncHudChrome() {
+  const mode = app.lastState.mode || 'cruise';
+  const camView = app.lastState.cameraView || 'chase';
+  const inWalk = mode === 'walk';
+  const inEngine = camView === 'engine' || Boolean(app.lastState.hoodOpen);
+  const inCab = camView === 'cab' && !inWalk && !inEngine && !app.activeVenueId && mode !== 'orbit';
+  const inOrbit = Boolean(app.activeVenueId) || mode === 'orbit';
+  const overlayOpen = Boolean(app.openDrawer) || app.phoneOpen;
+  const compact = window.innerWidth <= 640;
+
+  // Mode Switcher Active States
+  const isManualDrive = mode === 'drive' && !inCab && !inEngine && !inOrbit;
+  const isDrivingMode = (mode === 'drive' || mode === 'cruise') && !inCab && !inEngine && !inOrbit;
+  els.btnMode.classList.toggle('active', isDrivingMode);
+  els.btnMode.classList.toggle('is-freedrive', mode === 'drive');
   setTextCached(
     els.btnModeLabel,
     'modeLbl',
-    isManual
-      ? (compactScreen ? 'Drive' : 'Driving')
-      : mode === 'orbit'
-        ? (compactScreen ? 'Orbit' : 'Inspecting')
-        : (compactScreen ? 'Auto' : 'Auto-Cruise')
+    mode === 'drive' ? (compact ? 'Free' : 'Free Drive') : (compact ? 'Auto' : 'Auto-Cruise')
   );
-  setTextCached(
-    $('dock-drive-lbl'),
-    'dockDriveLbl',
-    isManual ? 'Manual' : 'Drive'
-  );
+
+  els.btnCab.classList.toggle('active', inCab);
+  setTextCached(els.btnCabLabel, 'cabLbl', compact ? 'Cab' : 'In-Cab');
+
+  els.btnWalk.classList.toggle('active', inWalk);
+  setTextCached(els.btnWalkLabel, 'walkLbl', inWalk ? (compact ? 'Truck' : 'In Truck') : 'Walk');
+
+  els.btnHood.classList.toggle('active', inEngine);
+  setTextCached(els.btnHoodLabel, 'hoodLbl', inEngine ? 'Close' : (compact ? 'V8' : '5.4L V8'));
+
+  els.btnTravel.classList.toggle('active', app.openDrawer === 'travel');
+  setTextCached(els.btnTravelLabel, 'travelLbl', compact ? 'Travel' : 'Fast Travel');
+
+  els.btnPhone?.classList.toggle('is-active', app.phoneOpen);
+
+  // Touch Pad visibility (auto on coarse-pointer touch screens in drive or walk)
+  const shouldShowTouch =
+    !overlayOpen &&
+    !inOrbit &&
+    !inEngine &&
+    (app.touchPadManual === true ||
+      (app.touchPadManual === null && isTouchCapable() && (mode === 'drive' || inWalk)));
+  els.touchPad.hidden = !shouldShowTouch;
+  els.btnTouchToggle.classList.toggle('is-active', shouldShowTouch);
+  els.btnTouchToggle.setAttribute('aria-pressed', String(shouldShowTouch));
+  setTextCached(els.touchGasLbl, 'touchGasLbl', inWalk ? 'FWD' : 'GAS');
+  setTextCached(els.touchBrakeLbl, 'touchBrakeLbl', inWalk ? 'BACK' : 'BRAKE');
+  setTextCached(els.touchBrakeSub, 'touchBrakeSub', inWalk ? 'STEP' : 'HOLD REV');
+
+  // Contextual Bottom-Center & Corner Cards (never overlap radar!)
+  els.cabStrip.hidden = !inCab || overlayOpen;
+  els.engineCard.hidden = !inEngine || overlayOpen;
+  els.venueCard.hidden = !app.activeVenueId || overlayOpen;
+
+  const hideRadar = inEngine || Boolean(app.activeVenueId) || overlayOpen;
+  els.minimapWrap.hidden = hideRadar;
+  els.hudBr.hidden = overlayOpen;
+
+  if (els.radioTuner) {
+    els.radioTuner.hidden = !(app.radioState.index > 0 && !app.openDrawer);
+  }
+  if ((!inCab && !inEngine) || overlayOpen) {
+    handleCabHover(null);
+  }
+  if (overlayOpen || app.lastState.pumping) {
+    if (els.walkInteractPill) els.walkInteractPill.hidden = true;
+  } else if (app.nearbyInteractable && els.walkInteractPill) {
+    els.walkInteractPill.hidden = false;
+  }
+
+  syncDrivePromptVisibility();
+}
+
+function updateGearDisplay(mode, speedMph, reversing) {
+  if (!els.hudGears) return;
+  let gear = 'D';
+  if (mode === 'walk' || mode === 'orbit' || app.lastState.hoodOpen) {
+    gear = 'P';
+  } else if (reversing || speedMph < -0.5) {
+    gear = 'R';
+  } else if (Math.abs(speedMph) < 0.6) {
+    gear = mode === 'drive' ? 'N' : 'P';
+  } else {
+    gear = 'D';
+  }
+  if (app.domCache.gear === gear) return;
+  app.domCache.gear = gear;
+  els.hudGears.querySelectorAll('[data-gear]').forEach((el) => {
+    el.classList.toggle('active', el.dataset.gear === gear);
+  });
 }
 
 function handleHudUpdate(state = {}) {
@@ -383,10 +1554,17 @@ function handleHudUpdate(state = {}) {
   const tankCap = Number.isFinite(state.tankCap) && state.tankCap > 0 ? state.tankCap : app.lastState.tankCap;
   const mode = state.mode || app.lastState.mode;
   const camView = state.cameraView || app.lastState.cameraView;
+  const hoodOpen = typeof state.hoodOpen === 'boolean' ? state.hoodOpen : camView === 'engine';
+  const throttle = Number.isFinite(state.throttle) ? state.throttle : app.lastState.throttle;
+  const headingDeg = Number.isFinite(state.headingDeg) ? state.headingDeg : app.lastState.headingDeg;
+  const compassDir = typeof state.compassDir === 'string' ? state.compassDir : app.lastState.compassDir;
+  const steerAngle = Number.isFinite(state.steerAngle) ? state.steerAngle : 0;
+  const reversing = Boolean(state.reversing) || speed < -0.5;
 
   const prevMode = app.lastState.mode;
-  const prevArrived = Boolean(app.lastState.arrivedAtPhoenix);
-  const arrivedNow = mile >= TOTAL_MILES - 0.25;
+  const prevCamView = app.lastState.cameraView;
+  const prevHoodOpen = Boolean(app.lastState.hoodOpen);
+
   app.lastState = {
     ...app.lastState,
     ...state,
@@ -396,32 +1574,90 @@ function handleHudUpdate(state = {}) {
     tankCap,
     mode,
     cameraView: camView,
-    arrivedAtPhoenix: arrivedNow
+    hoodOpen,
+    throttle,
+    headingDeg,
+    compassDir,
+    steerAngle,
+    reversing
   };
 
+  // Compass readout on radar top badge
+  const { dir, degStr } = normalizeCompass(headingDeg, compassDir);
+  setTextCached(els.hudCompassDir, 'compassDir', dir);
+  setTextCached(els.hudCompassDeg, 'compassDeg', degStr);
+
+  // Zone, road name, milepost, clock & GTA Location Title Card
+  const zoneRec = getZoneRecord(mile);
+  const roadLabel = state.interiorName || state.locationTitle || state.streetName || state.biomeLabel || zoneRec.title;
+  setTextCached(els.hudZone, 'zone', roadLabel);
+  setTextCached(els.minimapZone, 'mmZone', state.interiorShort || (state.locationTitle ? state.locationTitle.split('—')[0].trim().slice(0, 18) : zoneRec.short));
   setTextCached(els.hudMile, 'mile', `MI ${mile.toFixed(1)} / ${TOTAL_MILES.toFixed(1)}`);
-  setTextCached(els.hudZone, 'zone', state.biomeLabel || getZoneLabel(mile));
+  setTextCached(els.ftMileReadout, 'ftMile', `MI ${mile.toFixed(1)} / ${TOTAL_MILES.toFixed(1)}`);
 
   const clockStr = state.clockTime || formatTripClock(mile);
   setTextCached(els.hudClock, 'clock', clockStr);
-  setTextCached(els.hudClockLg, 'clockLg', clockStr);
+  setTextCached(els.phoneClock, 'phoneClock', clockStr.replace(/\s*(PT|MST)$/, ''));
 
-  // Keep audio button synced if toggled via keyboard shortcut (M)
+  const zoneKey = state.locationKey || state.locationTitle || state.interiorName || zoneRec.id;
+  if (!state.locationTitle && app.lastZoneId && app.lastZoneId !== zoneKey && !app.openDrawer && !app.activeVenueId) {
+    showLocationBanner(zoneRec.kicker, zoneRec.title, zoneRec.sub);
+  }
+  app.lastZoneId = zoneKey;
+
+  // Audio button sync
   if (typeof state.audioEnabled === 'boolean' && state.audioEnabled !== app.audioOn) {
     app.audioOn = state.audioEnabled;
     els.btnAudio.classList.toggle('is-active', app.audioOn);
     els.btnAudio.setAttribute('aria-pressed', String(app.audioOn));
   }
 
-  if (arrivedNow && !prevArrived && !app.activeVenueId) {
-    app.venueStripOpen = true;
-    showStatusToast('Arrived Phoenix! Tap any 3D venue below to explore', 'amber');
-    syncBottomChrome();
+  // Seamless mode / view transitions
+  if (prevMode !== 'drive' && mode === 'drive') {
+    if (app.activeVenueId) renderVenueCard(null);
+    showDrivePrompt();
+  } else if (prevMode === 'drive' && mode !== 'drive' && mode !== 'walk' && camView !== 'cab') {
+    dismissDrivePrompt(true);
   }
 
-  setTextCached(els.hudSpeed, 'speed', String(Math.max(0, Math.round(speed))));
+  if (prevMode !== 'walk' && mode === 'walk') {
+    showDrivePrompt();
+  } else if (prevMode === 'walk' && mode !== 'walk') {
+    handleWalkInteractPrompt(null);
+  }
 
-  // Fuel gauge bar & color class
+  if (prevCamView !== 'cab' && camView === 'cab') {
+    setActiveCabChip('windshield');
+    showDrivePrompt();
+  } else if (prevCamView === 'cab' && camView !== 'cab' && camView !== 'engine') {
+    handleCabHover(null);
+    if (mode !== 'drive' && mode !== 'walk') dismissDrivePrompt(true);
+  }
+
+  if ('nearbyInteractable' in state) {
+    handleWalkInteractPrompt(state.nearbyInteractable);
+  }
+  if ('pumpState' in state) {
+    syncPumpHud(state.pumpState);
+  }
+  if (state.radio) {
+    syncRadioTuner(state.radio);
+  }
+
+  if (mode === 'drive' && !app.drivePromptDismissed && Math.abs(steerAngle) > 0.08) {
+    noteUserSteeringInput();
+  }
+
+  // Speedometer, Unit & Gear P/R/N/D
+  const inWalk = mode === 'walk';
+  const displaySpeed = inWalk ? Math.round(Math.abs(speed)) : Math.round(Math.abs(speed));
+  setTextCached(els.hudSpeed, 'speed', String(displaySpeed));
+  setTextCached(els.hudSpeedUnit, 'speedUnit', inWalk ? 'WALK' : reversing ? 'REV' : 'MPH');
+  els.telSpeedPill?.classList.toggle('is-reverse', !inWalk && reversing);
+  els.telSpeedPill?.classList.toggle('is-walk', inWalk);
+  updateGearDisplay(mode, speed, reversing);
+
+  // Fuel gauge bar
   const fuelPct = Math.max(0, Math.min(100, (fuel / tankCap) * 100));
   const pctStr = `${fuelPct.toFixed(1)}%`;
   if (app.domCache.fuelPct !== pctStr) {
@@ -433,49 +1669,34 @@ function handleHudUpdate(state = {}) {
     app.domCache.fuelClass = fuelClass;
     els.hudFuelFill.className = `fuel-bar-fill ${fuelClass}`;
   }
-  setTextCached(els.hudFuelText, 'fuelTxt', `${fuel.toFixed(1)} / ${tankCap.toFixed(1)} gal`);
+  setTextCached(els.hudFuelText, 'fuelTxt', `${fuel.toFixed(1)} / ${tankCap.toFixed(0)}g`);
 
   // Camera label
   setTextCached(els.btnCamLabel, 'camLbl', CAMERA_LABELS[camView] || 'Chase');
 
-  // Route scrubber progress
-  const routePct = Math.max(0, Math.min(100, (mile / TOTAL_MILES) * 100));
-  const routePctStr = `${routePct.toFixed(2)}%`;
-  if (app.domCache.routePct !== routePctStr) {
-    app.domCache.routePct = routePctStr;
-    els.scrubberFill.style.width = routePctStr;
-    els.scrubberThumb.style.left = routePctStr;
+  // Engine RPM readout when hood is open
+  if ((hoodOpen || camView === 'engine') && els.engineRpm) {
+    const estRpm = Math.round(680 + Math.max(0, throttle) * 2850 + Math.abs(speed) * 28);
+    setTextCached(els.engineRpm, 'engineRpm', `${estRpm} RPM`);
+  }
+
+  // Fast Travel scrubber sync
+  const routePct = `${Math.max(0, Math.min(100, (mile / TOTAL_MILES) * 100)).toFixed(2)}%`;
+  if (app.domCache.routePct !== routePct) {
+    app.domCache.routePct = routePct;
+    els.scrubberFill.style.width = routePct;
+    els.scrubberThumb.style.left = routePct;
     els.scrubberRail.setAttribute('aria-valuenow', mile.toFixed(1));
   }
 
-  // Active stop pill highlight
-  let nearestIdx = 0;
-  let bestDist = Infinity;
-  const stopButtons = els.routeScrubber.querySelectorAll('.sstop');
-  stopButtons.forEach((btn, idx) => {
-    const m = parseFloat(btn.dataset.mile);
-    const d = Math.abs(mile - m);
-    if (d < bestDist) {
-      bestDist = d;
-      nearestIdx = idx;
-    }
-  });
-  if (app.domCache.nearestStop !== nearestIdx) {
-    app.domCache.nearestStop = nearestIdx;
-    stopButtons.forEach((btn, idx) => btn.classList.toggle('active', idx === nearestIdx));
-  }
-
-  // Keep Venue Card synced if camera cycled out of truck orbit (e.g. via C key) or game cleared venue focus
   if (app.activeVenueId === 'truck' && camView !== 'orbit') {
-    app.venueStripOpen = false;
     renderVenueCard(null);
   } else if (app.activeVenueId && state.activeVenueId === null) {
-    app.venueStripOpen = false;
     renderVenueCard(null);
   }
 
-  if (prevMode !== mode) {
-    syncBottomChrome();
+  if (prevMode !== mode || prevCamView !== camView || prevHoodOpen !== hoodOpen) {
+    syncHudChrome();
   }
 }
 
@@ -494,7 +1715,7 @@ function handlePitStop(stopObj) {
   const stopId = stopObj.id || stopObj.label || 'stop';
   app.activePitStop = stopObj;
 
-  if (app.dismissedStopId === stopId || app.openDrawer || app.activeVenueId) {
+  if (app.dismissedStopId === stopId || app.openDrawer || app.phoneOpen || app.activeVenueId || app.lastState.mode === 'walk') {
     els.pitstopToast.hidden = true;
     return;
   }
@@ -514,12 +1735,10 @@ function handlePitStop(stopObj) {
   els.pitstopTag.textContent = isCrown ? '★ CROWN PIT STOP' : stopObj.kind === 'reserve' ? 'LOW RESERVE' : 'PIT STOP';
   els.pitstopPrice.textContent = price ? `$${price.toFixed(3)}/gal` : 'Reserve Top-Up';
   els.pitstopTitle.textContent = stopObj.label || stopObj.name || 'Desert Fuel Stop';
-  els.pitstopNote.textContent = stopObj.note || 'Tap to refuel and continue east.';
+  els.pitstopNote.textContent = stopObj.note || 'Fill from truck or step out to pump & walk inside.';
   els.btnRefuelLabel.textContent =
     stopObj.actionLabel ||
-    (isCrown
-      ? `Fill Full ${Number(buyGal).toFixed(1)} gal`
-      : `Refuel ${Number(buyGal).toFixed(1)} gal`);
+    (isCrown ? `⛽ Fill Full ${Number(buyGal).toFixed(1)}g` : `⛽ Fill ${Number(buyGal).toFixed(1)}g`);
 
   els.pitstopToast.hidden = false;
 }
@@ -543,7 +1762,7 @@ function triggerRefuel() {
 }
 
 // ============================================================================
-// 3D VENUE / F-150 INSPECTION CARD & QUICK STRIP
+// 3D VENUE ORBIT CARD (With Spatial Bearing + Drive Here + Walk Inside!)
 // ============================================================================
 
 function getVenueBadgeClass(venue) {
@@ -559,56 +1778,78 @@ function renderVenueCard(venue) {
   if (!venue) {
     app.activeVenueId = null;
     els.venueCard.hidden = true;
-    document.querySelectorAll('.vchip').forEach((c) => c.classList.remove('active'));
-    syncBottomChrome();
+    syncHudChrome();
     return;
   }
 
   app.activeVenueId = venue.id;
-  app.venueStripOpen = true;
   els.pitstopToast.hidden = true;
 
   const idx = app.venueList.findIndex((v) => v.id === venue.id);
   const badgeCls = getVenueBadgeClass(venue);
+  const fallback = FALLBACK_VENUES.find((v) => v.id === venue.id);
 
   els.venueBadge.textContent = venue.badge || '3D VENUE';
   els.venueBadge.className = `venue-badge${badgeCls ? ' ' + badgeCls : ''}`;
   els.venueName.textContent = venue.name || 'Phoenix Landmark';
   els.venueSubtitle.textContent = venue.subtitle || '';
+
+  const bearingText = venue.bearingNote || fallback?.bearingNote || '';
+  if (els.venueBearing && els.venueBearingText) {
+    els.venueBearingText.textContent = bearingText;
+    els.venueBearing.hidden = !bearingText;
+  }
+
   els.venueDesc.textContent = venue.description || '';
   els.venueCounter.textContent = `${idx >= 0 ? idx + 1 : 1} / ${app.venueList.length}`;
 
-  // Action links (accepts { label, url|href, primary })
-  const fallback = FALLBACK_VENUES.find((v) => v.id === venue.id);
   const actions = Array.isArray(venue.actions) && venue.actions.length > 0
     ? venue.actions
     : (fallback?.actions || []);
 
   els.venueActions.innerHTML = '';
-  if (venue.id === 'truck' && app.truck?.applySpec) {
-    const paintBtn = document.createElement('button');
-    paintBtn.type = 'button';
-    paintBtn.className = 'vact-link is-primary';
-    paintBtn.textContent = app.truckPaint === 'vermilion' ? 'Paint: Vermilion Red (Switch)' : 'Paint: Royal Red (Switch)';
-    paintBtn.addEventListener('click', () => {
-      app.truckPaint = app.truckPaint === 'vermilion' ? 'royal' : 'vermilion';
-      app.truck.applySpec({ paintPreset: app.truckPaint });
-      paintBtn.textContent = app.truckPaint === 'vermilion' ? 'Paint: Vermilion Red (Switch)' : 'Paint: Royal Red (Switch)';
-      showStatusToast(app.truckPaint === 'vermilion' ? 'Ford E4 Vermilion Red' : 'Ford UK Royal Red Metallic');
-    });
-    els.venueActions.appendChild(paintBtn);
 
-    const bedBtn = document.createElement('button');
-    bedBtn.type = 'button';
-    bedBtn.className = 'vact-link';
-    bedBtn.textContent = app.truckBed === 6.5 ? "Bed: 6.5' (Try 8.0')" : "Bed: 8.0' (Try 6.5')";
-    bedBtn.addEventListener('click', () => {
-      app.truckBed = app.truckBed === 6.5 ? 8.0 : 6.5;
-      app.truck.applySpec({ bedLength: app.truckBed });
-      bedBtn.textContent = app.truckBed === 6.5 ? "Bed: 6.5' (Try 8.0')" : "Bed: 8.0' (Try 6.5')";
-      showStatusToast(`F-150 Styleside Bed: ${app.truckBed.toFixed(1)} ft`);
-    });
-    els.venueActions.appendChild(bedBtn);
+  if (venue.id === 'truck') {
+    const driveNowBtn = document.createElement('button');
+    driveNowBtn.type = 'button';
+    driveNowBtn.className = 'vact-link is-drive-here';
+    driveNowBtn.textContent = '🚗 Free Drive';
+    driveNowBtn.addEventListener('click', () => exitVenueMode('drive'));
+    els.venueActions.appendChild(driveNowBtn);
+
+    const hoodBtn = document.createElement('button');
+    hoodBtn.type = 'button';
+    hoodBtn.className = 'vact-link is-walk-in';
+    hoodBtn.textContent = '🔧 Pop Hood (V8)';
+    hoodBtn.addEventListener('click', () => toggleHoodInspect(true));
+    els.venueActions.appendChild(hoodBtn);
+
+    if (app.truck?.applySpec) {
+      const paintBtn = document.createElement('button');
+      paintBtn.type = 'button';
+      paintBtn.className = 'vact-link is-primary';
+      paintBtn.textContent = app.truckPaint === 'vermilion' ? 'Paint: Vermilion' : 'Paint: Royal Red';
+      paintBtn.addEventListener('click', () => {
+        app.truckPaint = app.truckPaint === 'vermilion' ? 'royal' : 'vermilion';
+        app.truck.applySpec({ paintPreset: app.truckPaint });
+        paintBtn.textContent = app.truckPaint === 'vermilion' ? 'Paint: Vermilion' : 'Paint: Royal Red';
+      });
+      els.venueActions.appendChild(paintBtn);
+    }
+  } else {
+    const driveHereBtn = document.createElement('button');
+    driveHereBtn.type = 'button';
+    driveHereBtn.className = 'vact-link is-drive-here';
+    driveHereBtn.textContent = '🚗 Drive Here';
+    driveHereBtn.addEventListener('click', () => driveToVenueById(venue.id, venue.name));
+    els.venueActions.appendChild(driveHereBtn);
+
+    const walkInBtn = document.createElement('button');
+    walkInBtn.type = 'button';
+    walkInBtn.className = 'vact-link is-walk-in';
+    walkInBtn.textContent = '🚶 Walk Inside';
+    walkInBtn.addEventListener('click', () => walkToVenueById(venue.id, venue.name));
+    els.venueActions.appendChild(walkInBtn);
   }
 
   actions.forEach((act, aIdx) => {
@@ -626,38 +1867,31 @@ function renderVenueCard(venue) {
   els.venueCard.classList.remove('is-collapsed');
   els.btnVenueToggle.textContent = '▾';
   els.venueCard.hidden = false;
-
-  document.querySelectorAll('.vchip').forEach((chip) => {
-    const isMatch = chip.dataset.venue === venue.id;
-    chip.classList.toggle('active', isMatch);
-    if (isMatch) {
-      chip.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
-    }
-  });
-
-  syncBottomChrome();
+  syncHudChrome();
 }
 
 function handleVenueFocus(venueOrId) {
   if (!venueOrId) {
-    app.venueStripOpen = false;
     renderVenueCard(null);
     return;
   }
-  const venueObj =
-    typeof venueOrId === 'string'
-      ? app.venueList.find((v) => v.id === venueOrId) || FALLBACK_VENUES.find((v) => v.id === venueOrId)
-      : venueOrId;
+  const venueObj = typeof venueOrId === 'string'
+    ? app.venueList.find((v) => v.id === venueOrId) || FALLBACK_VENUES.find((v) => v.id === venueOrId)
+    : venueOrId;
   renderVenueCard(venueObj || null);
 }
 
 function focusVenueById(venueId) {
   if (!venueId) return;
-  closeDrawer();
-  app.venueStripOpen = true;
-  if (app.game?.focusVenue) {
-    app.game.focusVenue(venueId);
+  closeOverlays();
+  if (app.lastState.mode === 'drive' || app.lastState.mode === 'cruise') {
+    app.preVenueMode = app.lastState.mode;
   }
+  if (app.lastState.hoodOpen || app.lastState.cameraView === 'engine') {
+    app.game?.toggleHoodInspect?.(false);
+    app.lastState.hoodOpen = false;
+  }
+  app.game?.focusVenue?.(venueId);
   const found = app.venueList.find((v) => v.id === venueId) || FALLBACK_VENUES.find((v) => v.id === venueId);
   if (found) renderVenueCard(found);
 }
@@ -671,49 +1905,153 @@ function stepVenue(delta) {
 
 function exitVenueMode(targetMode = 'cruise') {
   app.activeVenueId = null;
-  app.venueStripOpen = false;
   els.venueCard.hidden = true;
-  document.querySelectorAll('.vchip').forEach((c) => c.classList.remove('active'));
   if (app.game) {
     app.game.setMode?.(targetMode);
     app.game.setCameraView?.('chase');
   }
-  syncBottomChrome();
+  app.lastState.mode = targetMode;
+  app.lastState.cameraView = 'chase';
+  if (targetMode === 'drive') showDrivePrompt();
+  else dismissDrivePrompt(true);
+  syncHudChrome();
 }
 
 // ============================================================================
-// DRAWER & LAZY MODULE MOUNTING
+// FAST TRAVEL WORLD SELECTOR, TRIP PHONE & DIEGETIC ARTIFACT DRAWERS
 // ============================================================================
 
-function handleFlyTo(target) {
+function populateFastTravelPane() {
+  if (els.ftStationsGrid) {
+    els.ftStationsGrid.innerHTML = '';
+    FAST_TRAVEL_STATIONS.forEach((st) => {
+      const card = document.createElement('article');
+      card.className = `ft-card${st.crown ? ' is-crown' : ''}`;
+      card.innerHTML = `
+        <div>
+          <div class="ft-card-top">
+            <span class="ft-card-badge">${st.badge}</span>
+            <span class="ft-card-price">${st.price}</span>
+          </div>
+          <div class="ft-card-title">${st.title}</div>
+          <div class="ft-card-sub">${st.sub}</div>
+        </div>
+        <div class="ft-card-actions">
+          <button type="button" class="ft-act is-drive" data-ft-drive-st="${st.id}">🚗 Drive Here</button>
+          <button type="button" class="ft-act is-walk" data-ft-walk-st="${st.id}">🚶 Walk Inside</button>
+        </div>
+      `;
+      els.ftStationsGrid.appendChild(card);
+    });
+    els.ftStationsGrid.querySelectorAll('[data-ft-drive-st]').forEach((b) => {
+      b.addEventListener('click', () => driveToStationById(b.dataset.ftDriveSt));
+    });
+    els.ftStationsGrid.querySelectorAll('[data-ft-walk-st]').forEach((b) => {
+      b.addEventListener('click', () => walkToStationById(b.dataset.ftWalkSt));
+    });
+  }
+
+  if (els.ftVenuesGrid) {
+    els.ftVenuesGrid.innerHTML = '';
+    const merged = FALLBACK_VENUES.map((fv) => {
+      const live = app.venueList.find((v) => v.id === fv.id);
+      return live ? { ...fv, ...live, bearingNote: live.bearingNote || fv.bearingNote } : fv;
+    });
+    merged.forEach((v) => {
+      const card = document.createElement('article');
+      card.className = `ft-card${v.booked ? ' is-booked' : ''}`;
+      const isTruck = v.id === 'truck';
+      card.innerHTML = `
+        <div>
+          <div class="ft-card-top">
+            <span class="ft-card-badge">${v.badge || 'PHOENIX'}</span>
+            <span class="ft-card-price">${v.subtitle?.split('·')[0]?.trim() || ''}</span>
+          </div>
+          <div class="ft-card-title">${v.name}</div>
+          <div class="ft-card-sub">${v.bearingNote || v.description}</div>
+        </div>
+        <div class="ft-card-actions">
+          ${isTruck
+            ? `<button type="button" class="ft-act is-drive" data-ft-cab="1">🪟 Sit In Cab</button>
+               <button type="button" class="ft-act is-walk" data-ft-hood="1">🔧 Pop 5.4L V8 Hood</button>
+               <button type="button" class="ft-act" data-ft-orbit="truck">🔭 360° Orbit</button>`
+            : `<button type="button" class="ft-act is-drive" data-ft-drive-v="${v.id}">🚗 Drive Here</button>
+               <button type="button" class="ft-act is-walk" data-ft-walk-v="${v.id}">🚶 Walk Inside</button>
+               <button type="button" class="ft-act" data-ft-orbit="${v.id}">🔭 3D Orbit</button>`
+          }
+        </div>
+      `;
+      els.ftVenuesGrid.appendChild(card);
+    });
+
+    els.ftVenuesGrid.querySelectorAll('[data-ft-drive-v]').forEach((b) => {
+      b.addEventListener('click', () => driveToVenueById(b.dataset.ftDriveV));
+    });
+    els.ftVenuesGrid.querySelectorAll('[data-ft-walk-v]').forEach((b) => {
+      b.addEventListener('click', () => walkToVenueById(b.dataset.ftWalkV));
+    });
+    els.ftVenuesGrid.querySelectorAll('[data-ft-orbit]').forEach((b) => {
+      b.addEventListener('click', () => focusVenueById(b.dataset.ftOrbit));
+    });
+    els.ftVenuesGrid.querySelectorAll('[data-ft-cab]').forEach((b) => {
+      b.addEventListener('click', () => enterCabView('windshield'));
+    });
+    els.ftVenuesGrid.querySelectorAll('[data-ft-hood]').forEach((b) => {
+      b.addEventListener('click', () => toggleHoodInspect(true));
+    });
+  }
+}
+
+function openTripPhone() {
+  if (app.phoneOpen) {
+    closeTripPhone();
+    return;
+  }
   closeDrawer();
+  els.helpPopover.hidden = true;
+  app.phoneOpen = true;
+  els.phoneBackdrop.hidden = false;
+  els.tripPhone.hidden = false;
+  syncHudChrome();
+}
+
+function closeTripPhone() {
+  if (!app.phoneOpen) return;
+  app.phoneOpen = false;
+  els.phoneBackdrop.hidden = true;
+  els.tripPhone.hidden = true;
+  syncHudChrome();
+}
+
+function closeOverlays() {
+  closeTripPhone();
+  closeDrawer();
+}
+
+function handleFlyTo(target) {
+  closeOverlays();
   if (target == null) return;
 
   if (typeof target === 'number' && Number.isFinite(target)) {
-    exitVenueMode('cruise');
+    exitVenueMode('drive');
     app.game?.jumpToMile?.(target);
-    showStatusToast(`Jumped to Mile ${target.toFixed(1)} · ${getZoneLabel(target)}`, 'amber');
+    const z = getZoneRecord(target);
+    showLocationBanner(z.kicker, z.title, z.sub);
     return;
   }
 
   if (typeof target === 'string') {
     const key = target.trim().toLowerCase();
-    if (app.venueList.some((v) => v.id === key)) {
+    if (app.venueList.some((v) => v.id === key) || FALLBACK_VENUES.some((v) => v.id === key)) {
       focusVenueById(key);
       return;
     }
     if (key in STOP_MILES) {
-      const m = STOP_MILES[key];
-      exitVenueMode('cruise');
-      app.game?.jumpToMile?.(m);
-      showStatusToast(`Jumped to ${getZoneLabel(m)} (Mi ${m.toFixed(1)})`, 'amber');
+      handleFlyTo(STOP_MILES[key]);
       return;
     }
     const parsed = parseFloat(key);
-    if (Number.isFinite(parsed)) {
-      exitVenueMode('cruise');
-      app.game?.jumpToMile?.(parsed);
-    }
+    if (Number.isFinite(parsed)) handleFlyTo(parsed);
     return;
   }
 
@@ -724,9 +2062,7 @@ function handleFlyTo(target) {
       return;
     }
     if (Number.isFinite(target.mile)) {
-      exitVenueMode('cruise');
-      app.game?.jumpToMile?.(target.mile);
-      showStatusToast(`Jumped to Mile ${target.mile.toFixed(1)}`, 'amber');
+      handleFlyTo(target.mile);
       return;
     }
     if (target.stop && target.stop in STOP_MILES) {
@@ -770,59 +2106,74 @@ function ensureDrawerMounted(key) {
   if (key === 'plan' && !app.mounted.plan) {
     app.mounted.plan = true;
     try {
-      mountItinerary(els.panePlan, handleFlyTo);
+      app.planController = mountItinerary(els.panePlanContent || els.panePlan, handleFlyTo);
+      syncOilChecklistToDash();
     } catch (err) {
       console.error('mountItinerary error:', err);
-      els.panePlan.innerHTML = `<p style="padding:16px;color:#544B42;">Could not load Itinerary.</p>`;
+      (els.panePlanContent || els.panePlan).innerHTML = `<p style="padding:16px;color:#544B42;">Could not load Itinerary.</p>`;
     }
   }
 
-  if (key === 'stay' && !app.mounted.stay) {
+  if ((key === 'stay' || key === 'visor') && !app.mounted.stay) {
     app.mounted.stay = true;
     try {
-      mountBasecamp(els.paneStay, handleInspect3D);
+      mountBasecamp(els.paneStayContent || els.paneStay, handleInspect3D);
+      enhanceBasecampWithDriveAndWalk();
     } catch (err) {
       console.error('mountBasecamp error:', err);
-      els.paneStay.innerHTML = `<p style="padding:16px;color:#544B42;">Could not load Stay &amp; Park.</p>`;
+      (els.paneStayContent || els.paneStay).innerHTML = `<p style="padding:16px;color:#544B42;">Could not load Stay &amp; Park.</p>`;
     }
   }
 }
 
 function openDrawer(key) {
-  if (!DRAWER_META[key]) return;
+  const meta = DRAWER_META[key];
+  if (!meta) return;
   if (app.openDrawer === key) {
     closeDrawer();
     return;
   }
 
+  closeTripPhone();
+  clearTimeout(app.cabInteractTimer);
+  handleCabHover(null);
   els.helpPopover.hidden = true;
   els.btnHelp?.setAttribute('aria-expanded', 'false');
   app.openDrawer = key;
 
-  const meta = DRAWER_META[key];
+  els.appDrawer.dataset.artifact = meta.artifact || key;
+  if (els.artifactBadgeIc) els.artifactBadgeIc.textContent = meta.icon || '📋';
   els.drawerEyebrow.textContent = meta.eyebrow;
   els.drawerTitle.textContent = meta.title;
+  if (els.drawerSubmeta) {
+    els.drawerSubmeta.textContent = meta.submeta || '';
+    els.drawerSubmeta.hidden = !meta.submeta;
+  }
+  if (els.drawerCloseLbl) {
+    els.drawerCloseLbl.textContent = app.lastState.cameraView === 'cab' ? 'Back to Cab' : 'Back to World';
+  }
 
   document.querySelectorAll('.drawer-pane').forEach((p) => p.classList.remove('active'));
-  const targetPane = $(`pane-${key}`);
+  const targetPane = $(`pane-${meta.paneKey || key}`);
   if (targetPane) targetPane.classList.add('active');
+
+  if (els.visorPassHero) els.visorPassHero.hidden = key !== 'visor';
 
   els.drawerBackdrop.hidden = false;
   els.appDrawer.hidden = false;
   els.pitstopToast.hidden = true;
 
   ensureDrawerMounted(key);
+  if (key === 'plan') syncOilChecklistToDash();
 
-  if (els.drawerBody) {
-    els.drawerBody.scrollTop = 0;
-  }
+  if (els.drawerBody) els.drawerBody.scrollTop = 0;
 
   if (key === 'map') {
     requestAnimationFrame(() => app.mapController?.invalidateSize?.());
     setTimeout(() => app.mapController?.invalidateSize?.(), 280);
   }
 
-  syncBottomChrome();
+  syncHudChrome();
 }
 
 function closeDrawer() {
@@ -830,14 +2181,14 @@ function closeDrawer() {
   app.openDrawer = null;
   els.drawerBackdrop.hidden = true;
   els.appDrawer.hidden = true;
-  syncBottomChrome();
-  if (app.activePitStop && !app.activeVenueId) {
+  syncHudChrome();
+  if (app.activePitStop && !app.activeVenueId && app.lastState.mode !== 'walk') {
     handlePitStop(app.activePitStop);
   }
 }
 
 // ============================================================================
-// POSTER GALLERY & FULLSCREEN LIGHTBOX
+// POSTER GALLERY & LIGHTBOX
 // ============================================================================
 
 function selectPosterPlate(idx) {
@@ -866,19 +2217,16 @@ function closeLightbox() {
 // INTERACTIVE CONTROLS WIRING
 // ============================================================================
 
-function wireTouchDrivingPad() {
-  const activePointers = new Map(); // pointerId -> { btn, key }
+function wireTouchPad() {
+  const activePointers = new Map();
 
   const releasePointer = (pid) => {
     const entry = activePointers.get(pid);
     if (!entry) return;
     activePointers.delete(pid);
     entry.btn.classList.remove('pressed');
-    // Only release key if no other finger is holding same key
     const stillHeld = Array.from(activePointers.values()).some((e) => e.key === entry.key);
-    if (!stillHeld) {
-      app.game?.setTouchInput?.(entry.key, false);
-    }
+    if (!stillHeld) app.game?.setTouchInput?.(entry.key, false);
   };
 
   const releaseAll = () => {
@@ -891,15 +2239,15 @@ function wireTouchDrivingPad() {
     const key = btn.dataset.key;
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      if (app.lastState.mode !== 'drive') {
+      if (app.lastState.mode !== 'drive' && app.lastState.mode !== 'walk') {
         app.game?.setMode?.('drive');
       }
       try { btn.setPointerCapture(e.pointerId); } catch {}
       activePointers.set(e.pointerId, { btn, key });
       btn.classList.add('pressed');
       app.game?.setTouchInput?.(key, true);
+      if (key === 'left' || key === 'right') noteUserSteeringInput();
     });
-
     btn.addEventListener('pointerup', (e) => releasePointer(e.pointerId));
     btn.addEventListener('pointercancel', (e) => releasePointer(e.pointerId));
     btn.addEventListener('lostpointercapture', (e) => releasePointer(e.pointerId));
@@ -911,25 +2259,7 @@ function wireTouchDrivingPad() {
   });
 }
 
-function wireRouteScrubber() {
-  // Fast-travel milestone buttons
-  els.routeScrubber.querySelectorAll('.sstop').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const mile = parseFloat(btn.dataset.mile);
-      if (!Number.isFinite(mile)) return;
-      exitVenueMode('cruise');
-      app.game?.jumpToMile?.(mile);
-      if (btn.dataset.phoenix === '1') {
-        app.venueStripOpen = true;
-        syncBottomChrome();
-        showStatusToast('Arrived Phoenix Campus · Pick any 3D venue below', 'amber');
-      } else {
-        showStatusToast(`${getZoneLabel(mile)} · Mi ${mile.toFixed(1)}`);
-      }
-    });
-  });
-
-  // Interactive scrub bar drag
+function wireFastTravelScrubber() {
   let dragging = false;
   const scrubFromClientX = (clientX) => {
     const rect = els.scrubberRail.getBoundingClientRect();
@@ -937,64 +2267,108 @@ function wireRouteScrubber() {
     const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     const mile = pct * TOTAL_MILES;
     app.game?.jumpToMile?.(mile);
+    setTextCached(els.ftMileReadout, 'ftMile', `MI ${mile.toFixed(1)} / ${TOTAL_MILES.toFixed(1)}`);
   };
 
-  els.scrubberRail.addEventListener('pointerdown', (e) => {
+  els.scrubberRail?.addEventListener('pointerdown', (e) => {
     dragging = true;
     try { els.scrubberRail.setPointerCapture(e.pointerId); } catch {}
     scrubFromClientX(e.clientX);
   });
-  els.scrubberRail.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    scrubFromClientX(e.clientX);
+  els.scrubberRail?.addEventListener('pointermove', (e) => {
+    if (dragging) scrubFromClientX(e.clientX);
   });
   const endDrag = () => { dragging = false; };
-  els.scrubberRail.addEventListener('pointerup', endDrag);
-  els.scrubberRail.addEventListener('pointercancel', endDrag);
+  els.scrubberRail?.addEventListener('pointerup', endDrag);
+  els.scrubberRail?.addEventListener('pointercancel', endDrag);
+
+  document.querySelectorAll('[data-jump-mile]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mile = parseFloat(btn.dataset.jumpMile);
+      if (!Number.isFinite(mile)) return;
+      closeOverlays();
+      const keepMode = app.lastState.mode === 'drive' ? 'drive' : 'cruise';
+      exitVenueMode(keepMode);
+      app.game?.jumpToMile?.(mile);
+      const z = getZoneRecord(mile);
+      showLocationBanner(z.kicker, z.title, z.sub);
+    });
+  });
 }
 
 function wireEvents() {
-  // Top HUD controls
-  els.hudBrandPill.addEventListener('click', () => {
-    closeDrawer();
-    exitVenueMode('cruise');
-    app.game?.jumpToMile?.(0);
-    showStatusToast('Studio City Launch · Mi 0.0');
-  });
-
-  els.btnFuelPill.addEventListener('click', () => openDrawer('fuel'));
-
+  // Top-Left GTA-6 Mode Switcher
   els.btnMode.addEventListener('click', () => {
-    closeDrawer();
-    if (app.activeVenueId || app.venueStripOpen || app.lastState.mode === 'orbit') {
+    closeOverlays();
+    if (app.lastState.mode === 'walk') {
+      toggleWalkMode(false);
+      return;
+    }
+    if (app.lastState.hoodOpen || app.lastState.cameraView === 'engine') {
+      toggleHoodInspect(false);
+      return;
+    }
+    if (app.activeVenueId || app.lastState.mode === 'orbit') {
       exitVenueMode('drive');
-      showStatusToast('Manual Drive Mode · WASD / Touch Pedals');
+      return;
+    }
+    if (app.lastState.cameraView === 'cab') {
+      app.game?.setCameraView?.('chase');
+      app.lastState.cameraView = 'chase';
+      syncHudChrome();
       return;
     }
     const next = app.lastState.mode === 'drive' ? 'cruise' : 'drive';
     app.game?.setMode?.(next);
-    showStatusToast(next === 'drive' ? 'Manual Drive Mode Active' : 'Auto-Cruise Enabled');
-    syncBottomChrome();
+    app.lastState.mode = next;
+    if (next === 'drive') {
+      showDrivePrompt();
+    } else {
+      dismissDrivePrompt(true);
+      showStatusToast('Auto-Cruise · Hands-Free Scenic Ride');
+    }
+    syncHudChrome();
+  });
+
+  els.btnCab.addEventListener('click', toggleCabView);
+  els.btnWalk.addEventListener('click', () => toggleWalkMode());
+  els.btnHood.addEventListener('click', () => toggleHoodInspect());
+  els.btnTravel.addEventListener('click', () => openDrawer('travel'));
+
+  // Subtle Utilities
+  els.btnPhone.addEventListener('click', openTripPhone);
+  els.btnPhoneClose.addEventListener('click', closeTripPhone);
+  els.phoneBackdrop.addEventListener('click', closeTripPhone);
+
+  document.querySelectorAll('[data-phone-app]').forEach((btn) => {
+    btn.addEventListener('click', () => openDrawer(btn.dataset.phoneApp));
+  });
+  els.btnPhoneTravel.addEventListener('click', () => openDrawer('travel'));
+  els.btnPhoneRadio.addEventListener('click', () => {
+    closeTripPhone();
+    const st = app.game?.nextRadioStation?.() || app.game?.getRadioState?.();
+    syncRadioTuner(st);
+    showStatusToast(
+      app.radioState.index > 0
+        ? `📻 ${app.radioState.freq} · ${app.radioState.name}`
+        : '📻 Radio OFF · 5.4L V8 Raw',
+      app.radioState.index > 0 ? 'pine' : ''
+    );
   });
 
   els.btnCam.addEventListener('click', () => {
     const cur = app.lastState.cameraView || 'chase';
     const idx = CAMERA_CYCLE.indexOf(cur);
     const next = CAMERA_CYCLE[(idx + 1) % CAMERA_CYCLE.length];
-    app.game?.setCameraView?.(next);
-    setTextCached(els.btnCamLabel, 'camLbl', CAMERA_LABELS[next]);
-    showStatusToast(`Camera: ${CAMERA_LABELS[next]}`);
-  });
-
-  els.btnTouchToggle.addEventListener('click', () => {
-    const currentlyShown = !els.touchPad.hidden;
-    app.touchPadManual = !currentlyShown;
-    if (app.touchPadManual) {
-      closeDrawer();
-      if (app.activeVenueId || app.venueStripOpen) exitVenueMode('drive');
-      else if (app.lastState.mode !== 'drive') app.game?.setMode?.('drive');
+    if (next === 'cab') {
+      enterCabView('windshield');
+    } else {
+      app.game?.setCameraView?.(next);
+      app.lastState.cameraView = next;
+      setTextCached(els.btnCamLabel, 'camLbl', CAMERA_LABELS[next]);
+      syncHudChrome();
+      showStatusToast(`Camera: ${CAMERA_LABELS[next]}`);
     }
-    syncBottomChrome();
   });
 
   els.btnAudio.addEventListener('click', () => {
@@ -1003,6 +2377,17 @@ function wireEvents() {
     els.btnAudio.classList.toggle('is-active', app.audioOn);
     els.btnAudio.setAttribute('aria-pressed', String(app.audioOn));
     showStatusToast(app.audioOn ? '5.4L V8 Audio ON' : 'Audio Muted');
+  });
+
+  els.btnTouchToggle.addEventListener('click', () => {
+    const currentlyShown = !els.touchPad.hidden;
+    app.touchPadManual = !currentlyShown;
+    if (app.touchPadManual) {
+      closeOverlays();
+      if (app.activeVenueId) exitVenueMode('drive');
+      else if (app.lastState.mode !== 'drive' && app.lastState.mode !== 'walk') app.game?.setMode?.('drive');
+    }
+    syncHudChrome();
   });
 
   els.btnHelp?.addEventListener('click', (e) => {
@@ -1019,103 +2404,181 @@ function wireEvents() {
     }
   });
 
-  // Pit-Stop buttons
-  els.btnRefuel.addEventListener('click', triggerRefuel);
-  els.btnPitstopDismiss.addEventListener('click', () => {
-    if (app.activePitStop) {
-      app.dismissedStopId = app.activePitStop.id || app.activePitStop.label || 'stop';
+  // Live Radar click -> Unfold Southwest Paper Road Atlas!
+  els.minimapWrap.addEventListener('click', () => openDrawer('map'));
+  // Fuel Bar click -> Dash Vent Fuel Computer!
+  els.btnFuelPill.addEventListener('click', () => openDrawer('fuel'));
+
+  // Live Ford Stereo Mini-Tuner controls
+  els.btnRadioNext?.addEventListener('click', () => {
+    syncRadioTuner(app.game?.nextRadioStation?.() || app.game?.getRadioState?.());
+  });
+  els.btnRadioPrev?.addEventListener('click', () => {
+    if (app.game?.prevRadioStation) {
+      syncRadioTuner(app.game.prevRadioStation());
+      return;
     }
+    const count = app.radioState.count || 5;
+    const prevIdx = (app.radioState.index - 1 + count) % count;
+    syncRadioTuner(app.game?.setRadioStation?.(prevIdx) || app.game?.getRadioState?.());
+  });
+  els.btnRadioOff?.addEventListener('click', () => {
+    syncRadioTuner(app.game?.setRadioStation?.(0) || { index: 0, playing: false });
+    showStatusToast('📻 Radio OFF · 5.4L V8 Raw');
+  });
+
+  // Contextual Interactions: Pump Stop, Walk Interact, Pit-Stop
+  els.btnPumpStop?.addEventListener('click', () => {
+    app.game?.stopPumping?.();
+    syncPumpHud({ active: false });
+  });
+  els.walkInteractPill?.addEventListener('click', triggerCurrentWalkInteract);
+  els.btnRefuel.addEventListener('click', triggerRefuel);
+  els.btnPitWalk?.addEventListener('click', () => {
+    els.pitstopToast.hidden = true;
+    toggleWalkMode(true);
+  });
+  els.btnPitstopDismiss.addEventListener('click', () => {
+    if (app.activePitStop) app.dismissedStopId = app.activePitStop.id || app.activePitStop.label || 'stop';
     els.pitstopToast.hidden = true;
   });
 
-  // Venue Card & Quick Strip
+  // In-Cab Quick-Glance Strip
+  els.cabStrip.querySelectorAll('.cab-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      const preset = chip.dataset.cabLook;
+      if (!preset) return;
+      dismissDrivePrompt(false);
+
+      if (preset === 'windshield') {
+        app.game?.lookAtCabItem?.('windshield');
+        setActiveCabChip('windshield');
+        return;
+      }
+      if (preset === 'hood_latch') {
+        toggleHoodInspect(true);
+        return;
+      }
+      if (preset === 'radio') {
+        app.game?.lookAtCabItem?.('radio');
+        const nextSt = app.game?.nextRadioStation?.() || app.game?.getRadioState?.();
+        syncRadioTuner(nextSt);
+        setActiveCabChip('radio');
+        showStatusToast(
+          app.radioState.index > 0
+            ? `📻 ${app.radioState.freq} · ${app.radioState.name}`
+            : '📻 Radio OFF · 5.4L V8 Raw',
+          app.radioState.index > 0 ? 'pine' : ''
+        );
+        return;
+      }
+
+      const mapInfo = CAB_LOOK_TO_DRAWER[preset];
+      if (mapInfo && app.activeCabLook === preset) {
+        openDrawer(mapInfo.drawer);
+        return;
+      }
+      app.game?.lookAtCabItem?.(preset);
+      setActiveCabChip(preset);
+      if (mapInfo) showStatusToast(mapInfo.tip, 'amber');
+    });
+  });
+
+  // 5.4L V8 Engine Inspector Card controls
+  els.btnEngineClose.addEventListener('click', () => toggleHoodInspect(false));
+  els.btnEngineCloseHood.addEventListener('click', () => toggleHoodInspect(false));
+  els.btnEngineOilCheck.addEventListener('click', markOilCheckedFromEngine);
+  els.enginePartChips.querySelectorAll('.ep-chip').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      selectEnginePart(btn.dataset.epart);
+      app.game?.inspectEnginePart?.(btn.dataset.epart);
+    });
+  });
+  const startRev = (e) => { e.preventDefault(); app.game?.setTouchInput?.('up', true); };
+  const stopRev = () => { app.game?.setTouchInput?.('up', false); };
+  els.btnEngineRev.addEventListener('pointerdown', startRev);
+  els.btnEngineRev.addEventListener('pointerup', stopRev);
+  els.btnEngineRev.addEventListener('pointercancel', stopRev);
+  els.btnEngineRev.addEventListener('pointerleave', stopRev);
+
+  // Venue Card controls
   els.btnVenueToggle.addEventListener('click', () => {
     const collapsed = els.venueCard.classList.toggle('is-collapsed');
     els.btnVenueToggle.textContent = collapsed ? '▴' : '▾';
   });
-  els.btnVenueClose.addEventListener('click', () => exitVenueMode('cruise'));
-  els.btnBackDrive.addEventListener('click', () => exitVenueMode('cruise'));
+  els.btnVenueClose.addEventListener('click', () => exitVenueMode(app.preVenueMode || 'cruise'));
+  els.btnBackDrive.addEventListener('click', () => exitVenueMode(app.preVenueMode || 'cruise'));
   els.btnVenuePrev.addEventListener('click', () => stepVenue(-1));
   els.btnVenueNext.addEventListener('click', () => stepVenue(1));
 
-  els.venueStrip.querySelectorAll('.vchip').forEach((chip) => {
-    chip.addEventListener('click', () => focusVenueById(chip.dataset.venue));
+  // Clipboard Dash Oil Sync & Sun-Visor Pass Hero
+  els.panePlan.addEventListener('change', () => setTimeout(syncOilChecklistToDash, 20));
+  els.panePlan.addEventListener('click', (e) => {
+    if (e.target?.closest?.('[data-reset-checks]')) setTimeout(syncOilChecklistToDash, 20);
   });
-
-  // Bottom App Dock
-  document.querySelectorAll('.dock-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const dockKey = btn.dataset.dock;
-      if (dockKey === 'drive') {
-        if (app.openDrawer) {
-          closeDrawer();
-          return;
-        }
-        if (app.activeVenueId || app.venueStripOpen || app.lastState.mode === 'orbit') {
-          exitVenueMode('cruise');
-          showStatusToast('Highway View · Auto-Cruise');
-          return;
-        }
-        const next = app.lastState.mode === 'drive' ? 'cruise' : 'drive';
-        app.game?.setMode?.(next);
-        showStatusToast(next === 'drive' ? 'Manual Drive Mode' : 'Auto-Cruise Mode');
-        syncBottomChrome();
-        return;
-      }
-
-      if (dockKey === 'venues') {
-        closeDrawer();
-        if (app.venueStripOpen && app.activeVenueId) {
-          exitVenueMode('cruise');
-          return;
-        }
-        app.venueStripOpen = true;
-        focusVenueById(app.activeVenueId || 'pcc');
-        return;
-      }
-
-      openDrawer(dockKey);
-    });
+  els.btnJumpChecklist?.addEventListener('click', () => {
+    app.planController?.selectDay?.('prep');
+    syncOilChecklistToDash();
   });
+  els.btnVisorDriveGarage?.addEventListener('click', () => driveToVenueById('garage', "Central Station Garage (8'2\")"));
+  els.btnVisorWalkGarage?.addEventListener('click', () => walkToVenueById('garage', "Central Station Garage (8'2\")"));
+  els.btnVisorOpenPoster?.addEventListener('click', () => openDrawer('poster'));
 
-  // Drawer close controls
+  // Drawer & Poster Lightbox
   els.btnDrawerClose.addEventListener('click', closeDrawer);
   els.drawerBackdrop.addEventListener('click', closeDrawer);
+  els.drivePrompt?.addEventListener('click', () => dismissDrivePrompt(false));
 
-  // Poster gallery controls
   document.querySelectorAll('.ptab').forEach((btn) => {
     btn.addEventListener('click', () => selectPosterPlate(Number(btn.dataset.art)));
   });
   els.posterMat.addEventListener('click', () => openLightbox(app.currentPosterSrc));
   els.btnPosterZoom.addEventListener('click', () => openLightbox(app.currentPosterSrc));
   els.lightbox.addEventListener('click', closeLightbox);
-  els.btnLbClose.addEventListener('click', (e) => {
-    e.stopPropagation();
-    closeLightbox();
-  });
+  els.btnLbClose.addEventListener('click', (e) => { e.stopPropagation(); closeLightbox(); });
 
-  // Escape key closes overlays cleanly without conflicting with game-engine driving keys
-  window.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape') return;
-    if (!els.lightbox.hidden) {
-      closeLightbox();
-    } else if (!els.helpPopover.hidden) {
-      els.helpPopover.hidden = true;
-      els.btnHelp?.setAttribute('aria-expanded', 'false');
-    } else if (app.openDrawer) {
-      closeDrawer();
-    } else if (app.activeVenueId || app.venueStripOpen) {
-      exitVenueMode('cruise');
+  // Dismiss in-cab / walk look prompt when dragging canvas
+  let dragStart = null;
+  els.canvas?.addEventListener('pointerdown', (e) => {
+    if (app.lastState.cameraView === 'cab' || app.lastState.mode === 'walk') {
+      dragStart = { x: e.clientX, y: e.clientY };
     }
   });
+  els.canvas?.addEventListener('pointermove', (e) => {
+    if (!dragStart) return;
+    if (Math.hypot(e.clientX - dragStart.x, e.clientY - dragStart.y) > 16) {
+      dragStart = null;
+      dismissDrivePrompt(false);
+    }
+  });
+  els.canvas?.addEventListener('pointerup', () => { dragStart = null; });
+  els.canvas?.addEventListener('pointercancel', () => { dragStart = null; });
 
-  wireTouchDrivingPad();
-  wireRouteScrubber();
-  window.addEventListener('resize', syncBottomChrome);
+  // Keyboard Escape & steering-prompt dismissal
+  window.addEventListener('keydown', (e) => {
+    const tag = (e.target?.tagName || '').toUpperCase();
+    const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+    if (!isTyping && (e.code === 'KeyA' || e.code === 'KeyD' || e.code === 'ArrowLeft' || e.code === 'ArrowRight')) {
+      noteUserSteeringInput();
+    }
+    if (e.key !== 'Escape') return;
+    if (!els.lightbox.hidden) closeLightbox();
+    else if (!els.helpPopover.hidden) {
+      els.helpPopover.hidden = true;
+      els.btnHelp?.setAttribute('aria-expanded', 'false');
+    } else if (app.openDrawer) closeDrawer();
+    else if (app.phoneOpen) closeTripPhone();
+    else if (app.lastState.hoodOpen || app.lastState.cameraView === 'engine') toggleHoodInspect(false);
+    else if (app.activeVenueId) exitVenueMode(app.preVenueMode || 'cruise');
+  });
+
+  wireTouchPad();
+  wireFastTravelScrubber();
+  window.addEventListener('resize', syncHudChrome);
 }
 
 // ============================================================================
-// BOOTSTRAP 3D WORLD & ENGINE
+// BOOTSTRAP 3D OPEN WORLD & GTA-6 HUD
 // ============================================================================
 
 function hideBootScreen() {
@@ -1124,22 +2587,25 @@ function hideBootScreen() {
   els.bootScreen.classList.add('fade-out');
   setTimeout(() => {
     els.bootScreen.hidden = true;
-  }, 480);
+    // Welcome GTA location title card for Studio City Launch!
+    const z = getZoneRecord(app.lastState.mile || 0);
+    app.lastZoneId = z.id;
+    showLocationBanner(z.kicker, z.title, z.sub, 3400);
+  }, 460);
 }
 
 function bootstrap() {
   wireEvents();
 
-  // Reference verified tripData export gracefully
   if (tripData?.STATIONS?.length) {
-    els.bootStatus.textContent = 'Building 406.2-mile Sonoran corridor & F-150…';
+    els.bootStatus.textContent = 'Building 406.2-mile LA → Phoenix world & walk-in gas stations…';
   }
-  els.bootBarFill.style.width = '55%';
+  els.bootBarFill.style.width = '50%';
 
   try {
     const world = createDesertWorld(THREE);
     els.bootBarFill.style.width = '72%';
-    els.bootStatus.textContent = 'Assembling 2009 Ford F-150 & Phoenix 3D venues…';
+    els.bootStatus.textContent = 'Assembling 2009 F-150 5.4L V8, cockpit & Phoenix interiors…';
 
     const truck = createF150Truck(THREE);
     const venues = createVenues(THREE, world.phoenixHubOrigin);
@@ -1151,8 +2617,10 @@ function bootstrap() {
       app.venueList = venues.venues;
     }
 
+    populateFastTravelPane();
+
     els.bootBarFill.style.width = '90%';
-    els.bootStatus.textContent = 'Starting 3D driving engine…';
+    els.bootStatus.textContent = 'Launching Free-Roam Driving & Walk Engine…';
 
     app.game = createDesertGame({
       canvas: els.canvas,
@@ -1163,23 +2631,66 @@ function bootstrap() {
       venues,
       onHudUpdate: handleHudUpdate,
       onPitStop: handlePitStop,
-      onVenueFocus: handleVenueFocus
+      onVenueFocus: handleVenueFocus,
+      onCabHover: handleCabHover,
+      onCabInteract: handleCabInteract,
+      onEnginePartClick: (part) => {
+        if (!part) return;
+        selectEnginePart(part);
+        const title = part.label || part.engineLabel || ENGINE_PART_CATALOG[part.id]?.title;
+        if (title) showStatusToast(`🔧 ${title}`, 'amber');
+      },
+      onEnginePartHover: handleCabHover,
+      onInteractPrompt: handleWalkInteractPrompt,
+      onWalkInteract: (item) => {
+        if (!item) return;
+        if (item.blocked && item.warning) {
+          showStatusToast(`⚠️ ${item.warning}`, 'amber');
+          return;
+        }
+        if (item.lovesAppActive) {
+          showStatusToast("✓ Love's App Activated (-10¢/gal → $2.849 net w/ PayPal 5%!)", 'pine');
+          return;
+        }
+        if (item.pumping) {
+          showStatusToast('⛽ Nozzle connected · Pumping pure Regular 87!', 'pine');
+          return;
+        }
+        const actKey = String(item.action || item.id || '').toLowerCase();
+        if (actKey.includes('scan_garage_qr') || actKey.includes('qr')) {
+          showStatusToast('✅ Central Station 8\'2" QR Pass Verified — Gate Lifting!', 'pine');
+          return;
+        }
+        if (item.label || item.prompt) {
+          showStatusToast(item.label || item.prompt, 'pine');
+        }
+      },
+      onPumpUpdate: syncPumpHud,
+      onLocationChange: (loc) => {
+        if (loc && loc.title) showLocationBanner(loc.kicker, loc.title, loc.sub);
+      }
     });
 
     const initialState = app.game?.getState?.();
     if (initialState) handleHudUpdate(initialState);
-    syncBottomChrome();
+    syncOilChecklistToDash();
+    syncRadioTuner(app.game?.getRadioState?.());
+    syncHudChrome();
+
+    // Start live rotating GTA-6 Mini-Map Radar loop
+    app.minimapRaf = requestAnimationFrame(drawMiniMapFrame);
 
     requestAnimationFrame(() => {
       requestAnimationFrame(hideBootScreen);
     });
   } catch (err) {
     console.error('3D initialization error:', err);
+    populateFastTravelPane();
     els.bootScreen.hidden = true;
     els.webglFallback.hidden = false;
     els.webglFallbackMsg.textContent =
-      'WebGL could not initialize on this browser. All Live Fuel charts, 2D Topo Map, Itinerary, Stay & Park, and Poster drawers are ready below.';
-    syncBottomChrome();
+      'WebGL could not initialize on this browser. Use Trip Phone or Fast Travel at the top-left to access the Road Atlas, Plan, Fuel Studio, Stay & Park, and Poster.';
+    syncHudChrome();
   }
 }
 

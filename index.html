@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="robots" content="noindex, nofollow" />
-  <meta name="theme-color" content="#141210" />
+  <meta name="theme-color" content="#12100E" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>The Desert Run — 3D LA to Phoenix · Dec 16–21, 2026</title>
@@ -28,10 +28,10 @@
   </script>
 </head>
 <body>
-  <!-- Full-Viewport 3D Three.js Stage -->
+  <!-- Full-Viewport 3D Three.js Open-World Stage -->
   <canvas id="scene3d" aria-label="Interactive 3D LA to Phoenix Desert Road Trip"></canvas>
 
-  <!-- Subtle readability vignettes (never block pointer interaction) -->
+  <!-- Subtle cinematic edge vignettes (never block pointer interaction) -->
   <div class="vignette-top" aria-hidden="true"></div>
   <div class="vignette-bottom" aria-hidden="true"></div>
 
@@ -40,74 +40,61 @@
     <div class="boot-card">
       <div class="boot-eyebrow">DEC 16–21, 2026 · 2009 FORD F-150 4×4</div>
       <h1 class="boot-title">THE DESERT RUN</h1>
-      <div class="boot-sub">Studio City, LA → Scenic US-60 → Phoenix Venues</div>
+      <div class="boot-sub">Studio City, LA → Scenic US-60 → Phoenix Open World</div>
       <div class="boot-bar"><div class="boot-bar-fill" id="boot-bar-fill"></div></div>
-      <div class="boot-status" id="boot-status">Initializing Sonoran 3D highway…</div>
+      <div class="boot-status" id="boot-status">Initializing Studio City, gas stations &amp; 5.4L V8…</div>
     </div>
   </div>
 
-  <!-- WebGL Fallback Banner (only visible if WebGL fails to initialize) -->
+  <!-- WebGL Fallback Banner -->
   <div id="webgl-fallback" class="webgl-fallback" hidden>
     <div class="webgl-fallback-card">
       <div class="boot-eyebrow">3D VIEWPORT UNAVAILABLE</div>
-      <h2>Interactive Trip Tools Ready</h2>
-      <p id="webgl-fallback-msg">WebGL could not start on this device. Open Live Fuel, 2D Map, Plan, Stay &amp; Park, or Poster from the bottom dock.</p>
+      <h2>Interactive Trip Artifacts Ready</h2>
+      <p id="webgl-fallback-msg">WebGL could not start on this device. Open Trip Phone or Fast Travel at the top-left to access the Road Atlas, Plan, Fuel Studio, Stay &amp; Park, and Poster.</p>
     </div>
   </div>
 
-  <!-- FLOATING TOP TELEMETRY HUD -->
-  <header class="hud-top" id="hud-top">
-    <div class="hud-brand-pill" id="hud-brand-pill" title="Jump to Studio City or inspect route">
-      <div class="brand-line">
-        <span class="brand-dot" aria-hidden="true"></span>
-        <span class="brand-name">THE DESERT RUN</span>
-        <span class="brand-sep" aria-hidden="true">·</span>
-        <span class="brand-route">LA → PHX</span>
-      </div>
-      <div class="milestone-line">
-        <span id="hud-mile" class="mono-num">MI 0.0 / 406.2</span>
-        <span class="sep-dot" aria-hidden="true">·</span>
-        <span id="hud-zone" class="zone-name">Studio City</span>
-        <span class="sep-dot hide-xs" aria-hidden="true">·</span>
-        <span id="hud-clock" class="mono-num hide-xs">6:30 AM PT</span>
-      </div>
-    </div>
+  <!-- ======================================================================
+       TOP-LEFT: GTA-6 COMPACT MODE SWITCHER + UTILITY & LIVE RADIO PILL
+       ====================================================================== -->
+  <header class="hud-tl" id="hud-tl">
+    <nav class="mode-dock" aria-label="Game Mode Switcher">
+      <button type="button" class="mode-btn active" id="btn-mode" title="Free Drive (WASD/Arrows/Touch) ↔ Auto-Cruise">
+        <span class="mode-dot" id="mode-dot" aria-hidden="true"></span>
+        <span class="mode-ic" aria-hidden="true">🚗</span>
+        <span id="btn-mode-label">Auto-Cruise</span>
+      </button>
 
-    <div class="hud-right-group">
-      <!-- Live Speed & Fuel Telemetry -->
-      <div class="hud-telemetry">
-        <div class="tel-pill tel-speed" title="Current road speed">
-          <span id="hud-speed" class="tel-val mono-num">65</span>
-          <span class="tel-unit">MPH</span>
-        </div>
+      <button type="button" class="mode-btn mode-cab" id="btn-cab" title="Sit inside 2009 F-150 3D Cockpit — look around, tune radio, grab map &amp; plan">
+        <span class="mode-ic" aria-hidden="true">🪟</span>
+        <span id="btn-cab-label">In-Cab</span>
+      </button>
 
-        <button type="button" class="tel-pill tel-fuel" id="btn-fuel-pill" title="Open Live Fuel Studio">
-          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M3 22V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17" />
-            <path d="M15 10h2a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 4" />
-            <path d="M6 10h6" />
-          </svg>
-          <div class="fuel-meter-wrap">
-            <div class="fuel-bar-track">
-              <div id="hud-fuel-fill" class="fuel-bar-fill fuel-low" style="width: 14%"></div>
-            </div>
-            <div id="hud-fuel-text" class="fuel-readout mono-num">2.5 / 36.0 gal</div>
-          </div>
+      <button type="button" class="mode-btn mode-walk" id="btn-walk" title="Step out &amp; walk inside every gas station &amp; Phoenix building (F)">
+        <span class="mode-ic" aria-hidden="true">🚶</span>
+        <span id="btn-walk-label">Walk</span>
+      </button>
+
+      <button type="button" class="mode-btn mode-hood" id="btn-hood" title="Pop F-150 hood &amp; inspect animated 5.4L Triton V8 engine bay">
+        <span class="mode-ic" aria-hidden="true">🔧</span>
+        <span id="btn-hood-label">5.4L V8</span>
+      </button>
+
+      <button type="button" class="mode-btn mode-travel" id="btn-travel" title="Fast Travel to any Gas Station, Scenic Stop, or Phoenix Building">
+        <span class="mode-ic" aria-hidden="true">📍</span>
+        <span id="btn-travel-label">Fast Travel</span>
+      </button>
+    </nav>
+
+    <div class="hud-tl-sub">
+      <div class="util-strip">
+        <button type="button" class="util-pill util-phone" id="btn-phone" title="Open Trip Phone (Road Atlas, Clipboard, Fuel, Glovebox, Visor Pass, Poster)">
+          <span aria-hidden="true">📱</span>
+          <span>Trip Phone</span>
         </button>
 
-        <div class="tel-pill tel-clock show-lg" title="Simulated desert run local time">
-          <span id="hud-clock-lg" class="mono-num">6:30 AM PT</span>
-        </div>
-      </div>
-
-      <!-- Compact Live Controls -->
-      <div class="hud-controls">
-        <button type="button" class="ctrl-pill" id="btn-mode" title="Switch between Auto-Cruise and Manual Driving">
-          <span class="mode-dot" id="mode-dot" aria-hidden="true"></span>
-          <span id="btn-mode-label">Auto-Cruise</span>
-        </button>
-
-        <button type="button" class="ctrl-pill" id="btn-cam" title="Cycle camera angle (C)">
+        <button type="button" class="util-pill" id="btn-cam" title="Cycle camera angle (C)">
           <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M23 7l-7 5 7 5V7z" />
             <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
@@ -115,17 +102,7 @@
           <span id="btn-cam-label">Chase</span>
         </button>
 
-        <button type="button" class="ctrl-pill ctrl-icon-only" id="btn-touch-toggle" title="Toggle on-screen steering &amp; pedals" aria-label="Toggle touch driving controls" aria-pressed="false">
-          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" />
-            <circle cx="12" cy="12" r="2" />
-            <path d="M12 14v7" />
-            <path d="M10.2 11L3.5 9" />
-            <path d="M13.8 11l6.7-2" />
-          </svg>
-        </button>
-
-        <button type="button" class="ctrl-pill ctrl-icon-only" id="btn-audio" title="Toggle procedural V8 engine &amp; desert wind audio" aria-label="Toggle engine sound" aria-pressed="false">
+        <button type="button" class="util-pill util-icon" id="btn-audio" title="Toggle 5.4L V8 engine &amp; desert audio (M)" aria-label="Toggle engine sound" aria-pressed="false">
           <svg class="ic ic-muted" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
             <line x1="23" y1="9" x2="17" y2="15" />
@@ -138,9 +115,35 @@
           </svg>
         </button>
 
-        <button type="button" class="ctrl-pill ctrl-icon-only hide-touch" id="btn-help" title="Driving controls &amp; shortcuts" aria-label="Keyboard shortcuts" aria-expanded="false">
+        <button type="button" class="util-pill util-icon" id="btn-touch-toggle" title="Toggle on-screen touch controls" aria-label="Toggle touch controls" aria-pressed="false">
+          <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="2" />
+            <path d="M12 14v7" />
+            <path d="M10.2 11L3.5 9" />
+            <path d="M13.8 11l6.7-2" />
+          </svg>
+        </button>
+
+        <button type="button" class="util-pill util-icon hide-touch" id="btn-help" title="Controls &amp; keyboard shortcuts" aria-label="Keyboard shortcuts" aria-expanded="false">
           <span class="mono-num" style="font-weight:700;font-size:12px;">?</span>
         </button>
+      </div>
+
+      <!-- Compact Live Ford Stereo Mini-Tuner (visible only when radio is active) -->
+      <div id="radio-tuner" class="radio-tuner" role="region" aria-label="2009 Ford F-150 Radio Tuner" hidden>
+        <div class="radio-eq" id="radio-eq" aria-hidden="true">
+          <span></span><span></span><span></span><span></span>
+        </div>
+        <div class="radio-lcd">
+          <div id="radio-freq" class="radio-freq mono-num">95.5 FM</div>
+          <div id="radio-name" class="radio-name">DEAD DESERT JAM</div>
+        </div>
+        <div class="radio-btns">
+          <button type="button" class="radio-btn" id="btn-radio-prev" title="Previous FM station" aria-label="Previous station">‹</button>
+          <button type="button" class="radio-btn" id="btn-radio-next" title="Next FM station" aria-label="Next station">›</button>
+          <button type="button" class="radio-btn radio-btn-off" id="btn-radio-off" title="Turn radio off (5.4L V8 Raw)" aria-label="Turn radio off">✕</button>
+        </div>
       </div>
     </div>
   </header>
@@ -149,21 +152,127 @@
   <div id="help-popover" class="help-popover" hidden>
     <div class="help-title">Controls &amp; Shortcuts</div>
     <div class="help-grid">
-      <span><kbd>W</kbd><kbd>S</kbd> / <kbd>↑</kbd><kbd>↓</kbd></span><span>Throttle &amp; Brake</span>
-      <span><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd></span><span>Steer Highway Lanes</span>
-      <span><kbd>Space</kbd></span><span>Hard Brake</span>
-      <span><kbd>C</kbd></span><span>Cycle Camera View</span>
-      <span><kbd>E</kbd></span><span>Refuel at Active Pit Stop</span>
-      <span><kbd>M</kbd></span><span>Toggle V8 Engine Sound</span>
-      <span><kbd>1</kbd>–<kbd>7</kbd></span><span>Fast-Travel Route Stops</span>
-      <span><kbd>Drag</kbd></span><span>360° Orbit in Venue View</span>
+      <span><kbd>W</kbd><kbd>S</kbd> / <kbd>↑</kbd><kbd>↓</kbd></span><span>Gas · Brake · Reverse / Walk</span>
+      <span><kbd>A</kbd><kbd>D</kbd> / <kbd>←</kbd><kbd>→</kbd></span><span>Free-Roam Steer / Strafe</span>
+      <span><kbd>Shift</kbd> / <kbd>Space</kbd></span><span>Sprint (Walk) / Hard Brake</span>
+      <span><kbd>F</kbd></span><span>Step Out / Enter F-150</span>
+      <span><kbd>E</kbd></span><span>Pump Gas · Doors · Interact</span>
+      <span><kbd>C</kbd></span><span>Cycle Camera (incl. In-Cab)</span>
+      <span><kbd>Drag</kbd></span><span>360° Look (Cab / Walk / Orbit)</span>
+      <span><kbd>M</kbd></span><span>Toggle 5.4L V8 Audio</span>
+      <span><kbd>1</kbd>–<kbd>7</kbd></span><span>Quick Route Jumps</span>
+      <span><kbd>R</kbd></span><span>Center Windshield View</span>
     </div>
+  </div>
+
+  <!-- ======================================================================
+       TOP-CENTER: GTA-STYLE LOCATION TITLE CARD + AUTO-FADING HINTS
+       ====================================================================== -->
+  <div id="location-banner" class="location-banner" role="status" aria-live="polite" hidden>
+    <div class="loc-kicker mono-num" id="loc-kicker">LOS ANGELES COUNTY · CA</div>
+    <div class="loc-title" id="loc-title">STUDIO CITY — VENTURA BLVD</div>
+    <div class="loc-rule" aria-hidden="true"></div>
+    <div class="loc-sub mono-num" id="loc-sub">2009 F-150 4×4 · US-101 / SR-134 East Launch</div>
   </div>
 
   <!-- Brief Non-Intrusive Status Flash Toast -->
   <div id="status-toast" class="status-toast" role="status" aria-live="polite" hidden></div>
 
-  <!-- Contextual Pit-Stop Floating Toast -->
+  <!-- Clean 1-Line Free Drive / In-Cab / Walk Prompt (auto-fades once interacting) -->
+  <div id="drive-prompt" class="drive-prompt" role="status" aria-live="polite" hidden>
+    <span class="drive-prompt-dot" aria-hidden="true"></span>
+    <span id="drive-prompt-text">WASD / Arrows to steer &amp; reverse · Pull into any gas station or Phoenix street · F: Step Out</span>
+  </div>
+
+  <!-- 3D In-Cab / Under-Hood Hover Reticle & Action Tooltip Pill -->
+  <div id="cab-hover-pill" class="cab-hover-pill" aria-hidden="true" hidden>
+    <span class="cab-hover-dot"></span>
+    <span id="cab-hover-label">Click to Interact</span>
+  </div>
+
+  <!-- ======================================================================
+       BOTTOM-LEFT: GTA-6 LIVE MINI-MAP RADAR (Click to Unfold Road Atlas!)
+       ====================================================================== -->
+  <button type="button" id="minimap-wrap" class="minimap-wrap" title="Click to unfold Southwest Paper Road Atlas (2D Esri Topo Map)" aria-label="Live GTA Mini-Map Radar — click to open 2D Road Atlas">
+    <div class="minimap-top-badge">
+      <span id="hud-compass-dir" class="mm-dir mono-num">E</span>
+      <span class="mm-sep" aria-hidden="true">·</span>
+      <span id="hud-compass-deg" class="mm-deg mono-num">090°</span>
+    </div>
+    <canvas id="minimap-canvas" width="280" height="280"></canvas>
+    <div class="minimap-foot">
+      <span id="minimap-zone" class="mm-zone">Studio City</span>
+      <span class="mm-atlas-tag mono-num">ATLAS ↗</span>
+    </div>
+  </button>
+
+  <!-- ======================================================================
+       BOTTOM-RIGHT: CRISP GTA TELEMETRY CLUSTER (Speed · Gear · Fuel · Road)
+       ====================================================================== -->
+  <section class="hud-br" id="hud-br" aria-label="Vehicle Telemetry">
+    <div class="br-top-row">
+      <div class="br-speed-block" id="tel-speed-pill">
+        <span id="hud-speed" class="br-speed-val mono-num">65</span>
+        <div class="br-speed-meta">
+          <span id="hud-speed-unit" class="br-speed-unit mono-num">MPH</span>
+          <div class="br-gears mono-num" id="hud-gears" aria-label="Transmission gear">
+            <span data-gear="P">P</span>
+            <span data-gear="R">R</span>
+            <span data-gear="N">N</span>
+            <span data-gear="D" class="active">D</span>
+          </div>
+        </div>
+      </div>
+
+      <button type="button" class="br-fuel-block" id="btn-fuel-pill" title="Open Dash Vent Fuel Computer &amp; GasBuddy Calculator">
+        <div class="br-fuel-head">
+          <span class="br-fuel-lbl mono-num">⛽ FUEL</span>
+          <span id="hud-fuel-text" class="br-fuel-val mono-num">2.5 / 36.0g</span>
+        </div>
+        <div class="fuel-bar-track">
+          <div id="hud-fuel-fill" class="fuel-bar-fill fuel-low" style="width: 7%"></div>
+        </div>
+      </button>
+    </div>
+
+    <div class="br-road-row">
+      <span id="hud-zone" class="br-road-name">Studio City · Ventura Blvd</span>
+      <span class="br-sep" aria-hidden="true">·</span>
+      <span id="hud-mile" class="br-mile mono-num">MI 0.0 / 406.2</span>
+      <span class="br-sep hide-xs" aria-hidden="true">·</span>
+      <span id="hud-clock" class="br-clock mono-num hide-xs">6:30 AM PT</span>
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       BOTTOM-CENTER CONTEXTUAL INTERACTION LAYER (ZERO PERSISTENT CLUTTER!)
+       ====================================================================== -->
+
+  <!-- Live 3D Gas Pump Digital Ticker (visible only while actively pumping) -->
+  <div id="pump-hud" class="pump-hud" role="status" aria-live="polite" hidden>
+    <div class="pump-lcd-col">
+      <span class="pump-lbl mono-num">SALE</span>
+      <span id="pump-dollars" class="pump-num mono-num">$0.00</span>
+    </div>
+    <div class="pump-lcd-col">
+      <span class="pump-lbl mono-num">GALLONS</span>
+      <span id="pump-gallons" class="pump-num mono-num">0.000</span>
+    </div>
+    <div class="pump-lcd-col">
+      <span class="pump-lbl mono-num">REG 87</span>
+      <span id="pump-unit-price" class="pump-num mono-num">$3.099</span>
+    </div>
+    <button type="button" class="pump-stop-btn" id="btn-pump-stop">Stop Pump</button>
+  </div>
+
+  <!-- Contextual On-Foot / In-World Interaction Prompt ([E] / Tap) -->
+  <button type="button" id="walk-interact-pill" class="walk-interact-pill" hidden>
+    <kbd class="walk-key" id="walk-interact-key">E</kbd>
+    <span id="walk-interact-text">Pump Regular 87 · $3.099</span>
+    <span class="walk-tap-hint">Tap</span>
+  </button>
+
+  <!-- Contextual Pit-Stop Floating Toast (when driving under/near a gas canopy) -->
   <div id="pitstop-toast" class="pitstop-toast" role="dialog" aria-label="Fuel pit stop" hidden>
     <div class="pitstop-left">
       <div class="pitstop-kicker">
@@ -175,28 +284,43 @@
     </div>
     <div class="pitstop-actions">
       <button type="button" class="btn-refuel" id="btn-refuel">
-        <svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M3 22V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17" />
-          <path d="M15 10h2a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 4" />
-        </svg>
-        <span id="btn-refuel-label">Fill 32.0 gal</span>
+        <span id="btn-refuel-label">⛽ Fill 32.0 gal</span>
       </button>
+      <button type="button" class="btn-pit-walk" id="btn-pit-walk" title="Step out and walk up to the pump &amp; inside store">🚶 Step Out</button>
       <button type="button" class="pitstop-dismiss" id="btn-pitstop-dismiss" aria-label="Dismiss pit stop prompt">✕</button>
     </div>
   </div>
 
-  <!-- Contextual 3D Venue / F-150 Inspection Floating Card -->
+  <!-- Minimal In-Cab Quick-Glance Strip (shown ONLY when sitting inside the 3D F-150 cockpit) -->
+  <div id="cab-strip" class="cab-strip" role="toolbar" aria-label="In-Cab Quick Glance" hidden>
+    <button type="button" class="cab-chip active" data-cab-look="windshield"><span aria-hidden="true">🪟</span><span>Road</span></button>
+    <button type="button" class="cab-chip" data-cab-look="radio"><span aria-hidden="true">📻</span><span>Radio</span></button>
+    <button type="button" class="cab-chip" data-cab-look="map"><span aria-hidden="true">🗺️</span><span>Atlas</span></button>
+    <button type="button" class="cab-chip" data-cab-look="plan"><span aria-hidden="true">📋</span><span>Clipboard</span></button>
+    <button type="button" class="cab-chip" data-cab-look="fuel_phone"><span aria-hidden="true">📱</span><span>Fuel</span></button>
+    <button type="button" class="cab-chip" data-cab-look="visor_pass"><span aria-hidden="true">🅿️</span><span>Visor</span></button>
+    <button type="button" class="cab-chip" data-cab-look="glovebox"><span aria-hidden="true">🏨</span><span>Glovebox</span></button>
+    <button type="button" class="cab-chip" data-cab-look="hood_latch"><span aria-hidden="true">🔧</span><span>Pop Hood</span></button>
+  </div>
+
+  <!-- Contextual 3D Venue / F-150 Orbit Inspection Card -->
   <section id="venue-card" class="venue-card" aria-label="3D Venue details" hidden>
     <div class="venue-card-head">
       <span id="venue-badge" class="venue-badge">MAIN VENUE</span>
       <div class="venue-card-head-btns">
         <button type="button" class="vc-mini-btn" id="btn-venue-toggle" title="Minimize / Expand card" aria-label="Minimize card">▾</button>
-        <button type="button" class="vc-mini-btn" id="btn-venue-close" title="Back to driving" aria-label="Return to driving">✕</button>
+        <button type="button" class="vc-mini-btn" id="btn-venue-close" title="Return to world" aria-label="Close card">✕</button>
       </div>
     </div>
     <div class="venue-card-body" id="venue-card-body">
       <h2 id="venue-name" class="venue-name">Phoenix Convention Center North</h2>
       <div id="venue-subtitle" class="venue-subtitle mono-num">AmericaFest 2026 · Dec 17–20</div>
+      <div id="venue-bearing" class="venue-bearing" hidden>
+        <svg class="ic bearing-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polygon points="3 11 22 2 13 21 11 13 3 11" />
+        </svg>
+        <span id="venue-bearing-text"></span>
+      </div>
       <p id="venue-desc" class="venue-desc">100 N 3rd St · Clear bags ≤12"×6"×12" ONLY.</p>
       <div id="venue-actions" class="venue-actions"></div>
       <div class="venue-nav-row">
@@ -205,171 +329,237 @@
           <span id="venue-counter" class="venue-counter mono-num">1 / 7</span>
           <button type="button" class="vnav-btn" id="btn-venue-next">Next →</button>
         </div>
-        <button type="button" class="vnav-btn vnav-drive" id="btn-back-drive">Back to Driving</button>
+        <button type="button" class="vnav-btn vnav-drive" id="btn-back-drive">Back to World</button>
       </div>
     </div>
   </section>
 
-  <!-- Mobile & Tablet Touch Driving Pad -->
+  <!-- 5.4L Triton V8 Under-Hood Engine Bay Inspector Card -->
+  <section id="engine-card" class="engine-card" aria-label="2009 Ford F-150 5.4L Triton V8 Engine Inspector" hidden>
+    <div class="engine-card-head">
+      <div class="engine-head-badges">
+        <span class="engine-badge">5.4L TRITON V8 · 3V</span>
+        <span id="engine-rpm" class="engine-rpm mono-num">680 RPM</span>
+      </div>
+      <button type="button" class="vc-mini-btn" id="btn-engine-close" title="Close hood" aria-label="Close F-150 hood">✕</button>
+    </div>
+    <h2 id="engine-part-title" class="engine-part-title">5.4L Triton V8 3-Valve Engine</h2>
+    <p id="engine-part-info" class="engine-part-info">310 hp · 365 lb-ft · 13–14 MPG hwy · Click any glowing component under the hood (Oil Dipstick, Fuse #27 TSB, Intake, Battery, Coolant) to inspect.</p>
+    <div class="engine-part-chips" id="engine-part-chips">
+      <button type="button" class="ep-chip active" data-epart="triton_v8">V8 Block</button>
+      <button type="button" class="ep-chip" data-epart="oil_dipstick">Oil 5W-20</button>
+      <button type="button" class="ep-chip" data-epart="fuse_27">Fuse #27</button>
+      <button type="button" class="ep-chip" data-epart="intake">Intake</button>
+      <button type="button" class="ep-chip" data-epart="battery">Battery</button>
+      <button type="button" class="ep-chip" data-epart="coolant">Coolant</button>
+    </div>
+    <div class="engine-card-actions">
+      <button type="button" class="vact-link is-primary" id="btn-engine-rev">⚡ Hold to Rev V8</button>
+      <button type="button" class="vact-link is-drive-here" id="btn-engine-oil-check" hidden>✓ Mark Oil Checked</button>
+      <button type="button" class="vact-link" id="btn-engine-close-hood">Close Hood</button>
+    </div>
+  </section>
+
+  <!-- Mobile & Tablet Touch Driving / Walking Pad -->
   <div id="touch-pad" class="touch-pad" hidden>
     <div class="touch-cluster touch-left">
-      <button type="button" class="touch-btn touch-steer" data-key="left" aria-label="Steer left">
+      <button type="button" class="touch-btn touch-steer" data-key="left" aria-label="Steer or move left">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6" /></svg>
       </button>
-      <button type="button" class="touch-btn touch-steer" data-key="right" aria-label="Steer right">
+      <button type="button" class="touch-btn touch-steer" data-key="right" aria-label="Steer or move right">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6" /></svg>
       </button>
     </div>
     <div class="touch-cluster touch-right">
-      <button type="button" class="touch-btn touch-brake" data-key="down" aria-label="Brake">
-        <span class="touch-lbl">BRAKE</span>
+      <button type="button" class="touch-btn touch-brake" data-key="down" aria-label="Brake or Reverse">
+        <span class="touch-lbl" id="touch-brake-lbl">BRAKE</span>
+        <span class="touch-sub" id="touch-brake-sub">HOLD REV</span>
       </button>
-      <button type="button" class="touch-btn touch-gas" data-key="up" aria-label="Accelerate">
-        <span class="touch-lbl">GAS</span>
+      <button type="button" class="touch-btn touch-gas" data-key="up" aria-label="Accelerate or Move Forward">
+        <span class="touch-lbl" id="touch-gas-lbl">GAS</span>
       </button>
     </div>
   </div>
 
-  <!-- BOTTOM HUD STACK: Venue Quick Strip + Route Scrubber + App Dock -->
-  <div class="hud-bottom-stack" id="hud-bottom-stack">
-    <!-- 3D Venue Quick-Picker Strip -->
-    <div id="venue-strip" class="venue-strip" role="tablist" aria-label="3D Phoenix Venues and F-150" hidden>
-      <button type="button" class="vchip" data-venue="truck"><span class="vchip-dot terra"></span>Your F-150</button>
-      <button type="button" class="vchip" data-venue="pcc"><span class="vchip-dot amber"></span>PCC AmericaFest</button>
-      <button type="button" class="vchip" data-venue="garage"><span class="vchip-dot pine"></span>Central Stn 8'2"</button>
-      <button type="button" class="vchip" data-venue="sonesta"><span class="vchip-dot terra"></span>Sonesta #1</button>
-      <button type="button" class="vchip" data-venue="hie"><span class="vchip-dot sand"></span>HIE Airport #2</button>
-      <button type="button" class="vchip" data-venue="rally"><span class="vchip-dot crimson"></span>Fuentes Rally III</button>
-      <button type="button" class="vchip" data-venue="nightlife"><span class="vchip-dot amber"></span>Nightlife</button>
+  <!-- ======================================================================
+       GTA-STYLE IN-GAME TRIP PHONE LAUNCHER (Sleek Smartphone Overlay)
+       ====================================================================== -->
+  <div id="phone-backdrop" class="phone-backdrop" hidden></div>
+  <aside id="trip-phone" class="trip-phone" role="dialog" aria-modal="true" aria-label="In-Cab Trip Phone" hidden>
+    <div class="phone-bezel-top">
+      <span class="phone-time mono-num" id="phone-clock">6:30 AM</span>
+      <div class="phone-island-pill" aria-hidden="true"><span></span></div>
+      <span class="phone-sig mono-num">5G · 98%</span>
     </div>
 
-    <!-- Interactive Route Scrubber / Fast-Travel Mini-Bar -->
-    <div id="route-scrubber" class="route-scrubber" aria-label="Route fast travel">
-      <div class="scrubber-rail" id="scrubber-rail" role="slider" aria-label="Highway milepost" aria-valuemin="0" aria-valuemax="406.2" aria-valuenow="0" tabindex="0">
-        <div class="scrubber-track">
-          <div class="scrubber-fill" id="scrubber-fill" style="width: 0%"></div>
-          <div class="scrubber-thumb" id="scrubber-thumb" style="left: 0%"></div>
-        </div>
+    <div class="phone-header">
+      <div>
+        <div class="phone-kicker mono-num">2009 F-150 DASH MOUNT</div>
+        <h2 class="phone-title">Desert Run OS</h2>
       </div>
-      <div class="scrubber-stops" id="scrubber-stops">
-        <button type="button" class="sstop active" data-mile="0">
-          <span class="sstop-name">Studio City</span>
-          <span class="sstop-meta mono-num">0 mi</span>
-        </button>
-        <button type="button" class="sstop" data-mile="7.5">
-          <span class="sstop-name">Burbank</span>
-          <span class="sstop-meta mono-num">$4.839</span>
-        </button>
-        <button type="button" class="sstop" data-mile="128.8">
-          <span class="sstop-name">Palm Desert</span>
-          <span class="sstop-meta mono-num">$4.159</span>
-        </button>
-        <button type="button" class="sstop sstop-crown" data-mile="257.2">
-          <span class="sstop-name">★ Quartzsite</span>
-          <span class="sstop-meta mono-num">$3.099</span>
-        </button>
-        <button type="button" class="sstop" data-mile="349.8">
-          <span class="sstop-name">Wickenburg</span>
-          <span class="sstop-meta mono-num">US-60</span>
-        </button>
-        <button type="button" class="sstop" data-mile="406.2" data-phoenix="1">
-          <span class="sstop-name">Phoenix</span>
-          <span class="sstop-meta mono-num">Venues</span>
-        </button>
-      </div>
+      <button type="button" class="phone-close" id="btn-phone-close" aria-label="Put away phone">✕</button>
     </div>
 
-    <!-- Sleek One-Handed Bottom App Dock -->
-    <nav class="app-dock" aria-label="App Navigation">
-      <button type="button" class="dock-btn active" data-dock="drive" id="dock-drive">
-        <svg class="dock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M5 17H3v-5l2.5-5h11L19 12h2v5h-2" />
-          <circle cx="7.5" cy="17.5" r="2.5" />
-          <circle cx="16.5" cy="17.5" r="2.5" />
-          <path d="M10 17h4" />
-        </svg>
-        <span class="dock-lbl" id="dock-drive-lbl">Drive</span>
+    <div class="phone-app-grid">
+      <button type="button" class="phone-app" data-phone-app="map">
+        <span class="papp-ic papp-atlas">🗺️</span>
+        <span class="papp-lbl">Road Atlas</span>
+        <span class="papp-sub">2D Esri Topo</span>
       </button>
-
-      <button type="button" class="dock-btn" data-dock="venues" id="dock-venues">
-        <svg class="dock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M3 21h18" />
-          <path d="M5 21V7l7-4 7 4v14" />
-          <path d="M9 21v-6h6v6" />
-          <path d="M9 10h.01M15 10h.01" />
-        </svg>
-        <span class="dock-lbl"><span class="lbl-full">3D Venues</span><span class="lbl-short">Venues</span></span>
+      <button type="button" class="phone-app" data-phone-app="plan">
+        <span class="papp-ic papp-plan">📋</span>
+        <span class="papp-lbl">Clipboard</span>
+        <span class="papp-sub">Wed–Mon &amp; Oil</span>
       </button>
-
-      <button type="button" class="dock-btn" data-dock="fuel" id="dock-fuel">
-        <svg class="dock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M3 22V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v17" />
-          <path d="M15 10h2a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0 2-2V9.83a2 2 0 0 0-.59-1.42L18 4" />
-          <path d="M6 10h6" />
-        </svg>
-        <span class="dock-lbl"><span class="lbl-full">Live Fuel</span><span class="lbl-short">Fuel</span></span>
+      <button type="button" class="phone-app" data-phone-app="fuel">
+        <span class="papp-ic papp-fuel">⛽</span>
+        <span class="papp-lbl">Fuel Studio</span>
+        <span class="papp-sub">Love's $2.849*</span>
       </button>
-
-      <button type="button" class="dock-btn" data-dock="map" id="dock-map">
-        <svg class="dock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6" />
-          <line x1="8" y1="2" x2="8" y2="18" />
-          <line x1="16" y1="6" x2="16" y2="22" />
-        </svg>
-        <span class="dock-lbl"><span class="lbl-full">2D Map</span><span class="lbl-short">Map</span></span>
+      <button type="button" class="phone-app" data-phone-app="stay">
+        <span class="papp-ic papp-stay">🏨</span>
+        <span class="papp-lbl">Glovebox</span>
+        <span class="papp-sub">Hotels &amp; Rally</span>
       </button>
-
-      <button type="button" class="dock-btn" data-dock="plan" id="dock-plan">
-        <svg class="dock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="4" width="18" height="18" rx="2" ry="2" />
-          <line x1="16" y1="2" x2="16" y2="6" />
-          <line x1="8" y1="2" x2="8" y2="6" />
-          <line x1="3" y1="10" x2="21" y2="10" />
-        </svg>
-        <span class="dock-lbl">Plan</span>
+      <button type="button" class="phone-app" data-phone-app="visor">
+        <span class="papp-ic papp-visor">🅿️</span>
+        <span class="papp-lbl">Visor Pass</span>
+        <span class="papp-sub">8'2" QR Booked</span>
       </button>
-
-      <button type="button" class="dock-btn" data-dock="stay" id="dock-stay">
-        <svg class="dock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M3 7v11" />
-          <path d="M3 14h18v4" />
-          <path d="M7 14v-3a2 2 0 0 1 2-2h9a3 3 0 0 1 3 3v2" />
-          <circle cx="7" cy="10" r="1.5" />
-        </svg>
-        <span class="dock-lbl"><span class="lbl-full">Stay &amp; Park</span><span class="lbl-short">Stay</span></span>
+      <button type="button" class="phone-app" data-phone-app="poster">
+        <span class="papp-ic papp-poster">🖼️</span>
+        <span class="papp-lbl">WPA Prints</span>
+        <span class="papp-sub">Poster &amp; Plates</span>
       </button>
+    </div>
 
-      <button type="button" class="dock-btn" data-dock="poster" id="dock-poster">
-        <svg class="dock-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-          <circle cx="8.5" cy="8.5" r="1.5" />
-          <polyline points="21 15 16 10 5 21" />
-        </svg>
-        <span class="dock-lbl">Poster</span>
-      </button>
-    </nav>
-  </div>
+    <div class="phone-quick-row">
+      <button type="button" class="pquick-btn" id="btn-phone-travel">📍 World Fast Travel</button>
+      <button type="button" class="pquick-btn" id="btn-phone-radio">📻 Tune FM Radio</button>
+    </div>
+    <div class="phone-home-bar" aria-hidden="true"></div>
+  </aside>
 
-  <!-- SLIDE-OVER / BOTTOM-SHEET DRAWER -->
+  <!-- ======================================================================
+       UNIFIED DIEGETIC IN-GAME ARTIFACT OVERLAY
+       (Fast Travel · Paper Road Atlas · Leather Clipboard · Dash Fuel Phone
+        · Glovebox Travel Folder · Sun-Visor Pass · WPA Print Portfolio)
+       ====================================================================== -->
   <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
-  <aside id="app-drawer" class="app-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+  <aside id="app-drawer" class="app-drawer" data-artifact="fuel" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+    <div class="artifact-top-prop" aria-hidden="true">
+      <div class="prop-clipboard-clip">
+        <span class="clip-rivet"></span>
+        <span class="clip-bar"></span>
+        <span class="clip-rivet"></span>
+      </div>
+      <div class="prop-phone-island">
+        <span class="phone-speaker"></span>
+        <span class="phone-cam"></span>
+      </div>
+      <div class="prop-folder-tab">GLOVEBOX · PHX BASECAMP</div>
+      <div class="prop-visor-strap">SUN VISOR · PARKING PASS &amp; PRINT</div>
+      <div class="prop-travel-bar">LA → PHX · 406.2 MI OPEN-WORLD TELEPORT</div>
+    </div>
+
     <div class="drawer-handle-wrap" aria-hidden="true"><div class="drawer-handle"></div></div>
     <div class="drawer-header">
-      <div>
-        <div id="drawer-eyebrow" class="drawer-eyebrow mono-num">LIVE DATA STUDIO</div>
-        <h2 id="drawer-title" class="drawer-title">Fuel Arbitrage &amp; Budget</h2>
+      <div class="drawer-head-left">
+        <div class="artifact-badge-ic" id="artifact-badge-ic" aria-hidden="true">📱</div>
+        <div>
+          <div id="drawer-eyebrow" class="drawer-eyebrow mono-num">DASH VENT · FUEL COMPUTER</div>
+          <h2 id="drawer-title" class="drawer-title">Fuel Arbitrage &amp; Budget</h2>
+          <div id="drawer-submeta" class="drawer-submeta mono-num" hidden></div>
+        </div>
       </div>
-      <button type="button" class="drawer-close" id="btn-drawer-close" aria-label="Close panel">
-        <span>Close</span>
+      <button type="button" class="drawer-close" id="btn-drawer-close" aria-label="Return to 3D World">
+        <span id="drawer-close-lbl">Back to World</span>
         <span aria-hidden="true">✕</span>
       </button>
     </div>
 
     <div class="drawer-body" id="drawer-body">
+      <!-- FAST TRAVEL WORLD SELECTOR (Every Gas Station + Every Phoenix Building!) -->
+      <div class="drawer-pane" id="pane-travel">
+        <div class="ft-scrubber-card">
+          <div class="ft-scrubber-head">
+            <span class="ft-kicker mono-num">CORRIDOR MILEPOST TELEPORT</span>
+            <span id="ft-mile-readout" class="ft-mile-val mono-num">MI 0.0 / 406.2</span>
+          </div>
+          <div class="scrubber-rail" id="scrubber-rail" role="slider" aria-label="Highway milepost" aria-valuemin="0" aria-valuemax="406.2" aria-valuenow="0" tabindex="0">
+            <div class="scrubber-track">
+              <div class="scrubber-fill" id="scrubber-fill" style="width: 0%"></div>
+              <div class="scrubber-thumb" id="scrubber-thumb" style="left: 0%"></div>
+            </div>
+          </div>
+          <div class="ft-scenic-row">
+            <button type="button" class="ft-chip" data-jump-mile="0">🌴 Studio City (0 mi)</button>
+            <button type="button" class="ft-chip" data-jump-mile="102">💨 San Gorgonio Pass</button>
+            <button type="button" class="ft-chip" data-jump-mile="240.6">🌉 Colorado River AZ Line</button>
+            <button type="button" class="ft-chip" data-jump-mile="349.8">🌵 Historic Wickenburg</button>
+          </div>
+        </div>
+
+        <div class="ft-section">
+          <div class="ft-section-head">
+            <h3>⛽ Walk-In Gas Stations &amp; Fuel Stops</h3>
+            <span class="mono-num ft-hint">Drive under canopy OR walk inside store</span>
+          </div>
+          <div class="ft-grid" id="ft-stations-grid"></div>
+        </div>
+
+        <div class="ft-section">
+          <div class="ft-section-head">
+            <h3>🏙️ Phoenix Campus — Walkable Buildings &amp; Venues</h3>
+            <span class="mono-num ft-hint">True N/S/E/W geography · Walk into every lobby!</span>
+          </div>
+          <div class="ft-grid" id="ft-venues-grid"></div>
+        </div>
+      </div>
+
+      <!-- DASH VENT IPHONE FUEL STUDIO -->
       <div class="drawer-pane" id="pane-fuel"></div>
+
+      <!-- UNFOLDED SOUTHWEST PAPER ROAD ATLAS (2D ESRI TOPO MAP) -->
       <div class="drawer-pane" id="pane-map"></div>
-      <div class="drawer-pane" id="pane-plan"></div>
-      <div class="drawer-pane" id="pane-stay"></div>
+
+      <!-- LEATHER FIELD CLIPBOARD (WED–MON PLAN & 3D DASH-SYNC CHECKLIST) -->
+      <div class="drawer-pane" id="pane-plan">
+        <div class="clipboard-dash-sync" id="plan-oil-banner">
+          <div class="cds-left">
+            <span class="cds-lamp" id="plan-oil-lamp" aria-hidden="true"></span>
+            <div>
+              <div class="cds-kicker mono-num">3D F-150 DASH SYNC · CHK OIL</div>
+              <div class="cds-text" id="plan-oil-text">Tick off 5W-20 oil dipstick on Checklist to turn the 3D dash light green.</div>
+            </div>
+          </div>
+          <button type="button" class="cds-btn" id="btn-jump-checklist">Open Checklist →</button>
+        </div>
+        <div id="pane-plan-content"></div>
+      </div>
+
+      <!-- GLOVEBOX TRAVEL FOLDER & SUN-VISOR BOOKED PASS -->
+      <div class="drawer-pane" id="pane-stay">
+        <div class="visor-pass-hero" id="visor-pass-hero" hidden>
+          <div class="vph-top">
+            <div>
+              <div class="vph-kicker mono-num">SUN-VISOR CLIPPED · BOOKED 4 × 24 HR</div>
+              <h3 class="vph-title">Central Station Garage (8'2" Clearance)</h3>
+              <div class="vph-sub">300 N Central Ave · Enter down-ramp on S side of W Polk St · 6-min walk to PCC North</div>
+            </div>
+            <span class="vph-stamp mono-num">PAID ✓</span>
+          </div>
+          <div class="vph-actions">
+            <a class="vph-btn is-primary" href="https://drive.google.com/file/d/1Pztr30t9GfMkhxDhq1U2PeNLJL0jOW7T/view" target="_blank" rel="noopener noreferrer">Open Quad-Fold QR PDF (Drive) →</a>
+            <button type="button" class="vph-btn is-pine" id="btn-visor-drive-garage">🚗 Drive to Ramp</button>
+            <button type="button" class="vph-btn" id="btn-visor-walk-garage">🚶 Walk to QR Gate</button>
+            <button type="button" class="vph-btn" id="btn-visor-open-poster">🖼️ WPA Poster</button>
+          </div>
+        </div>
+        <div id="pane-stay-content"></div>
+      </div>
+
+      <!-- SUN-VISOR & GALLERY PRINT PORTFOLIO -->
       <div class="drawer-pane" id="pane-poster">
         <div class="poster-gallery">
           <div class="poster-tabs" role="tablist" aria-label="Trip Artwork Plates">
