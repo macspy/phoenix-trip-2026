@@ -2400,7 +2400,7 @@ function buildFuentesRallyVenue(THREE, animHooks, shared) {
       transparent: true,
       opacity: 0.94,
       blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
+      side: THREE.FrontSide,
       depthWrite: false
     })
   );
@@ -2862,8 +2862,8 @@ export function createVenues(THREE, hubOrigin) {
       pos: [-6, 0, -58],
       rotY: 0, // faces South (+Z); East tower (+X) = 33-story Maeve, West tower (-X) = 22-story ANOVA!
       builder: buildCentralStationVenue,
-      localTarget: [0.5, 8.8, 3.0],
-      localCam: [12.0, 16.5, 38.0]
+      localTarget: [-4.5, 8.8, 2.5],
+      localCam: [8.5, 19.5, 45.5]
     },
     {
       id: 'sonesta',
@@ -2886,8 +2886,8 @@ export function createVenues(THREE, hubOrigin) {
       pos: [4, 0, 60],
       rotY: Math.PI, // faces North (-Z) toward Downtown Phoenix with dramatic open nocturnal stage!
       builder: buildFuentesRallyVenue,
-      localTarget: [0, 9.5, 2.0],
-      localCam: [11.0, 17.5, 39.0]
+      localTarget: [-4.8, 10.2, 1.5],
+      localCam: [7.5, 20.5, 47.0]
     },
     {
       id: 'nightlife',

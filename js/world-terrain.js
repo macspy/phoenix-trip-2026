@@ -916,12 +916,13 @@ function buildOverheadHighwayGantry(THREE, signTex, spanWidth = 22, clearanceY =
   beam2.position.y = clearanceY + 0.35;
   g.add(beam, beam2);
 
-  const signBack = new THREE.Mesh(
-    new THREE.BoxGeometry(11.6, 3.6, 0.28),
-    new THREE.MeshStandardMaterial({ color: '#2b3438', roughness: 0.6, metalness: 0.3 })
-  );
-  signBack.position.set(0, clearanceY + 1.0, 0.0);
-  g.add(signBack);
+  // Mount sign boards cleanly outside the truss beams (z = +-0.225) so crossbars NEVER slice through sign text!
+  const signBackMat = new THREE.MeshStandardMaterial({ color: '#2b3438', roughness: 0.6, metalness: 0.3 });
+  const signBackFront = new THREE.Mesh(new THREE.BoxGeometry(11.6, 3.6, 0.24), signBackMat);
+  signBackFront.position.set(0, clearanceY + 1.0, -0.38);
+  const signBackRear = new THREE.Mesh(new THREE.BoxGeometry(11.6, 3.6, 0.16), signBackMat);
+  signBackRear.position.set(0, clearanceY + 1.0, 0.34);
+  g.add(signBackFront, signBackRear);
 
   const signFaceMat = new THREE.MeshStandardMaterial({
     map: signTex,
@@ -932,10 +933,10 @@ function buildOverheadHighwayGantry(THREE, signTex, spanWidth = 22, clearanceY =
   });
   // Faces oncoming driver (-Z local when object faces along tangent)
   const frontFace = new THREE.Mesh(new THREE.PlaneGeometry(11.4, 3.45), signFaceMat);
-  frontFace.position.set(0, clearanceY + 1.0, -0.16);
+  frontFace.position.set(0, clearanceY + 1.0, -0.52);
   frontFace.rotation.y = Math.PI;
   const backFace = new THREE.Mesh(new THREE.PlaneGeometry(11.4, 3.45), signFaceMat);
-  backFace.position.set(0, clearanceY + 1.0, 0.16);
+  backFace.position.set(0, clearanceY + 1.0, 0.44);
   g.add(frontFace, backFace);
 
   return g;
@@ -1189,19 +1190,19 @@ function buildArizonaWelcomeArch(THREE, emissiveMats) {
     const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, 5.2, 2.6), stoneMat);
     base.position.set(side * (span * 0.5), 2.6, 0);
     base.castShadow = true;
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.5, 7.6, 1.5), copperMat);
-    pillar.position.set(side * (span * 0.5), 8.2, 0);
+    const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.5, 8.6, 1.5), copperMat);
+    pillar.position.set(side * (span * 0.5), 9.0, 0);
     pillar.castShadow = true;
     g.add(base, pillar);
   }
 
-  // Sweeping copper overhead truss beam
-  const topBeam = new THREE.Mesh(new THREE.BoxGeometry(span + 2.2, 1.2, 1.2), copperMat);
-  topBeam.position.set(0, 12.2, 0);
+  // Sweeping copper overhead truss beam cleanly ABOVE the sign board (zero overlap!)
+  const topBeam = new THREE.Mesh(new THREE.BoxGeometry(span + 2.2, 1.15, 1.2), copperMat);
+  topBeam.position.set(0, 13.3, 0);
   topBeam.castShadow = true;
   g.add(topBeam);
 
-  // Decorative terracotta-gold rising half-sunburst crest above sign
+  // Decorative terracotta-gold rising half-sunburst crest above beam
   const crestGeo = new THREE.CylinderGeometry(3.2, 3.2, 0.38, 16, 1, false, -Math.PI * 0.5, Math.PI);
   crestGeo.rotateX(-Math.PI * 0.5);
   const crest = new THREE.Mesh(
@@ -1214,7 +1215,7 @@ function buildArizonaWelcomeArch(THREE, emissiveMats) {
       metalness: 0.35
     })
   );
-  crest.position.set(0, 12.7, 0);
+  crest.position.set(0, 13.85, 0);
   g.add(crest);
 
   const azTex = createSignTexture(THREE, {
@@ -1260,14 +1261,14 @@ function buildArizonaWelcomeArch(THREE, emissiveMats) {
     new THREE.BoxGeometry(15.2, 4.2, 0.45),
     new THREE.MeshStandardMaterial({ color: '#4d2b22', roughness: 0.7 })
   );
-  board.position.set(0, 10.6, 0);
+  board.position.set(0, 10.35, 0);
   g.add(board);
 
   const front = new THREE.Mesh(new THREE.PlaneGeometry(14.8, 3.95), faceMat);
-  front.position.set(0, 10.6, -0.25);
+  front.position.set(0, 10.35, -0.25);
   front.rotation.y = Math.PI;
   const back = new THREE.Mesh(new THREE.PlaneGeometry(14.8, 3.95), faceMat);
-  back.position.set(0, 10.6, 0.25);
+  back.position.set(0, 10.35, 0.25);
   g.add(front, back);
 
   return g;
@@ -1281,20 +1282,20 @@ function buildWickenburgWesternArch(THREE, emissiveMats) {
 
   for (const side of [-1, 1]) {
     // Timber A-frame ranch towers on each side
-    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, 11.2, 7), woodMat);
-    p1.position.set(side * (span * 0.5), 5.6, -0.8);
+    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, 11.8, 7), woodMat);
+    p1.position.set(side * (span * 0.5), 5.9, -0.8);
     p1.castShadow = true;
     const p2 = p1.clone();
     p2.position.z = 0.8;
     const brace = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.45, 2.2), darkWoodMat);
-    brace.position.set(side * (span * 0.5), 9.6, 0);
+    brace.position.set(side * (span * 0.5), 10.2, 0);
     g.add(p1, p2, brace);
   }
 
-  // Overhead rustic cross-log & pitched western gable
+  // Overhead rustic cross-log cleanly ABOVE the wooden plaque (zero overlap!)
   const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, span + 2.6, 8), woodMat);
   beam.rotation.z = Math.PI * 0.5;
-  beam.position.set(0, 10.8, 0);
+  beam.position.set(0, 11.45, 0);
   g.add(beam);
 
   const signTex = createSignTexture(THREE, {
@@ -1742,36 +1743,61 @@ export function createDesertWorld(THREE) {
 
   // --------------------------------------------------------------------------
   // 2. ROAD-CONFORMING CONTINUOUS TERRAIN CORRIDOR MESH (1 Draw Call!)
+  //    Includes seamless 168-unit Studio City launch apron behind t = 0 so Chase/Orbit
+  //    cameras never see a blunt slab cutoff at Mi 0.0!
   // --------------------------------------------------------------------------
+  const startFrame = getFrameAtT(0);
+  const startFlatTan = new THREE.Vector3(startFrame.tangent.x, 0, startFrame.tangent.z).normalize();
+  const startFlatRight = new THREE.Vector3().crossVectors(startFlatTan, UP).normalize();
+  const totalLen = spline.getLength();
+
   const lateralOffsets = [
     -310, -225, -155, -102, -64, -38, -22, -13.5, -9.2, -6.5,
     0,
     6.5, 9.2, 13.5, 22, 38, 64, 102, 155, 225, 310
   ];
+  const nLeadT = 12; // 12 backward slices * 14 units = 168-unit seamless approach behind t = 0
+  const leadStepT = 14;
   const nLen = 380;
+  const totalSlicesT = nLeadT + nLen;
   const nCross = lateralOffsets.length;
-  const vertCount = (nLen + 1) * nCross;
+  const vertCount = (totalSlicesT + 1) * nCross;
   const tPos = new Float32Array(vertCount * 3);
   const tUv = new Float32Array(vertCount * 2);
   const tCol = new Float32Array(vertCount * 3);
   const tIdx = [];
 
-  for (let i = 0; i <= nLen; i++) {
-    const u = i / nLen;
-    const frame = getFrameAtT(u);
+  for (let si = 0; si <= totalSlicesT; si++) {
+    let frame;
+    let u;
+    let vCoord;
+    if (si < nLeadT) {
+      const distBack = (nLeadT - si) * leadStepT;
+      frame = {
+        pos: startFrame.pos.clone().addScaledVector(startFlatTan, -distBack),
+        right: startFlatRight
+      };
+      u = 0;
+      vCoord = -distBack / totalLen;
+    } else {
+      u = (si - nLeadT) / nLen;
+      frame = getFrameAtT(u);
+      vCoord = u;
+    }
+
     for (let j = 0; j < nCross; j++) {
       const s = lateralOffsets[j];
       const wx = frame.pos.x + frame.right.x * s;
       const wz = frame.pos.z + frame.right.z * s;
       const wy = evaluateTerrainHeight(wx, wz, u, frame.pos.y, s);
 
-      const idx = i * nCross + j;
+      const idx = si * nCross + j;
       tPos[idx * 3] = wx;
       tPos[idx * 3 + 1] = wy;
       tPos[idx * 3 + 2] = wz;
 
       tUv[idx * 2] = (s + 310) / 620;
-      tUv[idx * 2 + 1] = u;
+      tUv[idx * 2 + 1] = vCoord;
 
       evaluateTerrainColor(tmpColor, wx, wz, u, wy, frame.pos.y, s);
       tCol[idx * 3] = tmpColor.r;
@@ -1780,7 +1806,7 @@ export function createDesertWorld(THREE) {
     }
   }
 
-  for (let i = 0; i < nLen; i++) {
+  for (let i = 0; i < totalSlicesT; i++) {
     for (let j = 0; j < nCross - 1; j++) {
       const a = i * nCross + j;
       const b = a + 1;
@@ -1836,27 +1862,40 @@ export function createDesertWorld(THREE) {
   group.add(plateauMesh);
 
   // --------------------------------------------------------------------------
-  // 3. CONTINUOUS ASPHALT HIGHWAY RIBBON + EMBANKMENT SKIRTS
+  // 3. CONTINUOUS ASPHALT HIGHWAY RIBBON + EMBANKMENT SKIRTS (incl. 144u launch apron!)
   // --------------------------------------------------------------------------
+  const nLeadR = 16; // 16 backward slices * 9 units = 144-unit seamless asphalt behind Mi 0.0
+  const leadStepR = 9;
   const nRoad = 680;
+  const totalSlicesR = nLeadR + nRoad;
   const halfRoad = ROAD_WIDTH * 0.5; // 7.0
   // 4-point cross-section: left skirt (-8.4, -0.36), left edge (-7, 0), right edge (+7, 0), right skirt (+8.4, -0.36)
   const rProfileS = [-halfRoad - 1.4, -halfRoad, halfRoad, halfRoad + 1.4];
   const rProfileY = [-0.36, 0.0, 0.0, -0.36];
   const rProfileU = [0.0, 0.03, 0.97, 1.0];
 
-  const rVerts = (nRoad + 1) * 4;
+  const rVerts = (totalSlicesR + 1) * 4;
   const rPos = new Float32Array(rVerts * 3);
   const rUv = new Float32Array(rVerts * 2);
   const rIdx = [];
-  const totalLen = spline.getLength();
 
-  for (let i = 0; i <= nRoad; i++) {
-    const u = i / nRoad;
-    const frame = getFrameAtT(u);
-    const vCoord = (u * totalLen) / 22; // 1 texture tile every 22 world units
+  for (let si = 0; si <= totalSlicesR; si++) {
+    let frame;
+    let vCoord;
+    if (si < nLeadR) {
+      const distBack = (nLeadR - si) * leadStepR;
+      frame = {
+        pos: startFrame.pos.clone().addScaledVector(startFlatTan, -distBack),
+        right: startFlatRight
+      };
+      vCoord = -distBack / 22;
+    } else {
+      const u = (si - nLeadR) / nRoad;
+      frame = getFrameAtT(u);
+      vCoord = (u * totalLen) / 22; // 1 texture tile every 22 world units
+    }
     for (let j = 0; j < 4; j++) {
-      const idx = i * 4 + j;
+      const idx = si * 4 + j;
       rPos[idx * 3] = frame.pos.x + frame.right.x * rProfileS[j];
       rPos[idx * 3 + 1] = frame.pos.y + rProfileY[j];
       rPos[idx * 3 + 2] = frame.pos.z + frame.right.z * rProfileS[j];
@@ -1865,7 +1904,7 @@ export function createDesertWorld(THREE) {
     }
   }
 
-  for (let i = 0; i < nRoad; i++) {
+  for (let i = 0; i < totalSlicesR; i++) {
     for (let j = 0; j < 3; j++) {
       const a = i * 4 + j;
       const b = a + 1;
@@ -2352,8 +2391,18 @@ export function createDesertWorld(THREE) {
   turbineRotors.instanceMatrix.needsUpdate = true;
   group.add(turbineTowers, turbineNacelles, turbineRotors);
 
-  // 7B. CALIFORNIA FAN PALMS (LA / Burbank) + DATE PALMS (Palm Desert + Phoenix Boulevard!)
+  // 7B. CALIFORNIA FAN PALMS (Studio City launch apron + LA / Burbank) + DATE PALMS (Palm Desert + Phoenix Boulevard!)
   const palmSpots = [];
+  // Studio City launch lead-in palms behind Mi 0.0 so Chase/Orbit views look lush in all 360°
+  for (let d = 14; d <= 112; d += 19.5) {
+    for (const side of [-1, 1]) {
+      const lat = side * (ROAD_WIDTH * 0.5 + 6.5 + rand() * 8);
+      const wx = startFrame.pos.x - startFlatTan.x * d + startFlatRight.x * lat;
+      const wz = startFrame.pos.z - startFlatTan.z * d + startFlatRight.z * lat;
+      const wy = evaluateTerrainHeight(wx, wz, 0, startFrame.pos.y, lat);
+      palmSpots.push({ wx, wy, wz, h: 12.5 + rand() * 5, lean: (rand() - 0.5) * 0.1 });
+    }
+  }
   // LA / Burbank fan palms
   for (let i = 0; i < 85; i++) {
     const sp = sampleCorridorSpot(0.5, 56, 12, 65);

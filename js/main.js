@@ -208,6 +208,7 @@ const els = {
 
   drawerBackdrop: $('drawer-backdrop'),
   appDrawer: $('app-drawer'),
+  drawerBody: $('drawer-body'),
   drawerEyebrow: $('drawer-eyebrow'),
   drawerTitle: $('drawer-title'),
   btnDrawerClose: $('btn-drawer-close'),
@@ -355,13 +356,18 @@ function syncBottomChrome() {
     btn.classList.toggle('active', active);
   });
 
-  // Sync mode pill
+  // Sync mode pill (compact clear label visible at all viewport widths)
   const isManual = mode === 'drive';
+  const compactScreen = window.innerWidth <= 520;
   els.btnMode.classList.toggle('is-active', isManual);
   setTextCached(
     els.btnModeLabel,
     'modeLbl',
-    isManual ? 'Driving' : mode === 'orbit' ? 'Inspecting' : 'Auto-Cruise'
+    isManual
+      ? (compactScreen ? 'Drive' : 'Driving')
+      : mode === 'orbit'
+        ? (compactScreen ? 'Orbit' : 'Inspecting')
+        : (compactScreen ? 'Auto' : 'Auto-Cruise')
   );
   setTextCached(
     $('dock-drive-lbl'),
@@ -634,6 +640,7 @@ function renderVenueCard(venue) {
 
 function handleVenueFocus(venueOrId) {
   if (!venueOrId) {
+    app.venueStripOpen = false;
     renderVenueCard(null);
     return;
   }
@@ -806,6 +813,10 @@ function openDrawer(key) {
 
   ensureDrawerMounted(key);
 
+  if (els.drawerBody) {
+    els.drawerBody.scrollTop = 0;
+  }
+
   if (key === 'map') {
     requestAnimationFrame(() => app.mapController?.invalidateSize?.());
     setTimeout(() => app.mapController?.invalidateSize?.(), 280);
@@ -955,7 +966,7 @@ function wireEvents() {
 
   els.btnMode.addEventListener('click', () => {
     closeDrawer();
-    if (app.activeVenueId || app.lastState.mode === 'orbit') {
+    if (app.activeVenueId || app.venueStripOpen || app.lastState.mode === 'orbit') {
       exitVenueMode('drive');
       showStatusToast('Manual Drive Mode · WASD / Touch Pedals');
       return;
@@ -980,7 +991,7 @@ function wireEvents() {
     app.touchPadManual = !currentlyShown;
     if (app.touchPadManual) {
       closeDrawer();
-      if (app.activeVenueId) exitVenueMode('drive');
+      if (app.activeVenueId || app.venueStripOpen) exitVenueMode('drive');
       else if (app.lastState.mode !== 'drive') app.game?.setMode?.('drive');
     }
     syncBottomChrome();
@@ -1100,6 +1111,7 @@ function wireEvents() {
 
   wireTouchDrivingPad();
   wireRouteScrubber();
+  window.addEventListener('resize', syncBottomChrome);
 }
 
 // ============================================================================

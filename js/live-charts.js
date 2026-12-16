@@ -326,7 +326,7 @@ function ensureStyles() {
     .lc-cliff { display: flex; flex-direction: column; gap: 7px; }
     .lc-cliff-row {
       display: grid;
-      grid-template-columns: 138px 1fr 94px;
+      grid-template-columns: 164px 1fr 86px;
       align-items: center;
       gap: 10px;
       padding: 6px 8px;
@@ -968,7 +968,7 @@ function ensureStyles() {
       .lc-base-grid { grid-template-columns: 1fr; }
       .lc-tl-row { grid-template-columns: 1fr; gap: 5px; }
       .lc-stop-rail { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .lc-cliff-row { grid-template-columns: 112px 1fr 78px; gap: 7px; padding: 6px 5px; }
+      .lc-cliff-row { grid-template-columns: 132px 1fr 72px; gap: 7px; padding: 6px 5px; }
       .lc-cliff-name { font-size: 11.5px; }
       .lc-cliff-price { font-size: 11.5px; }
       .lc-map-frame { height: 320px; }
@@ -1017,10 +1017,10 @@ export function mountFuelStudio(containerEl, onConfigChange) {
     const cap = state.tank;
     const maxMi = f.total_miles;
     const W = 760;
-    const H = 278;
+    const H = 290;
     const padL = 46;
     const padR = 24;
-    const padT = 32;
+    const padT = 38;
     const padB = 42;
     const plotW = W - padL - padR;
     const plotH = H - padT - padB;
@@ -1146,13 +1146,13 @@ export function mountFuelStudio(containerEl, onConfigChange) {
 
           <!-- CA | AZ Border Vertical Markers -->
           <line x1="${borderOutX.toFixed(1)}" y1="${padT}" x2="${borderOutX.toFixed(1)}" y2="${yOf(0).toFixed(1)}" stroke="#217A5E" stroke-width="1" stroke-dasharray="3 4" opacity="0.55"/>
-          <text x="${borderOutX.toFixed(1)}" y="${padT - 8}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="#217A5E">CA | AZ</text>
+          <text x="${(borderOutX - 5).toFixed(1)}" y="18" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="#217A5E">CA | AZ</text>
 
           <line x1="${borderRetX.toFixed(1)}" y1="${padT}" x2="${borderRetX.toFixed(1)}" y2="${yOf(0).toFixed(1)}" stroke="#217A5E" stroke-width="1" stroke-dasharray="3 4" opacity="0.55"/>
-          <text x="${borderRetX.toFixed(1)}" y="${padT - 8}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="#217A5E">AZ | CA</text>
+          <text x="${(borderRetX + 5).toFixed(1)}" y="18" text-anchor="start" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="#217A5E">AZ | CA</text>
 
-          <!-- Safety Floor Inline Label -->
-          <text x="${padL + 6}" y="${(yFloor - 5).toFixed(1)}" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="#C6302C">4.0-GAL SAFETY FLOOR (NEVER CROSSED)</text>
+          <!-- Safety Floor Inline Label (positioned cleanly below red dashed line in open mid-corridor) -->
+          <text x="${xOf(maxMi * 0.56).toFixed(1)}" y="${(yFloor + 14.5).toFixed(1)}" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700" fill="#C6302C">4.0-GAL SAFETY FLOOR (NEVER CROSSED)</text>
 
           <!-- Sawtooth Area & Path -->
           <path d="${areaD}" fill="url(#lcSawFill)"/>
@@ -1181,13 +1181,30 @@ export function mountFuelStudio(containerEl, onConfigChange) {
               ? `<circle cx="${cx.toFixed(1)}" cy="${yOf(n.arr).toFixed(1)}" r="3.4" fill="#FFFDF8" stroke="${col}" stroke-width="2"/>`
               : "";
             const shortLbl = n.kind === "crown" ? (n.mile < 400 ? "QZ Out" : "QZ Ret") : n.kind === "ca" ? (n.mile < 40 ? "Burbank" : "Palm Dst") : n.kind === "phx" ? "PHX" : "";
-            const lblY = Math.max(padT + 14, cy - 11);
+            let lblX = cx;
+            let lblY = cy - 13;
+            let lblAnchor = "middle";
+            if (n.kind === "crown") {
+              if (n.mile < 400) {
+                lblX = cx + 13;
+                lblY = cy - 2;
+                lblAnchor = "start";
+              } else {
+                lblX = cx - 13;
+                lblY = cy - 2;
+                lblAnchor = "end";
+              }
+            } else if (n.kind === "ca" && n.mile < 40) {
+              lblX = cx + 10;
+              lblY = cy - 9;
+              lblAnchor = "start";
+            }
             return `
               <g class="lc-dot-hit" data-node="${idx}">
                 ${arrDot}
                 <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r + 4}" fill="${col}" opacity="0.18"/>
                 <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${r}" fill="${col}" stroke="#FFFDF8" stroke-width="2"/>
-                ${shortLbl ? `<text x="${cx.toFixed(1)}" y="${lblY.toFixed(1)}" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="10.5" font-weight="700" fill="${col}">${shortLbl}</text>` : ""}
+                ${shortLbl ? `<text x="${lblX.toFixed(1)}" y="${lblY.toFixed(1)}" text-anchor="${lblAnchor}" font-family="Space Grotesk, sans-serif" font-size="10.5" font-weight="700" fill="${col}">${shortLbl}</text>` : ""}
                 <circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="19" fill="transparent"/>
               </g>
             `;
@@ -1230,8 +1247,8 @@ export function mountFuelStudio(containerEl, onConfigChange) {
       return `
         <div class="lc-cliff-row ${rowCls}" data-station="${s.id}" tabindex="0" role="button" aria-label="${escapeHtml(s.name)} $${eff.toFixed(3)} per gallon">
           <div>
-            <div class="lc-cliff-name">${escapeHtml(s.shortName)}${s.isE15Excluded ? '<span class="lc-cliff-e15tag">E15</span>' : ""}${isCaUpset ? '<span class="lc-cliff-wintag">24/7 WIN</span>' : ""}</div>
-            <div class="lc-cliff-role">${escapeHtml(isCaUpset ? `Beats Costco PD -${beatCents}¢!` : s.role)}</div>
+            <div class="lc-cliff-name">${escapeHtml(s.shortName)}${s.isE15Excluded ? '<span class="lc-cliff-e15tag">E15</span>' : ""}</div>
+            <div class="lc-cliff-role">${escapeHtml(isCaUpset ? `Beats Costco -${beatCents}¢` : s.role)}${isCaUpset ? '<span class="lc-cliff-wintag">24/7 WIN</span>' : ""}</div>
           </div>
           <div class="lc-cliff-track">
             ${hasDisc ? `<div class="lc-cliff-ghost" style="width:${pctSticker.toFixed(1)}%"></div>` : ""}

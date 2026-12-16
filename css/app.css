@@ -257,13 +257,15 @@ button, input, select {
 .hud-top {
   position: fixed;
   top: calc(12px + var(--safe-top));
-  left: calc(14px + var(--safe-left));
-  right: calc(14px + var(--safe-right));
+  left: calc(12px + var(--safe-left));
+  right: calc(12px + var(--safe-right));
+  max-width: calc(100vw - 24px - var(--safe-left) - var(--safe-right));
   z-index: 30;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   pointer-events: none;
 }
 
@@ -356,8 +358,10 @@ button, input, select {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .hud-telemetry,
@@ -365,6 +369,8 @@ button, input, select {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .tel-pill,
@@ -608,7 +614,7 @@ button.ctrl-pill:active {
 .pitstop-toast {
   position: fixed;
   left: 50%;
-  bottom: calc(156px + var(--safe-bottom));
+  bottom: calc(174px + var(--safe-bottom));
   transform: translateX(-50%);
   z-index: 35;
   width: min(560px, calc(100vw - 24px));
@@ -675,18 +681,17 @@ button.ctrl-pill:active {
   font-family: var(--display);
   font-size: 15px;
   font-weight: 700;
+  line-height: 1.24;
   color: var(--bone);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
 }
 
 .pitstop-note {
   font-size: 12px;
+  line-height: 1.38;
   color: var(--sand-soft);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  margin-top: 2px;
 }
 
 .pitstop-actions {
@@ -748,17 +753,18 @@ button.ctrl-pill:active {
 
 .venue-card {
   position: fixed;
-  left: calc(16px + var(--safe-left));
+  left: calc(12px + var(--safe-left));
   bottom: calc(144px + var(--safe-bottom));
   z-index: 34;
-  width: min(370px, calc(100vw - 32px));
-  border-radius: 20px;
+  width: min(300px, calc(100vw - 24px));
+  max-width: 300px;
+  border-radius: 18px;
   background: var(--glass-bg-strong);
   backdrop-filter: blur(22px);
   -webkit-backdrop-filter: blur(22px);
   border: 1px solid var(--hairline-strong);
   box-shadow: var(--shadow-card);
-  padding: 15px 16px 14px;
+  padding: 13px 14px 12px;
   color: var(--bone);
   animation: card-pop 0.22s ease-out;
 }
@@ -839,26 +845,26 @@ button.ctrl-pill:active {
 
 .venue-name {
   font-family: var(--display);
-  font-size: 19px;
+  font-size: 17.5px;
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.15;
   color: var(--bone);
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .venue-subtitle {
-  font-size: 11.5px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--amber);
-  margin-bottom: 8px;
+  margin-bottom: 7px;
 }
 
 .venue-desc {
-  font-size: 12.8px;
-  line-height: 1.5;
+  font-size: 12.2px;
+  line-height: 1.46;
   color: var(--sand-soft);
-  margin-bottom: 12px;
+  margin-bottom: 10px;
 }
 
 .venue-actions {
@@ -908,7 +914,7 @@ button.vact-link {
 }
 
 body.touch-pad-open .pitstop-toast {
-  bottom: calc(178px + var(--safe-bottom));
+  bottom: calc(192px + var(--safe-bottom));
 }
 
 .venue-nav-row {
@@ -1070,9 +1076,10 @@ body.touch-pad-open .pitstop-toast {
 /* 3D Venue Quick-Picker Strip */
 .venue-strip {
   width: 100%;
-  max-width: 820px;
+  max-width: min(940px, calc(100vw - 24px));
   display: flex;
   align-items: center;
+  justify-content: safe center;
   gap: 6px;
   padding: 6px 8px;
   border-radius: 15px;
@@ -1082,6 +1089,8 @@ body.touch-pad-open .pitstop-toast {
   border: 1px solid var(--hairline-strong);
   box-shadow: var(--shadow-hud);
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-x;
   scrollbar-width: none;
 }
 
@@ -1091,9 +1100,9 @@ body.touch-pad-open .pitstop-toast {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   height: 32px;
-  padding: 0 12px;
+  padding: 0 11px;
   border-radius: 10px;
   border: 1px solid transparent;
   background: rgba(255, 255, 255, 0.05);
@@ -1133,7 +1142,7 @@ body.touch-pad-open .pitstop-toast {
 /* Interactive Route Scrubber / Fast-Travel Mini-Bar */
 .route-scrubber {
   width: 100%;
-  max-width: 820px;
+  max-width: min(820px, calc(100vw - 24px));
   padding: 7px 10px 6px;
   border-radius: 15px;
   background: var(--glass-bg);
@@ -1237,7 +1246,7 @@ body.touch-pad-open .pitstop-toast {
 /* Bottom App Dock */
 .app-dock {
   width: 100%;
-  max-width: 720px;
+  max-width: min(720px, calc(100vw - 24px));
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
@@ -1248,6 +1257,7 @@ body.touch-pad-open .pitstop-toast {
   -webkit-backdrop-filter: blur(22px);
   border: 1px solid var(--hairline-strong);
   box-shadow: var(--shadow-card);
+  overflow: hidden;
 }
 
 .dock-btn {
@@ -1298,6 +1308,10 @@ body.touch-pad-open .pitstop-toast {
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
+}
+
+.dock-lbl .lbl-short {
+  display: none;
 }
 
 /* ==========================================================================
@@ -1584,44 +1598,35 @@ body.touch-pad-open .pitstop-toast {
    RESPONSIVE BREAKPOINTS (Desktop Large / Tablet / iPhone 390px)
    ========================================================================== */
 
-@media (min-width: 1100px) {
+@media (min-width: 1120px) {
   .tel-clock.show-lg {
     display: inline-flex;
   }
 }
 
-@media (pointer: coarse) {
-  .hide-touch {
-    display: none !important;
-  }
-}
-
-@media (max-width: 860px) {
+@media (max-width: 1120px) {
   .hud-top {
-    flex-direction: column;
-    align-items: stretch;
-    gap: 7px;
+    gap: 6px 8px;
   }
 
   .hud-brand-pill {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    padding: 7px 12px;
+    padding: 7px 11px;
     border-radius: 13px;
   }
 
-  .hud-right-group {
-    justify-content: space-between;
-    gap: 6px;
+  .hud-right-group,
+  .hud-telemetry,
+  .hud-controls {
+    gap: 5px;
   }
 
   .tel-pill,
   .ctrl-pill {
     height: 36px;
-    padding: 0 10px;
+    padding: 0 9px;
     border-radius: 11px;
     font-size: 11.5px;
+    gap: 5px;
   }
 
   .ctrl-icon-only {
@@ -1637,11 +1642,52 @@ body.touch-pad-open .pitstop-toast {
     min-width: 82px;
   }
 
+  .vchip {
+    padding: 0 10px;
+    font-size: 11.5px;
+  }
+}
+
+@media (pointer: coarse) {
+  .hide-touch {
+    display: none !important;
+  }
+}
+
+@media (max-width: 860px) {
+  .hud-top {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  .hud-brand-pill {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 12px;
+    border-radius: 13px;
+  }
+
+  .hud-right-group {
+    justify-content: space-between;
+    gap: 5px;
+  }
+
+  .status-toast {
+    top: calc(136px + var(--safe-top));
+  }
+
   .pitstop-toast {
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
-    bottom: calc(148px + var(--safe-bottom));
+    bottom: calc(168px + var(--safe-bottom));
+  }
+
+  .venue-strip {
+    justify-content: flex-start;
   }
 
   .pitstop-actions {
@@ -1689,28 +1735,26 @@ body.touch-pad-open .pitstop-toast {
 
   .venue-card {
     left: 12px;
-    right: 12px;
-    width: auto;
     bottom: calc(122px + var(--safe-bottom));
-    padding: 13px 14px;
+    width: min(300px, calc(100vw - 24px));
+    max-width: 300px;
+    padding: 12px 13px;
   }
 }
 
 @media (max-width: 520px) {
   .hud-top {
     top: calc(8px + var(--safe-top));
-    left: 10px;
-    right: 10px;
+    left: 8px;
+    right: 8px;
+    max-width: calc(100vw - 16px);
   }
 
   .brand-name {
     font-size: 12px;
   }
 
-  .brand-route {
-    display: none;
-  }
-
+  .brand-route,
   .brand-sep {
     display: none;
   }
@@ -1723,20 +1767,49 @@ body.touch-pad-open .pitstop-toast {
     font-size: 11px;
   }
 
+  .hud-right-group,
+  .hud-telemetry,
+  .hud-controls {
+    gap: 4px;
+  }
+
+  .tel-pill,
+  .ctrl-pill {
+    height: 34px;
+    padding: 0 7px;
+    border-radius: 10px;
+    font-size: 11px;
+    gap: 4px;
+  }
+
+  .ctrl-icon-only {
+    width: 34px;
+    padding: 0;
+  }
+
+  .tel-val {
+    font-size: 15px;
+    min-width: 20px;
+  }
+
   #btn-mode-label {
-    display: none;
+    font-size: 10.5px;
+  }
+
+  #btn-help {
+    display: none !important;
   }
 
   #btn-cam-label {
-    font-size: 11px;
+    font-size: 10.5px;
   }
 
   .fuel-meter-wrap {
-    min-width: 72px;
+    min-width: 64px;
   }
 
   .fuel-readout {
-    font-size: 10px;
+    font-size: 9.5px;
   }
 
   .hud-bottom-stack {
@@ -1744,6 +1817,12 @@ body.touch-pad-open .pitstop-toast {
     right: 8px;
     bottom: calc(8px + var(--safe-bottom));
     gap: 6px;
+  }
+
+  .venue-strip,
+  .route-scrubber,
+  .app-dock {
+    max-width: calc(100vw - 16px);
   }
 
   .route-scrubber {
@@ -1754,6 +1833,8 @@ body.touch-pad-open .pitstop-toast {
   .scrubber-stops {
     display: flex;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-x;
     scrollbar-width: none;
     gap: 4px;
   }
@@ -1773,6 +1854,7 @@ body.touch-pad-open .pitstop-toast {
 
   .dock-btn {
     height: 48px;
+    padding: 4px 1px;
     border-radius: 11px;
   }
 
@@ -1782,7 +1864,23 @@ body.touch-pad-open .pitstop-toast {
   }
 
   .dock-lbl {
-    font-size: 9.5px;
+    font-size: 9.8px;
+    letter-spacing: 0;
+  }
+
+  .dock-lbl .lbl-full {
+    display: none;
+  }
+
+  .dock-lbl .lbl-short {
+    display: inline;
+  }
+
+  .venue-card {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
   }
 
   .touch-pad {

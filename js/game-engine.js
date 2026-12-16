@@ -641,6 +641,7 @@ export function createDesertGame({
     active: false,
     elapsed: 0,
     duration: 1.0,
+    arcLift: 0,
     fromPos: new THREE.Vector3(),
     toPos: new THREE.Vector3(),
     fromTarget: new THREE.Vector3(),
@@ -921,16 +922,49 @@ export function createDesertGame({
   }
 
   function startCameraTransition({ toPos, toTarget, toFov = 54, duration = 1.0, onComplete = null }) {
+    const travelDist = camera.position.distanceTo(toPos);
+
     camTransition.active = true;
     camTransition.elapsed = 0;
     camTransition.duration = Math.max(0.15, duration);
-    camTransition.fromPos.copy(camera.position);
     camTransition.toPos.copy(toPos);
-    getCurrentCameraLookTarget(camTransition.fromTarget);
     camTransition.toTarget.copy(toTarget);
     camTransition.fromFov = camera.fov;
     camTransition.toFov = toFov;
     camTransition.onComplete = onComplete;
+
+    if (travelDist > 220) {
+      // Cross-map jump (e.g. LA/Quartzsite <-> Phoenix venues or overview):
+      // Stage start pose on an elevated nearby aerial approach so the camera NEVER flies underground or through mesas.
+      const approachDir = toPos.clone().sub(toTarget);
+      const destDist = approachDir.length();
+      if (destDist > 1e-4) {
+        approachDir.multiplyScalar(1 / destDist);
+      } else {
+        approachDir.set(0.6, 0.45, 0.66).normalize();
+      }
+      const extraBack = clamp(destDist * 0.9, 18, 54);
+      const extraLift = clamp(destDist * 0.42, 8, 22);
+
+      camTransition.fromPos
+        .copy(toTarget)
+        .addScaledVector(approachDir, destDist + extraBack)
+        .add(new THREE.Vector3(0, extraLift, 0));
+      camTransition.fromTarget
+        .copy(toTarget)
+        .add(new THREE.Vector3(0, extraLift * 0.22, 0));
+      camTransition.arcLift = 0;
+
+      // Immediately place camera at the elevated approach point so frame 0 is cleanly above ground
+      camera.position.copy(camTransition.fromPos);
+      tmpCurrentLook.copy(camTransition.fromTarget);
+      camera.lookAt(tmpCurrentLook);
+    } else {
+      // Local transition (e.g. between neighboring Phoenix venues): smooth elevated arc over rooftops
+      camTransition.fromPos.copy(camera.position);
+      getCurrentCameraLookTarget(camTransition.fromTarget);
+      camTransition.arcLift = travelDist > 25 ? clamp(travelDist * 0.14, 0, 22) : 0;
+    }
 
     if (controls) {
       controls.enabled = false;
@@ -1676,6 +1710,9 @@ export function createDesertGame({
       }
 
       camera.position.lerpVectors(camTransition.fromPos, camTransition.toPos, eased);
+      if (camTransition.arcLift > 0) {
+        camera.position.y += Math.sin(u * Math.PI) * camTransition.arcLift;
+      }
       tmpCurrentLook.lerpVectors(camTransition.fromTarget, camTransition.toTarget, eased);
       camera.lookAt(tmpCurrentLook);
 
@@ -1756,8 +1793,17 @@ export function createDesertGame({
         .addScaledVector(sample.forward, 18)
         .addScaledVector(WORLD_UP, 1.0);
 
-      camera.position.lerp(tmpDesiredCamPos, dampFactor(4.2, dt));
-      tmpCurrentLook.lerp(tmpDesiredLook, dampFactor(6.5, dt));
+      // If returning from a distant Phoenix venue (>180 units away), stage cleanly above & behind truck (never fly underground)
+      if (camera.position.distanceTo(tmpDesiredCamPos) > 180) {
+        camera.position
+          .copy(tmpDesiredCamPos)
+          .addScaledVector(sample.forward, -18)
+          .addScaledVector(WORLD_UP, 14);
+        tmpCurrentLook.copy(tmpDesiredLook);
+      } else {
+        camera.position.lerp(tmpDesiredCamPos, dampFactor(4.2, dt));
+        tmpCurrentLook.lerp(tmpDesiredLook, dampFactor(6.5, dt));
+      }
       camera.lookAt(tmpCurrentLook);
 
       const targetFov = 50;
@@ -1785,8 +1831,17 @@ export function createDesertGame({
         .addScaledVector(WORLD_UP, 1.48)
         .addScaledVector(sample.right, state.lateralVel * 0.08);
 
-      camera.position.lerp(tmpDesiredCamPos, dampFactor(6.8, dt));
-      tmpCurrentLook.lerp(tmpDesiredLook, dampFactor(10.5, dt));
+      // If returning from a distant Phoenix venue (>180 units away), stage cleanly behind & above truck (never fly underground)
+      if (camera.position.distanceTo(tmpDesiredCamPos) > 180) {
+        camera.position
+          .copy(tmpDesiredCamPos)
+          .addScaledVector(sample.forward, -12)
+          .addScaledVector(WORLD_UP, 5.5);
+        tmpCurrentLook.copy(tmpDesiredLook);
+      } else {
+        camera.position.lerp(tmpDesiredCamPos, dampFactor(6.8, dt));
+        tmpCurrentLook.lerp(tmpDesiredLook, dampFactor(10.5, dt));
+      }
       camera.lookAt(tmpCurrentLook);
 
       const targetFov = 52 + speedRatio * 10;
