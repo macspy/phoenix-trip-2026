@@ -1163,6 +1163,8 @@ export function createDesertGame({
   let google3dModuleFailed = false;
   let real3dRequestSeq = 0;
   let real3dCalibratedSettled = false;
+  let real3dSettleTimer = 0;
+  let lastReal3dCalibGen = -1;
   let customRestoreState = null;
 
   if (google3d?.locations && typeof google3d.locations === 'object') {
@@ -1905,7 +1907,8 @@ export function createDesertGame({
         const y = google3d.sampleTileGroundY(x, z, safeFallback);
         if (Number.isFinite(y)) {
           if (allowLargeSnap) {
-            return clamp(y, -80, 120);
+            // P0-R3D-2: Accept any finite calibrated street height (safe sanity bounds [-160, +160]) so large LOD-0 -> fine-tile jumps snap cleanly
+            return clamp(y, -160, 160);
           }
           // Guard against transient streaming voids or sudden building-roof spikes
           return clamp(y, safeFallback - 10.0, safeFallback + 5.5);
@@ -2235,7 +2238,7 @@ export function createDesertGame({
   }
 
   // --- 4-Wheel Continuous Terrain Grounding & Truck Transform ---
-  function updateTruckGroundingAndTransform(dt, snap = false) {
+  function updateTruckGroundingAndTransform(dt, immediate = false, allowLargeSnap = immediate) {
     const fx = Math.sin(state.truckHeading);
     const fz = Math.cos(state.truckHeading);
     const lx = Math.cos(state.truckHeading);
@@ -2244,12 +2247,14 @@ export function createDesertGame({
     const x = state.truckX;
     const z = state.truckZ;
     const inReal3d = worldMode === 'real3d';
+    const useLargeSnap = Boolean(inReal3d && (immediate || allowLargeSnap));
+    const snap = Boolean(immediate || useLargeSnap);
 
-    const yC = getGroundYSafe(x, z, state.truckY, snap);
-    const yFL = getGroundYSafe(x + fx * FRONT_AXLE_OFFSET + lx * TRACK_HALF, z + fz * FRONT_AXLE_OFFSET + lz * TRACK_HALF, yC, snap);
-    const yFR = getGroundYSafe(x + fx * FRONT_AXLE_OFFSET - lx * TRACK_HALF, z + fz * FRONT_AXLE_OFFSET - lz * TRACK_HALF, yC, snap);
-    const yRL = getGroundYSafe(x + fx * REAR_AXLE_OFFSET + lx * TRACK_HALF, z + fz * REAR_AXLE_OFFSET + lz * TRACK_HALF, yC, snap);
-    const yRR = getGroundYSafe(x + fx * REAR_AXLE_OFFSET - lx * TRACK_HALF, z + fz * REAR_AXLE_OFFSET - lz * TRACK_HALF, yC, snap);
+    const yC = getGroundYSafe(x, z, useLargeSnap ? 0 : state.truckY, useLargeSnap);
+    const yFL = getGroundYSafe(x + fx * FRONT_AXLE_OFFSET + lx * TRACK_HALF, z + fz * FRONT_AXLE_OFFSET + lz * TRACK_HALF, yC, false);
+    const yFR = getGroundYSafe(x + fx * FRONT_AXLE_OFFSET - lx * TRACK_HALF, z + fz * FRONT_AXLE_OFFSET - lz * TRACK_HALF, yC, false);
+    const yRL = getGroundYSafe(x + fx * REAR_AXLE_OFFSET + lx * TRACK_HALF, z + fz * REAR_AXLE_OFFSET + lz * TRACK_HALF, yC, false);
+    const yRR = getGroundYSafe(x + fx * REAR_AXLE_OFFSET - lx * TRACK_HALF, z + fz * REAR_AXLE_OFFSET - lz * TRACK_HALF, yC, false);
 
     const yAvg = 0.25 * (yFL + yFR + yRL + yRR);
     const targetY = Math.max(yAvg, yC - 0.03);
@@ -4891,6 +4896,12 @@ export function createDesertGame({
     if (aiTraffic?.group) aiTraffic.group.visible = showLiving;
     if (google3d?.group) google3d.group.visible = inReal3d;
 
+    // P1-R3D-3: Hide custom-world planar ChassisContactShadow card in Real Earth 3D so no pale rectangle floats over photogrammetry streets
+    const contactShadow = truck?.group?.getObjectByName?.('ChassisContactShadow');
+    if (contactShadow) {
+      contactShadow.visible = !inReal3d;
+    }
+
     const csmActive = Boolean(aaaPipeline && !aaaPipelineFailed && graphicsOptions.csm && aaaPipeline.getCSM?.());
     real3dHemiLight.visible = inReal3d;
     real3dAmbientLight.visible = inReal3d;
@@ -4939,6 +4950,8 @@ export function createDesertGame({
     forceIblRefresh = true;
     hasGroundSampleY = false;
     real3dCalibratedSettled = false;
+    real3dSettleTimer = 6.5;
+    lastReal3dCalibGen = -1;
     real3dClipRatio = 1;
 
     updateTruckGroundingAndTransform(0.016, true);
@@ -5008,6 +5021,10 @@ export function createDesertGame({
       if (google3d.group) {
         google3d.group.visible = true;
       }
+      real3dCalibratedSettled = false;
+      real3dSettleTimer = 6.5;
+      lastReal3dCalibGen = -1;
+      real3dClipRatio = 1;
       if (aaaPipeline && !aaaPipelineFailed && typeof aaaPipeline.syncMaterials === 'function' && google3d.group) {
         aaaPipeline.syncMaterials(google3d.group);
       }
@@ -5131,6 +5148,9 @@ export function createDesertGame({
     // Deactivate Real Earth 3D cleanly and restore custom open world
     const wasReal3d = worldMode === 'real3d';
     worldMode = 'custom';
+    real3dSettleTimer = 0;
+    lastReal3dCalibGen = -1;
+    real3dCalibratedSettled = false;
     real3dClipRatio = 1;
     if (google3d && typeof google3d.deactivate === 'function') {
       try {
@@ -6697,8 +6717,63 @@ export function createDesertGame({
         aaaPipeline.syncMaterials(scene);
       } catch {}
     }
+    syncWorldModeVisibility();
     evaluatePitStop(true);
     emitHudUpdate();
+  }
+
+  function applyReal3DCameraVerticalSnap(deltaY, postTileUpdate = false) {
+    if (!Number.isFinite(deltaY) || Math.abs(deltaY) < 1e-4) return;
+    if (Math.abs(deltaY) > 1.5) {
+      camera.position.y += deltaY;
+      tmpCurrentLook.y += deltaY;
+      if (controls?.target) {
+        controls.target.y += deltaY;
+      }
+      if (camTransition.active) {
+        camTransition.fromPos.y += deltaY;
+        camTransition.toPos.y += deltaY;
+        camTransition.fromTarget.y += deltaY;
+        camTransition.toTarget.y += deltaY;
+      }
+      real3dClipRatio = 1;
+      if (postTileUpdate) {
+        if (state.mode === 'walk' || state.cameraView === 'walk') {
+          updateWalkCameraImmediate();
+        } else if (state.cameraView === 'cab') {
+          if (truck?.group) truck.group.updateMatrixWorld(true);
+          updateCabCameraImmediate();
+        } else {
+          camera.lookAt(tmpCurrentLook);
+          if (controls && controls.enabled) {
+            controls.update();
+          }
+        }
+        camera.updateMatrixWorld(true);
+      }
+    } else if (state.cameraView === 'orbit' && controls?.target) {
+      camera.position.y += deltaY;
+      controls.target.y += deltaY;
+      tmpCurrentLook.y += deltaY;
+      if (postTileUpdate && controls.enabled) {
+        controls.update();
+        camera.updateMatrixWorld(true);
+      }
+    } else if (postTileUpdate) {
+      if (state.mode === 'walk' || state.cameraView === 'walk') {
+        updateWalkCameraImmediate();
+        camera.updateMatrixWorld(true);
+      } else if (state.cameraView === 'cab') {
+        if (truck?.group) truck.group.updateMatrixWorld(true);
+        updateCabCameraImmediate();
+        camera.updateMatrixWorld(true);
+      } else if (state.cameraView === 'hood') {
+        camera.position.y += deltaY;
+        tmpCurrentLook.y += deltaY;
+        camera.lookAt(tmpCurrentLook);
+        camera.updateMatrixWorld(true);
+      }
+    }
   }
 
   // --- Main Animation Loop ---
@@ -6725,19 +6800,43 @@ export function createDesertGame({
     stepDrivingPhysics(dt);
 
     // 2. Ground F-150 cleanly at all 4 wheels via world.getGroundY or Google 3D Tiles raycast
-    if (inReal3d && !real3dCalibratedSettled && google3d && typeof google3d.getStats === 'function') {
-      const gStats = google3d.getStats();
-      if (gStats && gStats.groundCalibrated) {
-        real3dCalibratedSettled = true;
-        updateTruckGroundingAndTransform(dt, true);
-        if (state.mode === 'walk') {
-          state.walkY = getGroundYSafe(state.walkX, state.walkZ, state.truckY, true);
+    if (inReal3d) {
+      const calibrating = Boolean(google3d?.isCalibrating?.());
+      const calibGen =
+        typeof google3d?.getCalibrationGeneration === 'function'
+          ? google3d.getCalibrationGeneration()
+          : lastReal3dCalibGen;
+      const genChanged = calibGen !== lastReal3dCalibGen;
+      const settlingParked = real3dSettleTimer > 0 && Math.abs(state.speedMph) < 0.8;
+      const gStats =
+        !real3dCalibratedSettled && google3d && typeof google3d.getStats === 'function'
+          ? google3d.getStats()
+          : null;
+      const firstStatsCalibrated = Boolean(gStats && gStats.groundCalibrated);
+
+      if (calibrating || genChanged || settlingParked || firstStatsCalibrated) {
+        const prevTruckY = state.truckY;
+        const prevWalkY = state.walkY;
+        lastReal3dCalibGen = calibGen;
+        if (firstStatsCalibrated && !calibrating) {
+          real3dCalibratedSettled = true;
         }
+        updateTruckGroundingAndTransform(dt, true, true);
+        if (state.mode === 'walk') {
+          state.walkY = getGroundYSafe(state.walkX, state.walkZ, 0, true);
+        }
+        tmpPrevTruckPos.y = state.truckY;
+        const deltaY = state.mode === 'walk' ? state.walkY - prevWalkY : state.truckY - prevTruckY;
+        applyReal3DCameraVerticalSnap(deltaY, false);
       } else {
-        updateTruckGroundingAndTransform(dt, false);
+        updateTruckGroundingAndTransform(dt, false, false);
+      }
+
+      if (real3dSettleTimer > 0) {
+        real3dSettleTimer = Math.max(0, real3dSettleTimer - dt);
       }
     } else {
-      updateTruckGroundingAndTransform(dt, false);
+      updateTruckGroundingAndTransform(dt, false, false);
     }
 
     if (state.mode === 'walk') {
@@ -6778,6 +6877,26 @@ export function createDesertGame({
         try {
           google3d.update(dt, camera);
         } catch {}
+      }
+      // P0-R3D-2: If google3d.update() just updated its vertical street calibration on this frame,
+      // re-snap truck, walk pose & camera immediately before rendering (zero 1-frame underground/sky flash)
+      if (typeof google3d?.getCalibrationGeneration === 'function') {
+        const postCalibGen = google3d.getCalibrationGeneration();
+        if (postCalibGen !== lastReal3dCalibGen) {
+          const prevTruckY = state.truckY;
+          const prevWalkY = state.walkY;
+          lastReal3dCalibGen = postCalibGen;
+          updateTruckGroundingAndTransform(dt, true, true);
+          if (state.mode === 'walk') {
+            state.walkY = getGroundYSafe(state.walkX, state.walkZ, 0, true);
+            tmpPlayerWorldPos.set(state.walkX, state.walkY, state.walkZ);
+          } else {
+            tmpPlayerWorldPos.set(state.truckX, state.truckY, state.truckZ);
+          }
+          tmpPrevTruckPos.y = state.truckY;
+          const deltaY = state.mode === 'walk' ? state.walkY - prevWalkY : state.truckY - prevTruckY;
+          applyReal3DCameraVerticalSnap(deltaY, true);
+        }
       }
     } else {
       if (typeof world?.update === 'function') {

@@ -44,13 +44,13 @@ const GROUND_CACHE_SCALE = 3;   // ~0.33 m spatial grid cells
 const GROUND_CACHE_TTL_FRAMES = 10;
 const GROUND_CACHE_MAX_ENTRIES = 512;
 
-// 5-point street calibration cross around (0, 0) in meters
+// Tight 5-point street calibration cross around (0, 0) in meters (strictly inside open roadway)
 const CALIBRATION_OFFSETS = [
   [0, 0],
-  [7, 0],
-  [-7, 0],
-  [0, 7],
-  [0, -7],
+  [3.5, 0],
+  [-3.5, 0],
+  [0, 3.5],
+  [0, -3.5],
 ];
 
 // Camera wall-occlusion padding against 3D photogrammetry buildings
@@ -61,38 +61,38 @@ const CAM_MIN_GROUND_CLEARANCE_M = 0.65;
 
 const QUALITY_PROFILES = Object.freeze({
   ultra: Object.freeze({
-    errorTarget: 12,
-    maxDepth: 20,
-    lruMinSize: 280,
-    lruMaxSize: 420,
-    lruMinBytes: 110 * MB,
-    lruMaxBytes: 180 * MB,
+    errorTarget: 8,
+    maxDepth: 28,
+    lruMinSize: 500,
+    lruMaxSize: 750,
+    lruMinBytes: 180 * MB,
+    lruMaxBytes: 300 * MB,
+    downloadMaxJobs: 14,
+    parseMaxJobs: 6,
+    castShadow: true,
+    anisotropy: 4,
+  }),
+  high: Object.freeze({
+    errorTarget: 10,
+    maxDepth: 26,
+    lruMinSize: 380,
+    lruMaxSize: 550,
+    lruMinBytes: 140 * MB,
+    lruMaxBytes: 240 * MB,
     downloadMaxJobs: 10,
     parseMaxJobs: 4,
     castShadow: true,
     anisotropy: 4,
   }),
-  high: Object.freeze({
-    errorTarget: 14,
-    maxDepth: 18,
-    lruMinSize: 220,
-    lruMaxSize: 340,
-    lruMinBytes: 85 * MB,
-    lruMaxBytes: 140 * MB,
-    downloadMaxJobs: 8,
-    parseMaxJobs: 3,
-    castShadow: true,
-    anisotropy: 4,
-  }),
   mobile: Object.freeze({
-    errorTarget: 18,
-    maxDepth: 16,
-    lruMinSize: 140,
-    lruMaxSize: 220,
-    lruMinBytes: 55 * MB,
-    lruMaxBytes: 95 * MB,
-    downloadMaxJobs: 6,
-    parseMaxJobs: 2,
+    errorTarget: 12,
+    maxDepth: 24,
+    lruMinSize: 240,
+    lruMaxSize: 380,
+    lruMinBytes: 90 * MB,
+    lruMaxBytes: 160 * MB,
+    downloadMaxJobs: 8,
+    parseMaxJobs: 4,
     castShadow: false,
     anisotropy: 2,
   }),
@@ -177,10 +177,10 @@ export const REAL_LOCATIONS = Object.freeze({
   garage: Object.freeze({
     id: 'garage',
     name: 'Central Station Garage · 300 N Central Ave',
-    lat: 33.45242,
-    lon: -112.07388,
+    lat: 33.45235,
+    lon: -112.07383,
     elev: 331,
-    heading: 195,
+    heading: 180,
     mile: 406.2,
     tag: "CENTRAL STATION · 8'2\" BOOKED",
   }),
@@ -470,6 +470,7 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
   let calibrationElapsed = 0;
   let calibrationProbeCooldown = 0;
   let needsGroundCalibrationProbe = false;
+  let calibrationGeneration = 0;
 
   // Attribution & error tracking
   let cachedAttribution = DEFAULT_ATTRIBUTION;
@@ -697,6 +698,7 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
     calibrationElapsed = 0;
     calibrationProbeCooldown = 0;
     needsGroundCalibrationProbe = true;
+    calibrationGeneration++;
   }
 
   function applyLocationOrientation(loc, resetCalibration = true) {
@@ -771,7 +773,7 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
     // If the player/camera has already driven far away from the spawn origin, freeze calibration
     // so the world never shifts underfoot mid-drive.
     if (cam && cam.position && Number.isFinite(cam.position.x) && Number.isFinite(cam.position.z)) {
-      if (Math.hypot(cam.position.x, cam.position.z) > 45 && groundCalibrated) {
+      if (Math.hypot(cam.position.x, cam.position.z) > 45 && groundCalibrated && calibrationElapsed >= 1.5) {
         calibrationLocked = true;
         return;
       }
@@ -784,7 +786,7 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
       if (!ys || ys.length === 0) continue;
       // Lowest hit at each probe point represents open street/terrain rather than canopies/roofs
       const lowY = ys[0];
-      if (Number.isFinite(lowY) && lowY > -120 && lowY < 120) {
+      if (Number.isFinite(lowY) && lowY > -140 && lowY < 140) {
         _probeYs.push(lowY);
       }
     }
@@ -793,47 +795,49 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
 
     _probeYs.sort((a, b) => a - b);
 
-    // Guard against a single outlier photogrammetry pit while still preferring lowest street surface
+    // Guard against a single outlier photogrammetry pit while still preferring lowest open-street surface
     let streetWorldY = _probeYs[0];
     if (_probeYs.length >= 3 && _probeYs[1] - _probeYs[0] > 12) {
       streetWorldY = _probeYs[1];
     }
 
     const rawGroundY = streetWorldY - groundYOffset;
-    const desiredOffset = Math.max(-120, Math.min(120, -rawGroundY));
+    const desiredOffset = Math.max(-140, Math.min(140, -rawGroundY));
     if (!Number.isFinite(desiredOffset)) return;
 
-    if (calibrationSamples === 0) {
-      // Snap immediately on first ground arrival so F-150 starts flush on asphalt
+    const delta = Math.abs(desiredOffset - targetGroundYOffset);
+    const snapDelta = Math.abs(desiredOffset - groundYOffset);
+
+    if (calibrationSamples === 0 || snapDelta > 2.5) {
+      // Snap immediately on first ground arrival OR whenever refined street-level tiles replace
+      // a coarse LOD-0 mesh (never reject ±40m refinements while !calibrationLocked!)
       groundYOffset = desiredOffset;
       targetGroundYOffset = desiredOffset;
       northAlignGroup.position.y = groundYOffset;
+      calibrationGeneration++;
       syncGroupMatrices();
       invalidateGroundCache();
       groundCalibrated = true;
-      calibrationSamples = 1;
+      calibrationSamples++;
       stableCalibrationCount = 0;
     } else {
-      const delta = Math.abs(desiredOffset - targetGroundYOffset);
-      if (delta < 12.0) {
-        targetGroundYOffset = desiredOffset;
-        calibrationSamples++;
-        if (delta < 0.08) {
-          stableCalibrationCount++;
-        } else {
-          stableCalibrationCount = 0;
-        }
+      targetGroundYOffset = desiredOffset;
+      calibrationSamples++;
+      if (delta < 0.12) {
+        stableCalibrationCount++;
+      } else {
+        stableCalibrationCount = 0;
       }
     }
 
+    const visibleCount = tiles.visibleTiles ? tiles.visibleTiles.size : 0;
     const tilesIdle =
-      tiles.stats &&
+      Boolean(tiles.stats) &&
       tiles.stats.downloading === 0 &&
       tiles.stats.parsing === 0 &&
-      tiles.visibleTiles &&
-      tiles.visibleTiles.size > 0;
+      visibleCount >= 8;
 
-    if ((stableCalibrationCount >= 3 && tilesIdle && calibrationElapsed >= 1.2) || calibrationElapsed >= 5.0) {
+    if ((stableCalibrationCount >= 3 && tilesIdle && calibrationElapsed >= 1.5) || calibrationElapsed >= 6.5) {
       calibrationLocked = true;
     }
   }
@@ -1071,7 +1075,7 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
     const cached = groundCache.get(cacheKey);
 
     if (cached && frameIndex - cached.frame <= GROUND_CACHE_TTL_FRAMES) {
-      const y = selectSurfaceY(cached.ys, safeFallback, groundCalibrated);
+      const y = selectSurfaceY(cached.ys, safeFallback, calibrationLocked);
       return Number.isFinite(y) ? y : safeFallback;
     }
 
@@ -1083,14 +1087,14 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
         groundCache.clear();
       }
       groundCache.set(cacheKey, { frame: frameIndex, ys });
-      const chosen = selectSurfaceY(ys, safeFallback, groundCalibrated);
+      const chosen = selectSurfaceY(ys, safeFallback, calibrationLocked);
       return Number.isFinite(chosen) ? chosen : safeFallback;
     }
 
     // If the ray missed because the camera temporarily looked away from the ground tile,
     // gracefully reuse a recent valid cell entry if available, otherwise stay at safeFallback.
     if (cached && frameIndex - cached.frame <= GROUND_CACHE_TTL_FRAMES * 8) {
-      const y = selectSurfaceY(cached.ys, safeFallback, groundCalibrated);
+      const y = selectSurfaceY(cached.ys, safeFallback, calibrationLocked);
       return Number.isFinite(y) ? y : safeFallback;
     }
 
@@ -1240,6 +1244,7 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
       }
       if (Number.isFinite(groundYOffset)) {
         northAlignGroup.position.y = groundYOffset;
+        calibrationGeneration++;
         syncGroupMatrices();
         invalidateGroundCache();
       }
@@ -1261,6 +1266,14 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
     }
   }
 
+  function isCalibrating() {
+    return active && !disposed && !calibrationLocked;
+  }
+
+  function getCalibrationGeneration() {
+    return calibrationGeneration;
+  }
+
   function getStats() {
     const s = tiles && tiles.stats ? tiles.stats : null;
     return {
@@ -1271,6 +1284,7 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
       locationId: currentLocation ? currentLocation.id : null,
       groundCalibrated,
       calibrationLocked,
+      calibrationGeneration,
       groundYOffset,
       visibleTiles: tiles && tiles.visibleTiles ? tiles.visibleTiles.size : 0,
       activeTiles: tiles && tiles.activeTiles ? tiles.activeTiles.size : 0,
@@ -1340,6 +1354,8 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
     jumpToLocation,
     deactivate,
     isActive,
+    isCalibrating,
+    getCalibrationGeneration,
     getCurrentLocation,
     getAttribution,
     sampleTileGroundY,

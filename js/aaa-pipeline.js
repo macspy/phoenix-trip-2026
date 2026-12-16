@@ -35,9 +35,9 @@ let _csmUidCounter = 1;
 const QUALITY_PRESETS = Object.freeze({
   ultra: Object.freeze({
     pixelRatioCap: 1.25,
-    cascades: 3,
+    cascades: 2,
     shadowMapSize: 1024,
-    maxFar: 180,
+    maxFar: 130,
     gtao: true,
     gtaoBlend: 0.52,
     gtaoHalfRes: true,
@@ -71,9 +71,9 @@ const QUALITY_PRESETS = Object.freeze({
   }),
   high: Object.freeze({
     pixelRatioCap: 1.0,
-    cascades: 3,
+    cascades: 2,
     shadowMapSize: 1024,
-    maxFar: 180,
+    maxFar: 120,
     gtao: true,
     gtaoBlend: 0.45,
     gtaoHalfRes: true,
