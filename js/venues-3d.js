@@ -2374,6 +2374,10 @@ function buildCentralStationVenue(THREE, animHooks, shared) {
     new THREE.PlaneGeometry(16.0, 16.2),
     pbr.createTiledVariant('asphaltLot', 3, 3, {
       color: 0xd0d0d4,
+      roughness: 0.94,
+      clearcoat: 0,
+      envMapIntensity: 0.20,
+      normalScale: 0.35,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1
@@ -3284,9 +3288,10 @@ function buildSonestaVenue(THREE, animHooks, shared) {
     new THREE.MeshStandardMaterial({
       map: lotTex,
       normalMap: cloneTextureRepeat(pbr.textures.asphaltLot.normalMap, 4, 2),
-      normalScale: new THREE.Vector2(0.75, 0.75),
+      normalScale: new THREE.Vector2(0.35, 0.35),
       roughnessMap: cloneTextureRepeat(pbr.textures.asphaltLot.roughnessMap, 4, 2),
-      roughness: 0.92,
+      roughness: 0.94,
+      envMapIntensity: 0.20,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1
@@ -3534,6 +3539,10 @@ function buildHIEVenue(THREE, animHooks, shared) {
     new THREE.PlaneGeometry(18.0, 11.0),
     pbr.createTiledVariant('asphaltLot', 3, 2, {
       color: 0xd0d0d4,
+      roughness: 0.94,
+      clearcoat: 0,
+      envMapIntensity: 0.20,
+      normalScale: 0.35,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1
@@ -3635,9 +3644,10 @@ function buildHIEVenue(THREE, animHooks, shared) {
     new THREE.MeshStandardMaterial({
       map: hieLotTex,
       normalMap: cloneTextureRepeat(pbr.textures.asphaltLot.normalMap, 4, 2),
-      normalScale: new THREE.Vector2(0.75, 0.75),
+      normalScale: new THREE.Vector2(0.35, 0.35),
       roughnessMap: cloneTextureRepeat(pbr.textures.asphaltLot.roughnessMap, 4, 2),
-      roughness: 0.92,
+      roughness: 0.94,
+      envMapIntensity: 0.20,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1
@@ -3698,11 +3708,13 @@ function buildFuentesRallyVenue(THREE, animHooks, shared) {
   const g = new THREE.Group();
   const pbr = shared.pbr;
 
-  // Sleek Dark-Basalt Volcanic Desert Plaza (real honed volcanic PBR normal/roughness/clearcoat!)
+  // Sleek Dark-Basalt Volcanic Desert Plaza (calibrated low envMapIntensity + smooth normalScale — zero sparkle specks!)
   const basaltPlazaMat = pbr.createTiledVariant('darkBasalt', 6, 6, {
     color: 0x3b3d44,
-    roughness: 0.72,
-    normalScale: 1.15
+    roughness: 0.82,
+    clearcoat: 0,
+    envMapIntensity: 0.24,
+    normalScale: 0.35
   });
   const pad = new THREE.Mesh(new THREE.BoxGeometry(42.0, 0.24, 38.0), basaltPlazaMat);
   pad.position.set(0, 0.12, 0);
@@ -3746,14 +3758,19 @@ function buildFuentesRallyVenue(THREE, animHooks, shared) {
 
   const obsidianMat = pbr.createTiledVariant('darkBasalt', 3, 2, {
     color: 0x22242c,
-    roughness: 0.38,
-    metalness: 0.45,
-    normalScale: 1.05
+    roughness: 0.56,
+    metalness: 0.38,
+    clearcoat: 0,
+    envMapIntensity: 0.28,
+    normalScale: 0.35
   });
   const darkSlateMat = pbr.createTiledVariant('darkBasalt', 4, 2, {
     color: 0x2c303a,
-    roughness: 0.42,
-    metalness: 0.55
+    roughness: 0.60,
+    metalness: 0.42,
+    clearcoat: 0,
+    envMapIntensity: 0.26,
+    normalScale: 0.35
   });
   const gunmetalMat = pbr.get('brushedSteel', {
     color: 0x3b404d,
@@ -4823,11 +4840,12 @@ function buildPhoenixStreetGrid(THREE, animHooks, shared) {
   const ixMat = new THREE.MeshStandardMaterial({
     map: ixTex,
     normalMap: cloneTextureRepeat(roadNormalBase, 2, 2),
-    normalScale: new THREE.Vector2(0.75, 0.75),
+    normalScale: new THREE.Vector2(0.35, 0.35),
     roughnessMap: cloneTextureRepeat(roadRoughBase, 2, 2),
     aoMap: cloneTextureRepeat(roadAoBase, 2, 2),
-    aoMapIntensity: 0.55,
-    roughness: 0.92,
+    aoMapIntensity: 0.48,
+    roughness: 0.94,
+    envMapIntensity: 0.20,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1
@@ -4835,9 +4853,10 @@ function buildPhoenixStreetGrid(THREE, animHooks, shared) {
   const compassIxMat = new THREE.MeshStandardMaterial({
     map: compassIxTex,
     normalMap: cloneTextureRepeat(roadNormalBase, 2, 2),
-    normalScale: new THREE.Vector2(0.70, 0.70),
+    normalScale: new THREE.Vector2(0.35, 0.35),
     roughnessMap: cloneTextureRepeat(roadRoughBase, 2, 2),
-    roughness: 0.88,
+    roughness: 0.92,
+    envMapIntensity: 0.20,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1
@@ -4880,9 +4899,10 @@ function buildPhoenixStreetGrid(THREE, animHooks, shared) {
       new THREE.MeshStandardMaterial({
         map: rTex,
         normalMap: nTex,
-        normalScale: new THREE.Vector2(0.85, 0.85),
+        normalScale: new THREE.Vector2(0.35, 0.35),
         roughnessMap: rgTex,
         roughness: 0.94,
+        envMapIntensity: 0.20,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -1
@@ -4933,6 +4953,9 @@ function buildPhoenixStreetGrid(THREE, animHooks, shared) {
     new THREE.CircleGeometry(7.2, 24),
     pbr.createTiledVariant('asphaltRoad', 2, 2, {
       color: 0x808088,
+      roughness: 0.94,
+      envMapIntensity: 0.20,
+      normalScale: 0.35,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2
@@ -4947,7 +4970,7 @@ function buildPhoenixStreetGrid(THREE, animHooks, shared) {
   // Poles placed strictly at x = ±5.95 (well outside [-5.2, +5.2] roadbed & x = ±2.95 traffic lanes!)
   // Overhead contact & messenger wires ride high at y = 6.25m..6.95m (clear of ALL vehicles!)
   const catenarySteelMat = shared.brushedSteelMat;
-  const wireMat = new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.5, metalness: 0.7 });
+  const wireMat = new THREE.MeshStandardMaterial({ color: 0x22262e, roughness: 0.65, metalness: 0.35, envMapIntensity: 0.35 });
   const catZPositions = [-63, -40, -14, 15, 42];
   for (const cz of catZPositions) {
     for (const side of [-1, 1]) {
@@ -4971,11 +4994,11 @@ function buildPhoenixStreetGrid(THREE, animHooks, shared) {
   }
   // Longitudinal overhead contact & messenger catenary wires along N Central Ave (x = ±0.72)
   for (const wx of [-0.72, 0.72]) {
-    const contactWire = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 114, 5), wireMat);
+    const contactWire = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 114, 6), wireMat);
     contactWire.rotation.x = Math.PI * 0.5;
     contactWire.position.set(wx, 6.28, -9);
     g.add(contactWire);
-    const messengerWire = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 114, 5), wireMat);
+    const messengerWire = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 114, 6), wireMat);
     messengerWire.rotation.x = Math.PI * 0.5;
     messengerWire.position.set(wx, 6.82, -9);
     g.add(messengerWire);

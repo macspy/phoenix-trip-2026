@@ -1590,9 +1590,11 @@ function createSharedKit(THREE) {
     }),
     obsidianWall: pbr.createTiledVariant('darkBasalt', 4, 2, {
       color: 0x2a2e38,
-      roughness: 0.34,
+      roughness: 0.56,
       metalness: 0.32,
-      normalScale: [1.25, 1.25],
+      clearcoat: 0,
+      envMapIntensity: 0.28,
+      normalScale: [0.35, 0.35],
     }),
 
     // Physical clearcoat architectural glass from pbr-materials.js

@@ -34,32 +34,35 @@ let _csmUidCounter = 1;
 
 const QUALITY_PRESETS = Object.freeze({
   ultra: Object.freeze({
-    pixelRatioCap: 2.0,
+    pixelRatioCap: 1.25,
     cascades: 3,
-    shadowMapSize: 2048,
-    maxFar: 260,
+    shadowMapSize: 1024,
+    maxFar: 180,
     gtao: true,
-    gtaoBlend: 0.65,
+    gtaoBlend: 0.52,
+    gtaoHalfRes: true,
     gtaoParams: Object.freeze({
-      radius: 0.45,
+      radius: 0.36,
       distanceExponent: 1.8,
       thickness: 1.0,
       scale: 1.0,
-      samples: 16,
+      samples: 8,
     }),
     pdParams: Object.freeze({
       lumaPhi: 10,
       depthPhi: 2,
       normalPhi: 3,
-      radius: 4,
+      radius: 3,
       radiusExponent: 1,
-      rings: 2,
-      samples: 16,
+      rings: 1,
+      samples: 8,
     }),
     bloom: true,
-    bloomStrength: 0.34,
-    bloomRadius: 0.45,
-    bloomThreshold: 0.92,
+    bloomStrength: 0.24,
+    bloomStrengthNight: 0.36,
+    bloomRadius: 0.42,
+    bloomThreshold: 1.62,
+    bloomThresholdNight: 1.08,
     csm: true,
     smaa: true,
     grade: true,
@@ -67,32 +70,35 @@ const QUALITY_PRESETS = Object.freeze({
     dof: false,
   }),
   high: Object.freeze({
-    pixelRatioCap: 1.5,
+    pixelRatioCap: 1.0,
     cascades: 3,
     shadowMapSize: 1024,
-    maxFar: 220,
+    maxFar: 180,
     gtao: true,
-    gtaoBlend: 0.55,
+    gtaoBlend: 0.45,
+    gtaoHalfRes: true,
     gtaoParams: Object.freeze({
-      radius: 0.42,
+      radius: 0.32,
       distanceExponent: 1.8,
       thickness: 1.0,
       scale: 1.0,
-      samples: 8,
+      samples: 6,
     }),
     pdParams: Object.freeze({
       lumaPhi: 10,
       depthPhi: 2,
       normalPhi: 3,
-      radius: 4,
+      radius: 3,
       radiusExponent: 1,
-      rings: 2,
-      samples: 8,
+      rings: 1,
+      samples: 6,
     }),
     bloom: true,
-    bloomStrength: 0.32,
+    bloomStrength: 0.24,
+    bloomStrengthNight: 0.36,
     bloomRadius: 0.42,
-    bloomThreshold: 0.92,
+    bloomThreshold: 1.62,
+    bloomThresholdNight: 1.08,
     csm: true,
     smaa: true,
     grade: true,
@@ -103,29 +109,32 @@ const QUALITY_PRESETS = Object.freeze({
     pixelRatioCap: 1.25,
     cascades: 2,
     shadowMapSize: 1024,
-    maxFar: 150,
+    maxFar: 130,
     gtao: false,
-    gtaoBlend: 0.5,
+    gtaoBlend: 0.4,
+    gtaoHalfRes: true,
     gtaoParams: Object.freeze({
-      radius: 0.4,
+      radius: 0.3,
       distanceExponent: 1.8,
       thickness: 1.0,
       scale: 1.0,
-      samples: 8,
+      samples: 6,
     }),
     pdParams: Object.freeze({
       lumaPhi: 10,
       depthPhi: 2,
       normalPhi: 3,
-      radius: 4,
+      radius: 3,
       radiusExponent: 1,
-      rings: 2,
-      samples: 8,
+      rings: 1,
+      samples: 6,
     }),
     bloom: true,
-    bloomStrength: 0.24,
-    bloomRadius: 0.36,
-    bloomThreshold: 0.95,
+    bloomStrength: 0.22,
+    bloomStrengthNight: 0.34,
+    bloomRadius: 0.38,
+    bloomThreshold: 1.62,
+    bloomThresholdNight: 1.08,
     csm: true,
     smaa: false,
     grade: true,
@@ -434,8 +443,29 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     }
   }
 
-  // 2. Configure renderer tone mapping & sRGB output (OutputPass uses these directly)
-  const baseExposure = clamp(finiteOr(options.baseExposure, 1.04), 0.5, 2.0);
+  // 2. Configure renderer tone mapping, sRGB output & accurate full-frame telemetry
+  const baseExposure = clamp(finiteOr(options.baseExposure, 1.0), 0.5, 2.0);
+  const hasRendererInfo = Boolean(renderer.info && typeof renderer.info === 'object');
+  const canResetRendererInfo = Boolean(hasRendererInfo && typeof renderer.info.reset === 'function');
+  const prevInfoAutoReset = hasRendererInfo ? renderer.info.autoReset : undefined;
+  if (canResetRendererInfo) {
+    try {
+      renderer.info.autoReset = false;
+    } catch {
+      // Ignore read-only mock renderer.info
+    }
+  }
+  const hasSceneEnvIntensity = 'environmentIntensity' in scene;
+  const prevSceneEnvIntensity = hasSceneEnvIntensity ? scene.environmentIntensity : undefined;
+  let currentEnvIntensity = 0.58;
+  if (hasSceneEnvIntensity) {
+    try {
+      scene.environmentIntensity = currentEnvIntensity;
+    } catch {
+      // Ignore
+    }
+  }
+
   try {
     renderer.toneMapping =
       THREE.AgXToneMapping !== undefined ? THREE.AgXToneMapping : THREE.ACESFilmicToneMapping;
@@ -461,26 +491,97 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   const _sunColor = new THREE.Color(0xfff1d6);
   const _tmpColor = new THREE.Color();
 
-  // Read initial viewport dimensions safely
-  let viewportWidth = 1280;
-  let viewportHeight = 720;
-  try {
-    if (typeof renderer.getSize === 'function') {
-      renderer.getSize(_tmpSize);
-      if (Number.isFinite(_tmpSize.x) && _tmpSize.x > 0) viewportWidth = Math.round(_tmpSize.x);
-      if (Number.isFinite(_tmpSize.y) && _tmpSize.y > 0) viewportHeight = Math.round(_tmpSize.y);
-    }
-  } catch {
-    // Keep defaults
+  function getFallbackViewportWidth(currentW) {
+    const domW = renderer.domElement ? Number(renderer.domElement.clientWidth) : 0;
+    if (Number.isFinite(domW) && domW > 0) return Math.round(domW);
+    const winW = typeof window !== 'undefined' ? Number(window.innerWidth) : 0;
+    if (Number.isFinite(winW) && winW > 0) return Math.round(winW);
+    if (Number.isFinite(currentW) && currentW > 0) return Math.round(currentW);
+    return 1280;
   }
-  if (finiteOr(options.width, 0) > 0) viewportWidth = Math.round(options.width);
-  if (finiteOr(options.height, 0) > 0) viewportHeight = Math.round(options.height);
-  viewportWidth = Math.max(32, viewportWidth);
-  viewportHeight = Math.max(32, viewportHeight);
 
-  const initialQuality = normalizeQuality(options.quality) || detectDefaultQuality();
+  function getFallbackViewportHeight(currentH) {
+    const domH = renderer.domElement ? Number(renderer.domElement.clientHeight) : 0;
+    if (Number.isFinite(domH) && domH > 0) return Math.round(domH);
+    const winH = typeof window !== 'undefined' ? Number(window.innerHeight) : 0;
+    if (Number.isFinite(winH) && winH > 0) return Math.round(winH);
+    if (Number.isFinite(currentH) && currentH > 0) return Math.round(currentH);
+    return 720;
+  }
+
+  function readInitialViewport() {
+    let w = 0;
+    let h = 0;
+    const optW = finiteOr(options.width, 0);
+    const optH = finiteOr(options.height, 0);
+    if (optW > 0) w = Math.round(optW);
+    if (optH > 0) h = Math.round(optH);
+
+    // Prefer live canvas CSS layout dimensions over uninitialized HTML 300x150 defaults
+    const domW = renderer.domElement ? Number(renderer.domElement.clientWidth) : 0;
+    const domH = renderer.domElement ? Number(renderer.domElement.clientHeight) : 0;
+    if (w <= 0 && Number.isFinite(domW) && domW > 0) w = Math.round(domW);
+    if (h <= 0 && Number.isFinite(domH) && domH > 0) h = Math.round(domH);
+
+    let rendererW = 0;
+    let rendererH = 0;
+    try {
+      if (typeof renderer.getSize === 'function') {
+        renderer.getSize(_tmpSize);
+        if (Number.isFinite(_tmpSize.x) && _tmpSize.x > 0) rendererW = Math.round(_tmpSize.x);
+        if (Number.isFinite(_tmpSize.y) && _tmpSize.y > 0) rendererH = Math.round(_tmpSize.y);
+      }
+    } catch {
+      // Keep defaults
+    }
+
+    const winW = typeof window !== 'undefined' ? Number(window.innerWidth) : 0;
+    const winH = typeof window !== 'undefined' ? Number(window.innerHeight) : 0;
+    const isHtmlCanvasDefault = rendererW === 300 && rendererH === 150;
+
+    if (w <= 0) {
+      if (rendererW > 0 && !(isHtmlCanvasDefault && Number.isFinite(winW) && winW > 0)) {
+        w = rendererW;
+      } else if (Number.isFinite(winW) && winW > 0) {
+        w = Math.round(winW);
+      } else if (rendererW > 0) {
+        w = rendererW;
+      } else {
+        w = 1280;
+      }
+    }
+    if (h <= 0) {
+      if (rendererH > 0 && !(isHtmlCanvasDefault && Number.isFinite(winH) && winH > 0)) {
+        h = rendererH;
+      } else if (Number.isFinite(winH) && winH > 0) {
+        h = Math.round(winH);
+      } else if (rendererH > 0) {
+        h = rendererH;
+      } else {
+        h = 720;
+      }
+    }
+
+    return {
+      w: Math.max(32, w),
+      h: Math.max(32, h),
+    };
+  }
+
+  const initViewport = readInitialViewport();
+  let viewportWidth = initViewport.w;
+  let viewportHeight = initViewport.h;
+
+  const initialQuality =
+    normalizeQuality(options.quality) || (options.isMobile ? 'mobile' : detectDefaultQuality());
   let currentQuality = initialQuality;
   const initPreset = QUALITY_PRESETS[currentQuality];
+
+  // Track explicit user overrides so auto day/night bloom respects manual setOptions()
+  let userOverrideBloomStrength =
+    options.bloomStrength !== undefined && Number.isFinite(Number(options.bloomStrength));
+  let userOverrideBloomThreshold =
+    options.bloomThreshold !== undefined && Number.isFinite(Number(options.bloomThreshold));
 
   // Runtime mutable options state
   const optsState = {
@@ -505,12 +606,15 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
 
   let activeCamera = camera;
   let currentPixelRatio = Math.min(getDevicePixelRatio(), initPreset.pixelRatioCap);
-  let sunIntensity = 2.0;
+  let sunIntensity = 1.95;
   let derivedNightFactor = 0.0;
-  let currentExposure = 1.0;
+  let currentExposure = 0.94;
+  let currentBloomStrength = optsState.bloomStrength;
+  let currentBloomThreshold = optsState.bloomThreshold;
   let currentSpeedFactor = 0.0;
   let currentDofFocus = optsState.dofFocus;
   let elapsedTime = 0.0;
+  let gtaoViewMode = 'normal'; // 'normal' | 'cab' | 'engine'
 
   let disposed = false;
   let useFallbackRenderer = false;
@@ -518,7 +622,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   let warnedCsm = false;
   let warnedGtao = false;
 
-  // Camera frustum tracking for CSM auto-updates (supports dynamic speed FOV boost!)
+  // Camera frustum tracking for CSM auto-updates (debounced to avoid per-frame thrash)
   let lastCamFov = finiteOr(activeCamera.fov, 60);
   let lastCamAspect = finiteOr(activeCamera.aspect, viewportWidth / viewportHeight);
   let lastCamNear = finiteOr(activeCamera.near, 0.1);
@@ -527,7 +631,9 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   // ============================================================================
   // 3. SPHERICAL HARMONICS LIGHTPROBE GI + PMREM SKY IBL
   // ============================================================================
-  const lightProbeIntensity = clamp(finiteOr(options.lightProbeIntensity, 0.65), 0, 2.0);
+  const lightProbeIntensity = clamp(finiteOr(options.lightProbeIntensity, 0.38), 0, 2.0);
+  const indoorLightProbeIntensity = Math.min(lightProbeIntensity, 0.18);
+  let currentLightProbeIntensity = lightProbeIntensity;
   let lightProbe = null;
   let pmremGenerator = null;
   let currentPmremRT = null;
@@ -727,15 +833,50 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   }
 
   // ============================================================================
-  // 4. CASCADED SHADOW MAPS (CSM)
+  // 4. CASCADED SHADOW MAPS (CSM) & HEMISPHERE AMBIENT CALIBRATION
   // ============================================================================
   let csm = null;
   let csmFailed = false;
   let csmInstanceId = 0;
-  let csmSyncAccum = 0;
   let lastSceneChildCount = -1;
   const injectedMaterials = new Set();
   const suppressedDirLights = new Map();
+  const trackedHemiLights = new Map();
+
+  function registerHemisphereLight(obj) {
+    if (!obj || !obj.isHemisphereLight) return;
+    if (!trackedHemiLights.has(obj)) {
+      const orig = finiteOr(obj.intensity, 0.5);
+      trackedHemiLights.set(obj, { origIntensity: orig, lastApplied: orig });
+    }
+  }
+
+  function calibrateHemisphereLights(isIndoors, nightFactor) {
+    if (trackedHemiLights.size === 0) return;
+    const outdoorCap = 0.54 * (1 - nightFactor) + 0.42 * nightFactor;
+    trackedHemiLights.forEach((entry, light) => {
+      if (!light) return;
+      const cur = finiteOr(light.intensity, entry.origIntensity);
+      if (Math.abs(cur - entry.lastApplied) > 1e-4) {
+        entry.origIntensity = cur;
+      }
+      const targetCap = isIndoors ? 0.28 : outdoorCap;
+      const desired = Math.min(entry.origIntensity, targetCap);
+      if (Math.abs(cur - desired) > 1e-4) {
+        light.intensity = desired;
+      }
+      entry.lastApplied = desired;
+    });
+  }
+
+  function restoreHemisphereLights() {
+    trackedHemiLights.forEach((entry, light) => {
+      if (light) {
+        light.intensity = entry.origIntensity;
+      }
+    });
+    trackedHemiLights.clear();
+  }
 
   function suppressExternalDirectionalLights(root) {
     if (!root || typeof root.traverse !== 'function') return;
@@ -743,7 +884,12 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   }
 
   function traverseSuppressLights(obj) {
-    if (!obj || !obj.isDirectionalLight) return;
+    if (!obj) return;
+    if (obj.isHemisphereLight) {
+      registerHemisphereLight(obj);
+      return;
+    }
+    if (!obj.isDirectionalLight) return;
     if (obj.userData && (obj.userData.__aaaCsmLight || obj.userData.__keepWithCsm)) return;
     if (!suppressedDirLights.has(obj)) {
       suppressedDirLights.set(obj, {
@@ -769,7 +915,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     if (!csm || !Array.isArray(csm.lights)) return;
     const enabled = Boolean(optsState.csm);
     const effectiveIntensity =
-      _sunDir.y < -0.02 ? Math.min(sunIntensity, 0.65) : sunIntensity;
+      _sunDir.y < -0.02 ? Math.min(sunIntensity, 0.65) : Math.min(sunIntensity, 2.2);
 
     for (let i = 0; i < csm.lights.length; i++) {
       const light = csm.lights[i];
@@ -781,8 +927,8 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       light.intensity = effectiveIntensity;
 
       if (light.shadow) {
-        light.shadow.bias = -0.0003;
-        light.shadow.normalBias = 0.038;
+        light.shadow.bias = -0.0004;
+        light.shadow.normalBias = 0.03;
       }
 
       if (enabled) {
@@ -833,6 +979,11 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   // Reusable traversal callback (ZERO per-call closure allocations)
   function traverseSyncCsm(obj) {
     if (!obj) return;
+    if (obj.isHemisphereLight) {
+      registerHemisphereLight(obj);
+      return;
+    }
+    if (!csm) return;
     if (obj.isDirectionalLight) {
       traverseSuppressLights(obj);
       return;
@@ -849,7 +1000,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   }
 
   function syncMaterials(root = scene) {
-    if (disposed || !csm || !root || typeof root.traverse !== 'function') return;
+    if (disposed || !root || typeof root.traverse !== 'function') return;
     try {
       root.traverse(traverseSyncCsm);
       if (root === scene && Array.isArray(scene.children)) {
@@ -907,6 +1058,17 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     // Fast path: if cascade count matches, resize shadow maps in-place with zero shader recompiles
     if (csm && csm.cascades === cascades) {
       csm.maxFar = maxFar;
+      csm.lightNear = 0.5;
+      csm.lightFar = 420;
+      csm.lightMargin = 80;
+      csm.shadowBias = -0.0004;
+      for (let i = 0; i < csm.lights.length; i++) {
+        const light = csm.lights[i];
+        if (light && light.shadow && light.shadow.camera) {
+          light.shadow.camera.near = 0.5;
+          light.shadow.camera.far = 420;
+        }
+      }
       if (csm.shadowMapSize !== shadowMapSize) {
         csm.shadowMapSize = shadowMapSize;
         for (let i = 0; i < csm.lights.length; i++) {
@@ -942,10 +1104,10 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
         lightDirection: _csmLightDir.clone(),
         camera: activeCamera,
         lightIntensity: sunIntensity,
-        lightNear: 1,
-        lightFar: 600,
-        lightMargin: 140,
-        shadowBias: -0.0003,
+        lightNear: 0.5,
+        lightFar: 420,
+        lightMargin: 80,
+        shadowBias: -0.0004,
       });
       csm.fade = true;
       applyCsmLightSettings();
@@ -956,6 +1118,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       csmFailed = true;
       csm = null;
       restoreExternalDirectionalLights();
+      syncMaterials(scene);
       if (!warnedCsm) {
         warnedCsm = true;
         console.warn('[aaa-pipeline] CSM initialization failed, using scene lights:', err?.message || err);
@@ -977,7 +1140,51 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   let outputPass = null;
   let smaaPass = null;
 
+  function syncRendererBackingSize() {
+    try {
+      if (typeof renderer.setPixelRatio === 'function') {
+        renderer.setPixelRatio(currentPixelRatio);
+      }
+    } catch {
+      // Ignore mock renderer without setPixelRatio
+    }
+    try {
+      if (typeof renderer.setSize === 'function') {
+        renderer.setSize(viewportWidth, viewportHeight, false);
+      }
+    } catch {
+      // Ignore mock renderer without setSize
+    }
+  }
+
+  function syncGtaoResolution() {
+    if (!gtaoPass) return;
+    const preset = QUALITY_PRESETS[currentQuality];
+    const physW = Math.max(32, Math.round(viewportWidth * currentPixelRatio));
+    const physH = Math.max(32, Math.round(viewportHeight * currentPixelRatio));
+    const scale = preset && preset.gtaoHalfRes ? 0.5 : 1.0;
+    const aoW = Math.max(32, Math.floor(physW * scale));
+    const aoH = Math.max(32, Math.floor(physH * scale));
+    try {
+      if (typeof gtaoPass.setSize === 'function') {
+        gtaoPass.setSize(aoW, aoH);
+      }
+    } catch {
+      // Ignore
+    }
+  }
+
+  function resetRenderInfo() {
+    if (!canResetRendererInfo) return;
+    try {
+      renderer.info.reset();
+    } catch {
+      // Ignore
+    }
+  }
+
   function applyPresetToPasses(preset) {
+    gtaoViewMode = 'normal';
     if (gtaoPass) {
       try {
         gtaoPass.blendIntensity = preset.gtaoBlend;
@@ -994,9 +1201,9 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     }
 
     if (bloomPass) {
-      bloomPass.strength = optsState.bloomStrength;
+      bloomPass.strength = currentBloomStrength;
       bloomPass.radius = optsState.bloomRadius;
-      bloomPass.threshold = optsState.bloomThreshold;
+      bloomPass.threshold = currentBloomThreshold;
       bloomPass.enabled = Boolean(optsState.bloom);
     }
 
@@ -1024,12 +1231,15 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
   }
 
   function initComposer() {
+    // Always sync backing WebGL canvas size FIRST so it NEVER stays stuck at HTML 300x150 default
+    syncRendererBackingSize();
+
     try {
-      try {
-        renderer.setPixelRatio(currentPixelRatio);
-      } catch {
-        // Ignore mock renderer without setPixelRatio
-      }
+      const physW = Math.max(32, Math.round(viewportWidth * currentPixelRatio));
+      const physH = Math.max(32, Math.round(viewportHeight * currentPixelRatio));
+      const aoScale = initPreset.gtaoHalfRes ? 0.5 : 1.0;
+      const aoW = Math.max(32, Math.floor(physW * aoScale));
+      const aoH = Math.max(32, Math.floor(physH * aoScale));
 
       const rtType =
         THREE.HalfFloatType !== undefined ? THREE.HalfFloatType : THREE.UnsignedByteType;
@@ -1054,9 +1264,9 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       renderPass = new RenderPass(scene, activeCamera);
       composer.addPass(renderPass);
 
-      // Pass 2: Ground-Truth Ambient Occlusion (GTAO + Poisson Denoise)
+      // Pass 2: Ground-Truth Ambient Occlusion (half-res GTAO + Poisson Denoise composited onto full-res HDR)
       try {
-        gtaoPass = new GTAOPass(scene, activeCamera, viewportWidth, viewportHeight);
+        gtaoPass = new GTAOPass(scene, activeCamera, aoW, aoH);
         gtaoPass.output = GTAOPass.OUTPUT.Default;
         gtaoPass.blendIntensity = initPreset.gtaoBlend;
         gtaoPass.updateGtaoMaterial(initPreset.gtaoParams);
@@ -1117,8 +1327,6 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       // Pass 7: Post-Tonemap sRGB Subpixel Morphological Anti-Aliasing (SMAA)
       if (typeof Image !== 'undefined') {
         try {
-          const physW = Math.max(32, Math.round(viewportWidth * currentPixelRatio));
-          const physH = Math.max(32, Math.round(viewportHeight * currentPixelRatio));
           smaaPass = new SMAAPass(physW, physH);
           smaaPass.enabled = Boolean(optsState.smaa);
           composer.addPass(smaaPass);
@@ -1128,9 +1336,10 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
         }
       }
 
-      // Sync all added passes to exact (viewportWidth * currentPixelRatio, viewportHeight * currentPixelRatio)
+      // Sync all added passes to exact physical viewport, then restore half-res GTAO targets
       composer.setPixelRatio(currentPixelRatio);
       composer.setSize(viewportWidth, viewportHeight);
+      syncGtaoResolution();
       applyPresetToPasses(initPreset);
     } catch (err) {
       useFallbackRenderer = true;
@@ -1310,11 +1519,11 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       }
     }
 
-    // 4. Parse & clamp sun intensity cleanly
+    // 4. Parse & clamp sun intensity cleanly (balanced <= 2.2 for crisp key-to-ambient shadow contrast)
     if (intensity !== undefined && intensity !== null) {
       const parsed = Number(intensity);
       if (Number.isFinite(parsed)) {
-        sunIntensity = clamp(parsed, 0, 8.0);
+        sunIntensity = clamp(parsed, 0, 2.2);
       }
     }
 
@@ -1327,9 +1536,16 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
 
   function resize(w, h) {
     if (disposed) return;
-    const nw = Math.round(finiteOr(w, viewportWidth));
-    const nh = Math.round(finiteOr(h, viewportHeight));
-    if (nw <= 0 || nh <= 0) return;
+    const rawW = Number(w);
+    const rawH = Number(h);
+    const nw =
+      Number.isFinite(rawW) && rawW > 0
+        ? Math.round(rawW)
+        : getFallbackViewportWidth(viewportWidth);
+    const nh =
+      Number.isFinite(rawH) && rawH > 0
+        ? Math.round(rawH)
+        : getFallbackViewportHeight(viewportHeight);
 
     viewportWidth = Math.max(32, nw);
     viewportHeight = Math.max(32, nh);
@@ -1337,18 +1553,14 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     const preset = QUALITY_PRESETS[currentQuality];
     currentPixelRatio = Math.min(getDevicePixelRatio(), preset.pixelRatioCap);
 
-    try {
-      if (typeof renderer.setPixelRatio === 'function') {
-        renderer.setPixelRatio(currentPixelRatio);
-      }
-    } catch {
-      // Ignore
-    }
+    // ALWAYS update backing WebGLRenderer canvas size (NEVER leave stuck at 300x150!)
+    syncRendererBackingSize();
 
     if (composer && !useFallbackRenderer) {
       try {
         composer.setPixelRatio(currentPixelRatio);
         composer.setSize(viewportWidth, viewportHeight);
+        syncGtaoResolution();
       } catch (err) {
         console.warn('[aaa-pipeline] Composer resize warning:', err?.message || err);
       }
@@ -1375,12 +1587,16 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     currentQuality = normalized;
     const preset = QUALITY_PRESETS[currentQuality];
 
-    // Apply preset defaults cleanly
+    // Apply preset defaults cleanly and resume dynamic day/night bloom modulation
+    userOverrideBloomStrength = false;
+    userOverrideBloomThreshold = false;
     optsState.gtao = preset.gtao;
     optsState.bloom = preset.bloom;
     optsState.bloomStrength = preset.bloomStrength;
     optsState.bloomRadius = preset.bloomRadius;
     optsState.bloomThreshold = preset.bloomThreshold;
+    currentBloomStrength = preset.bloomStrength;
+    currentBloomThreshold = preset.bloomThreshold;
     optsState.csm = preset.csm;
     optsState.smaa = preset.smaa;
     optsState.grade = preset.grade;
@@ -1388,18 +1604,13 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     optsState.dof = preset.dof;
 
     currentPixelRatio = Math.min(getDevicePixelRatio(), preset.pixelRatioCap);
-    try {
-      if (typeof renderer.setPixelRatio === 'function') {
-        renderer.setPixelRatio(currentPixelRatio);
-      }
-    } catch {
-      // Ignore
-    }
+    syncRendererBackingSize();
 
     if (composer && !useFallbackRenderer) {
       try {
         composer.setPixelRatio(currentPixelRatio);
         composer.setSize(viewportWidth, viewportHeight);
+        syncGtaoResolution();
       } catch {
         // Ignore
       }
@@ -1422,12 +1633,16 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
 
     if (opts.bloomStrength !== undefined && Number.isFinite(Number(opts.bloomStrength))) {
       optsState.bloomStrength = clamp(Number(opts.bloomStrength), 0, 2.5);
+      currentBloomStrength = optsState.bloomStrength;
+      userOverrideBloomStrength = true;
     }
     if (opts.bloomRadius !== undefined && Number.isFinite(Number(opts.bloomRadius))) {
       optsState.bloomRadius = clamp(Number(opts.bloomRadius), 0, 1.5);
     }
     if (opts.bloomThreshold !== undefined && Number.isFinite(Number(opts.bloomThreshold))) {
       optsState.bloomThreshold = clamp(Number(opts.bloomThreshold), 0, 5.0);
+      currentBloomThreshold = optsState.bloomThreshold;
+      userOverrideBloomThreshold = true;
     }
     if (opts.dofFocus !== undefined && Number.isFinite(Number(opts.dofFocus))) {
       optsState.dofFocus = clamp(Number(opts.dofFocus), 0.25, 500);
@@ -1452,12 +1667,14 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       optsState.motionBlur = clamp(Number(opts.motionBlur), 0, 0.05);
     }
 
-    if (gtaoPass) gtaoPass.enabled = Boolean(optsState.gtao);
+    if (gtaoPass) {
+      gtaoPass.enabled = Boolean(optsState.gtao) && gtaoViewMode !== 'cab';
+    }
     if (bloomPass) {
       bloomPass.enabled = Boolean(optsState.bloom);
-      bloomPass.strength = optsState.bloomStrength;
+      bloomPass.strength = currentBloomStrength;
       bloomPass.radius = optsState.bloomRadius;
-      bloomPass.threshold = optsState.bloomThreshold;
+      bloomPass.threshold = currentBloomThreshold;
     }
     if (bokehPass) {
       bokehPass.enabled = Boolean(optsState.dof);
@@ -1524,7 +1741,13 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     const stateObj = state && typeof state === 'object' ? state : null;
     const cameraChanged = stateObj && stateObj.camera ? syncCamera(stateObj.camera) : false;
 
-    // 2. Update CSM frustums if camera projection changed (e.g. dynamic speed FOV boost)
+    // 2. Sync newly added scene root children ONLY when child count changes (ZERO periodic timer!)
+    const childCount = Array.isArray(scene.children) ? scene.children.length : lastSceneChildCount;
+    if (childCount !== lastSceneChildCount) {
+      syncMaterials(scene);
+    }
+
+    // 3. Update CSM frustums ONLY on meaningful camera projection changes (avoid per-frame thrash)
     if (csm && optsState.csm) {
       try {
         const fov = finiteOr(activeCamera.fov, lastCamFov);
@@ -1534,24 +1757,16 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
 
         if (
           cameraChanged ||
-          Math.abs(fov - lastCamFov) > 0.35 ||
-          Math.abs(aspect - lastCamAspect) > 0.002 ||
-          Math.abs(near - lastCamNear) > 0.001 ||
-          Math.abs(far - lastCamFar) > 1.0
+          Math.abs(fov - lastCamFov) > 1.2 ||
+          Math.abs(aspect - lastCamAspect) > 0.01 ||
+          Math.abs(near - lastCamNear) > 0.04 ||
+          Math.abs(far - lastCamFar) > 50.0
         ) {
           csm.updateFrustums();
           lastCamFov = fov;
           lastCamAspect = aspect;
           lastCamNear = near;
           lastCamFar = far;
-        }
-
-        // Periodic O(1)-fast material sync for newly streamed tiles, pedestrians, traffic, interiors
-        csmSyncAccum += safeDt;
-        const childCount = Array.isArray(scene.children) ? scene.children.length : lastSceneChildCount;
-        if (csmSyncAccum >= 0.85 || childCount !== lastSceneChildCount) {
-          csmSyncAccum = 0;
-          syncMaterials(scene);
         }
 
         if (typeof activeCamera.updateMatrixWorld === 'function') {
@@ -1569,20 +1784,83 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       }
     }
 
-    // 3. Smooth Eye-Adaptation Auto-Exposure, Speed Motion Blur, Time & DoF Focus
+    // 4. Rebalanced Lighting, Auto-Exposure, Dynamic Day/Night Bloom & View-Aware GTAO
+    const preset = QUALITY_PRESETS[currentQuality];
     const isIndoors = Boolean(stateObj && stateObj.isIndoors);
     const isWalking = Boolean(stateObj && stateObj.isWalking);
+    const cameraView = stateObj && typeof stateObj.cameraView === 'string' ? stateObj.cameraView : '';
     const speedMph = stateObj ? Math.abs(finiteOr(stateObj.speedMph, 0)) : 0;
     const nightFactor =
       stateObj && Number.isFinite(Number(stateObj.nightFactor))
         ? clamp(Number(stateObj.nightFactor), 0, 1)
         : derivedNightFactor;
 
+    // 4a. Smoothly attenuate LightProbe GI, PMREM environmentIntensity & HemisphereLight indoors/outdoors
+    const lightingAlpha = dampAlpha(4.5, safeDt);
+    const targetProbeIntensity = isIndoors ? indoorLightProbeIntensity : lightProbeIntensity;
+    currentLightProbeIntensity += (targetProbeIntensity - currentLightProbeIntensity) * lightingAlpha;
+    if (lightProbe) {
+      lightProbe.intensity = currentLightProbeIntensity;
+    }
+
+    const targetEnvIntensity = isIndoors
+      ? 0.24
+      : 0.58 * (1 - nightFactor) + 0.46 * nightFactor;
+    currentEnvIntensity += (targetEnvIntensity - currentEnvIntensity) * lightingAlpha;
+    if (hasSceneEnvIntensity) {
+      scene.environmentIntensity = currentEnvIntensity;
+    }
+    calibrateHemisphereLights(isIndoors, nightFactor);
+
+    // 4b. Auto-Exposure Eye Adaptation (crisp 0.94 outdoors / 0.88 indoors / 1.06 night — zero white blowout!)
     const targetExposure = isIndoors
-      ? 1.36
-      : 1.0 + nightFactor * 0.14;
-    currentExposure += (targetExposure - currentExposure) * dampAlpha(2.4, safeDt);
+      ? 0.88
+      : 0.94 + nightFactor * 0.12;
+    currentExposure += (targetExposure - currentExposure) * dampAlpha(3.2, safeDt);
     const finalExposure = clamp(currentExposure * optsState.exposureBias, 0.45, 2.25);
+
+    // 4c. Dynamic Day/Night Bloom (1.62/0.24 daytime -> 1.08/0.36 night, respecting manual overrides)
+    if (bloomPass) {
+      const bloomAlpha = dampAlpha(4.5, safeDt);
+      if (!userOverrideBloomThreshold) {
+        const targetThresh =
+          preset.bloomThreshold * (1 - nightFactor) + preset.bloomThresholdNight * nightFactor;
+        currentBloomThreshold += (targetThresh - currentBloomThreshold) * bloomAlpha;
+        bloomPass.threshold = currentBloomThreshold;
+      }
+      if (!userOverrideBloomStrength) {
+        const targetStrength =
+          preset.bloomStrength * (1 - nightFactor) + preset.bloomStrengthNight * nightFactor;
+        currentBloomStrength += (targetStrength - currentBloomStrength) * bloomAlpha;
+        bloomPass.strength = currentBloomStrength;
+      }
+    }
+
+    // 4d. View-Aware GTAO: bypass completely in-cab (zero dash/binnacle stipple), tighten in engine bay
+    if (gtaoPass) {
+      const inEngine = cameraView === 'engine';
+      const inCab = Boolean(
+        cameraView === 'cab' ||
+          (stateObj && stateObj.inCab === true) ||
+          (activeCamera && finiteOr(activeCamera.near, 0.35) <= 0.12 && !isWalking && !inEngine)
+      );
+      const nextGtaoMode = inCab ? 'cab' : inEngine ? 'engine' : 'normal';
+      if (nextGtaoMode !== gtaoViewMode) {
+        gtaoViewMode = nextGtaoMode;
+        if (nextGtaoMode === 'engine') {
+          gtaoPass.blendIntensity = Math.min(preset.gtaoBlend, 0.32);
+          if (gtaoPass.gtaoMaterial && gtaoPass.gtaoMaterial.uniforms && gtaoPass.gtaoMaterial.uniforms.radius) {
+            gtaoPass.gtaoMaterial.uniforms.radius.value = 0.16;
+          }
+        } else if (nextGtaoMode === 'normal') {
+          gtaoPass.blendIntensity = preset.gtaoBlend;
+          if (gtaoPass.gtaoMaterial && gtaoPass.gtaoMaterial.uniforms && gtaoPass.gtaoMaterial.uniforms.radius) {
+            gtaoPass.gtaoMaterial.uniforms.radius.value = preset.gtaoParams.radius;
+          }
+        }
+      }
+      gtaoPass.enabled = Boolean(optsState.gtao) && !inCab;
+    }
 
     // Zero motion blur when parked or walking on foot
     const targetSpeedFactor = isWalking ? 0.0 : clamp((speedMph - 42.0) / 55.0, 0.0, 1.0);
@@ -1618,7 +1896,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       bokehPass.uniforms.maxblur.value = optsState.dofMaxBlur;
     }
 
-    // 4. Execute Post-Processing Composer (with self-healing bulletproof fallback)
+    // 5. Execute Post-Processing Composer (with true full-frame telemetry & bulletproof fallback)
     const gl = typeof renderer.getContext === 'function' ? renderer.getContext() : null;
     if (gl && typeof gl.isContextLost === 'function' && gl.isContextLost()) {
       updateStats(safeDt);
@@ -1627,6 +1905,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
 
     if (composer && !useFallbackRenderer) {
       try {
+        resetRenderInfo();
         composer.render(safeDt);
       } catch (err) {
         // First try disabling GTAO (most common failure on limited WebGL2/mobile drivers)
@@ -1638,6 +1917,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
             console.warn('[aaa-pipeline] GTAOPass failed during render, disabling AO:', err?.message || err);
           }
           try {
+            resetRenderInfo();
             composer.render(safeDt);
             updateStats(safeDt);
             return;
@@ -1660,6 +1940,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
             renderer.setRenderTarget(null);
           }
           renderer.toneMappingExposure = baseExposure * finalExposure;
+          resetRenderInfo();
           renderer.render(scene, activeCamera);
         } catch {
           // Swallow secondary context errors
@@ -1667,6 +1948,7 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
       }
     } else {
       try {
+        resetRenderInfo();
         renderer.render(scene, activeCamera);
       } catch {
         // Swallow context errors safely
@@ -1681,9 +1963,26 @@ export function createAAAPipeline(THREE, renderer, scene, camera, options = {}) 
     disposed = true;
     iblProbeJobId++;
 
-    // 1. Dispose CSM and restore any suppressed scene directional lights
+    // 0. Restore renderer.info.autoReset & scene lighting defaults
+    if (canResetRendererInfo && prevInfoAutoReset !== undefined) {
+      try {
+        renderer.info.autoReset = prevInfoAutoReset;
+      } catch {
+        // Ignore
+      }
+    }
+    if (hasSceneEnvIntensity && prevSceneEnvIntensity !== undefined) {
+      try {
+        scene.environmentIntensity = prevSceneEnvIntensity;
+      } catch {
+        // Ignore
+      }
+    }
+
+    // 1. Dispose CSM and restore any suppressed scene directional/hemisphere lights
     destroyCsm();
     restoreExternalDirectionalLights();
+    restoreHemisphereLights();
 
     // 2. Dispose IBL / PMREM / CubeRT / LightProbe
     if (currentPmremRT) {

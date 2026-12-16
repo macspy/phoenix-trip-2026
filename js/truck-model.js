@@ -1601,18 +1601,23 @@ function createSculptedHoodGeometry(THREE, hingeY, hingeZ) {
     const uz = clamp((z - zRear) / (zFront - zRear), 0, 1);
     const ux = clamp(Math.abs(x) / halfW, 0, 1);
 
-    // Base slope from cowl down to grille nose + crisp waterfall front brow roll
-    let y = 1.312 - uz * 0.054;
-    if (uz > 0.84) {
-      const noseT = (uz - 0.84) / 0.16;
-      y -= noseT * noseT * 0.048;
+    // Match front-fender top profile smoothly so hood lip sits 100% flush across the clean 8mm shutline!
+    const fenderY = z <= 2.66
+      ? 1.310 - clamp((z - 1.328) / (2.66 - 1.328), 0, 1) * 0.052
+      : 1.258 - Math.pow(clamp((z - 2.66) / (2.788 - 2.66), 0, 1), 2) * 0.036;
+
+    // Gentle transverse automotive crown rising inward from flush fender edge + crisp 4mm beveled lip
+    let y = fenderY + (1 - ux * ux) * 0.014;
+    if (ux > 0.92) {
+      const edgeT = (ux - 0.92) / 0.08;
+      y -= edgeT * edgeT * 0.004;
     }
 
-    // Gentle transverse automotive crown + soft outer fender-seam roll-off
-    y -= ux * ux * 0.016;
-    if (ux > 0.90) {
-      const edgeT = (ux - 0.90) / 0.10;
-      y -= edgeT * edgeT * 0.012;
+    // Smooth rolled waterfall front brow over the grille aperture (fades smoothly to 0 at fender seam)
+    if (uz > 0.86) {
+      const noseT = (uz - 0.86) / 0.14;
+      const centerMask = Math.max(0, 1 - ux * ux);
+      y -= noseT * noseT * 0.018 * centerMask;
     }
 
     // Iconic 12th-Gen F-150 trapezoidal raised center power-dome & twin crisp creases
@@ -1624,10 +1629,10 @@ function createSculptedHoodGeometry(THREE, hingeY, hingeZ) {
       // Smooth S-step rise into raised plateau
       const s = clamp((1.12 - distDome) / 0.34, 0, 1);
       const smoothStep = s * s * (3 - 2 * s);
-      const domeHeight = (0.044 - uz * 0.010) * domeLenEnv;
+      const domeHeight = (0.042 - uz * 0.009) * domeLenEnv;
       // Subtle center crown on power dome + crisp shoulder ridge highlight
-      const shoulderCrease = Math.exp(-Math.pow((distDome - 0.86) / 0.09, 2)) * 0.006 * domeLenEnv;
-      const centerArch = Math.max(0, 1 - distDome * distDome) * 0.009 * domeLenEnv;
+      const shoulderCrease = Math.exp(-Math.pow((distDome - 0.86) / 0.09, 2)) * 0.005 * domeLenEnv;
+      const centerArch = Math.max(0, 1 - distDome * distDome) * 0.008 * domeLenEnv;
       y += smoothStep * domeHeight + shoulderCrease + centerArch;
     }
 
@@ -3548,11 +3553,40 @@ export function createF150Truck(THREE, spec = {}) {
     badge.rotation.y = side > 0 ? Math.PI / 2 : -Math.PI / 2;
     frontClipGroup.add(badge);
 
-    // Crisp recessed dark hood-to-fender panel gap shutline channel
-    const hoodGapStrip = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.012, 1.42), seamShadowMat);
-    hoodGapStrip.position.set(side * 0.806, 1.275, 2.04);
-    hoodGapStrip.rotation.x = 0.040;
-    frontClipGroup.add(hoodGapStrip);
+    // Conformal curved recessed dark hood-to-fender shutline backing channel (tucked 11mm BELOW fender/hood top -> ZERO z-fighting!)
+    {
+      const steps = 18;
+      const z0 = 1.336;
+      const z1 = 2.776;
+      const xIn = side * 0.799;
+      const xOut = side * 0.813;
+      const posArr = [];
+      const idxArr = [];
+      for (let i = 0; i <= steps; i++) {
+        const z = z0 + ((z1 - z0) * i) / steps;
+        const y = frontFenderYTop(z) - 0.011;
+        posArr.push(xIn, y, z, xOut, y, z);
+      }
+      for (let i = 0; i < steps; i++) {
+        const a0 = i * 2;
+        const b0 = a0 + 1;
+        const a1 = (i + 1) * 2;
+        const b1 = a1 + 1;
+        if (side > 0) {
+          idxArr.push(a0, a1, b1, a0, b1, b0);
+        } else {
+          idxArr.push(a0, b1, a1, a0, b0, b1);
+        }
+      }
+      const gapGeom = new THREE.BufferGeometry();
+      gapGeom.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+      gapGeom.setIndex(idxArr);
+      gapGeom.computeVertexNormals();
+      const hoodGapStrip = new THREE.Mesh(gapGeom, seamShadowMat);
+      hoodGapStrip.castShadow = false;
+      hoodGapStrip.receiveShadow = true;
+      frontClipGroup.add(hoodGapStrip);
+    }
   }
 
   // Hollow recessed engine bay compartment (x: -0.78..+0.78, y: 0.56..1.28, z: +1.12..+2.68)
@@ -4265,10 +4299,45 @@ export function createF150Truck(THREE, spec = {}) {
   cabGroup.add(exteriorCabFrameHideGroup);
 
   for (const side of [1, -1]) {
-    // Black rubber roof drip-rail channel strips seated cleanly into crowned roof shoulders
-    const dripRail = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.012, 1.08), rubberSealMat);
-    dripRail.position.set(side * (ROOF_HALF_W - 0.14), ROOF_Y + 0.016, (ROOF_FRONT_Z + ROOF_REAR_Z) * 0.5);
-    cabGroup.add(dripRail);
+    // Conformal curved black rubber roof drip-rail strips following sculptedRoof arch (ZERO roof z-fighting!)
+    {
+      const rSteps = 14;
+      const rZMin = ROOF_REAR_Z - 0.025;
+      const rZMax = ROOF_FRONT_Z + 0.025;
+      const rHalfW = ROOF_HALF_W + 0.016;
+      const railX = side * (ROOF_HALF_W - 0.14);
+      const railHalfW = 0.010;
+      const ux = clamp(Math.abs(railX) / rHalfW, 0, 1);
+      const latArch = Math.cos(ux * Math.PI * 0.5) * 0.044;
+      const cantDrop = ux > 0.85 ? -Math.pow((ux - 0.85) / 0.15, 1.8) * 0.020 : 0;
+      const ribFactor = Math.exp(-Math.pow((Math.abs(railX) - 0.36) / 0.036, 2)) * 0.008;
+      const zStart = ROOF_REAR_Z + 0.02;
+      const zEnd = ROOF_FRONT_Z - 0.02;
+      const posArr = [];
+      const idxArr = [];
+      for (let i = 0; i <= rSteps; i++) {
+        const z = zStart + ((zEnd - zStart) * i) / rSteps;
+        const uz = clamp((z - rZMin) / (rZMax - rZMin), 0, 1);
+        const roofTopY = ROOF_Y - 0.008 + latArch + Math.sin(uz * Math.PI) * (0.016 + ribFactor) + cantDrop;
+        const y = roofTopY + 0.0038;
+        posArr.push(railX - railHalfW, y, z, railX + railHalfW, y, z);
+      }
+      for (let i = 0; i < rSteps; i++) {
+        const a0 = i * 2;
+        const b0 = a0 + 1;
+        const a1 = (i + 1) * 2;
+        const b1 = a1 + 1;
+        idxArr.push(a0, a1, b1, a0, b1, b0);
+      }
+      const railGeom = new THREE.BufferGeometry();
+      railGeom.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+      railGeom.setIndex(idxArr);
+      railGeom.computeVertexNormals();
+      const dripRail = new THREE.Mesh(railGeom, rubberSealMat);
+      dripRail.castShadow = false;
+      dripRail.receiveShadow = true;
+      cabGroup.add(dripRail);
+    }
 
     // Sloped exterior A-pillar (hidden in-cab!)
     exteriorCabFrameHideGroup.add(createStrut(
@@ -5161,6 +5230,37 @@ export function createF150Truck(THREE, spec = {}) {
   // ============================================================================
   const dustSystem = createDesertDustSystem(THREE);
   rootGroup.add(dustSystem.points);
+
+  // Enable crisp CSM castShadow & receiveShadow across ALL opaque exterior body, wheel, bed,
+  // bumper, grille, mirror & chassis meshes (skipping glass, decals, shadow plane & beam cones!)
+  const beamConeSet = new Set(beamCones);
+  rootGroup.traverse((obj) => {
+    if (!obj || !obj.isMesh) return;
+    if (obj === contactShadowMesh || beamConeSet.has(obj)) {
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+      return;
+    }
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    const isTransparentOrAdditive = mats.some(
+      (m) => m && (m.transparent || m.opacity < 0.98 || m.depthWrite === false || m.blending === THREE.AdditiveBlending)
+    );
+    const isSeamOrDecal =
+      mats.some((m) => m === seamShadowMat) ||
+      obj.geometry?.type === 'PlaneGeometry' ||
+      obj.geometry?.type === 'RingGeometry' ||
+      obj.geometry?.type === 'CircleGeometry';
+    if (isTransparentOrAdditive) {
+      obj.castShadow = false;
+      obj.receiveShadow = false;
+    } else if (isSeamOrDecal) {
+      obj.castShadow = false;
+      obj.receiveShadow = true;
+    } else {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+  });
 
   // ============================================================================
   // 5. LIVE SPEC APPLICATION (`applySpec`), `setCabMode(inCab)`, `setHoodOpen(open)` & HEADLIGHTS

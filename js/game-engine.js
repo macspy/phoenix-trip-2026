@@ -70,110 +70,110 @@ const FALLBACK_REAL_LOCATIONS = Object.freeze([
   Object.freeze({
     id: 'studio_city',
     name: 'Studio City · Ventura Blvd & Laurel Canyon',
-    lat: 34.1431,
-    lon: -118.3965,
+    lat: 34.14344,
+    lon: -118.39682,
     elev: 192,
-    heading: 90,
+    heading: 84,
     mile: 0.0,
     tag: 'STUDIO CITY, CA',
   }),
   Object.freeze({
     id: 'burbank',
     name: 'Costco #677 Burbank · I-5 Exit 146B',
-    lat: 34.1795,
-    lon: -118.3204,
+    lat: 34.18521,
+    lon: -118.32360,
     elev: 175,
-    heading: 130,
+    heading: 330,
     mile: 7.5,
     tag: 'BURBANK, CA · $4.839',
   }),
   Object.freeze({
     id: 'gorgonio',
     name: 'San Gorgonio Pass · Wind Farm',
-    lat: 33.9182,
-    lon: -116.5881,
+    lat: 33.91611,
+    lon: -116.61452,
     elev: 365,
-    heading: 105,
+    heading: 104,
     mile: 105.0,
     tag: 'I-10 SAN GORGONIO',
   }),
   Object.freeze({
     id: 'palmdesert',
     name: 'Costco #441 Palm Desert · Exit 131',
-    lat: 33.7768,
-    lon: -116.3948,
+    lat: 33.80339,
+    lon: -116.38959,
     elev: 75,
-    heading: 110,
+    heading: 0,
     mile: 128.8,
     tag: 'PALM DESERT, CA · $4.159',
   }),
   Object.freeze({
     id: 'coachella',
     name: "Love's #207 Coachella · Exit 146",
-    lat: 33.7136,
-    lon: -116.1707,
+    lat: 33.71708,
+    lon: -116.17044,
     elev: -20,
-    heading: 100,
+    heading: 300,
     mile: 142.9,
     tag: 'COACHELLA, CA · $3.989*',
   }),
   Object.freeze({
     id: 'quartzsite',
     name: "Love's #286 Quartzsite · Exit 17",
-    lat: 33.6609,
-    lon: -114.2368,
+    lat: 33.66163,
+    lon: -114.24131,
     elev: 268,
-    heading: 90,
+    heading: 170,
     mile: 257.2,
     tag: 'QUARTZSITE, AZ · $2.849*',
   }),
   Object.freeze({
     id: 'wickenburg',
     name: 'Historic Wickenburg · US-60 & Frontier St',
-    lat: 33.9686,
-    lon: -112.7296,
+    lat: 33.96885,
+    lon: -112.73009,
     elev: 635,
-    heading: 145,
+    heading: 48,
     mile: 349.8,
     tag: 'WICKENBURG, AZ · US-60',
   }),
   Object.freeze({
     id: 'garage',
     name: 'Central Station Garage · 300 N Central Ave',
-    lat: 33.4519,
-    lon: -112.0742,
+    lat: 33.45242,
+    lon: -112.07388,
     elev: 331,
-    heading: 180,
+    heading: 195,
     mile: 406.2,
     tag: "CENTRAL STATION · 8'2\" BOOKED",
   }),
   Object.freeze({
     id: 'pcc',
     name: 'Phoenix Convention Center North · 100 N 3rd St',
-    lat: 33.4496,
-    lon: -112.0710,
+    lat: 33.44985,
+    lon: -112.06995,
     elev: 331,
-    heading: 90,
+    heading: 180,
     mile: 406.2,
     tag: 'AMERICAFEST 2026',
   }),
   Object.freeze({
     id: 'sonesta',
     name: 'Sonesta Select Camelback · 2101 E Camelback',
-    lat: 33.5089,
-    lon: -112.0380,
+    lat: 33.50927,
+    lon: -112.03779,
     elev: 365,
-    heading: 45,
+    heading: 90,
     mile: 406.2,
     tag: '#1 BASECAMP · CAMELBACK',
   }),
   Object.freeze({
     id: 'hie',
     name: 'Holiday Inn Express Airport North · 800 N 44th St',
-    lat: 33.4581,
-    lon: -111.9866,
+    lat: 33.45792,
+    lon: -111.98704,
     elev: 348,
-    heading: 90,
+    heading: 180,
     mile: 406.2,
     tag: '#2 BASECAMP · AIRPORT N',
   }),
@@ -460,6 +460,11 @@ function findClosestRealLocationForContext(mile, activeVenueId, locationsList = 
     if (venueMatch) return venueMatch;
   }
   const m = Number.isFinite(mile) ? mile : 0;
+  // P1-4: Snap anywhere in Studio City (< 5.2 mi) cleanly to 'studio_city' (never Burbank!)
+  if (m < 5.2) {
+    const studioCity = list.find((l) => l.id === 'studio_city');
+    if (studioCity) return studioCity;
+  }
   let best = list[0];
   let bestDist = Infinity;
   for (let i = 0; i < list.length; i++) {
@@ -1082,16 +1087,22 @@ export function createDesertGame({
       : 4800;
   const unitsPerMile = splineLength / totalMiles;
 
-  // --- Renderer ---
+  // --- Renderer (P0-1: Always set pixelRatio AND backing canvas size BEFORE createAAAPipeline!) ---
   const renderer = new THREE.WebGLRenderer({
     canvas,
     antialias: true,
     powerPreference: 'high-performance',
     alpha: false,
   });
-  renderer.setPixelRatio(Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2));
+  const initViewport = getViewportSize();
+  const initDeviceDpr =
+    typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+      ? window.devicePixelRatio
+      : 1;
+  renderer.setPixelRatio(Math.min(Math.max(initDeviceDpr, 1), 2));
+  renderer.setSize(initViewport.width, initViewport.height, false);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 1.0;
   if ('outputColorSpace' in renderer && THREE.SRGBColorSpace) {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
   }
@@ -1104,7 +1115,12 @@ export function createDesertGame({
   // --- Camera & OrbitControls (created early so AAA Pipeline, Sky & Real Earth 3D bind directly) ---
   const EXTERIOR_NEAR = 0.35;
   const CLOSE_NEAR = 0.08;
-  const camera = new THREE.PerspectiveCamera(54, 16 / 9, EXTERIOR_NEAR, 6500);
+  const camera = new THREE.PerspectiveCamera(
+    54,
+    initViewport.width / Math.max(1, initViewport.height),
+    EXTERIOR_NEAR,
+    6500
+  );
   let controls = null;
   if (typeof OrbitControls === 'function') {
     controls = new OrbitControls(camera, canvas);
@@ -1398,11 +1414,11 @@ export function createDesertGame({
   }
 
   // Dedicated Scene-Level Fill Lighting for Real Earth 3D Mode (active when world.group is hidden!)
-  const real3dHemiLight = new THREE.HemisphereLight(0xa8d0ea, 0x6b5c4d, 0.95);
+  const real3dHemiLight = new THREE.HemisphereLight(0xa8d0ea, 0x6b5c4d, 0.48);
   real3dHemiLight.visible = false;
-  const real3dAmbientLight = new THREE.AmbientLight(0x525866, 0.24);
+  const real3dAmbientLight = new THREE.AmbientLight(0x525866, 0.12);
   real3dAmbientLight.visible = false;
-  const real3dSunLight = new THREE.DirectionalLight(0xfff1d6, 2.0);
+  const real3dSunLight = new THREE.DirectionalLight(0xfff1d6, 1.95);
   real3dSunLight.position.set(120, 160, 80);
   real3dSunLight.castShadow = false;
   real3dSunLight.visible = false;
@@ -1445,8 +1461,8 @@ export function createDesertGame({
   const pbrEnvs = !aaaPipeline || !atmosphere ? createSouthwestPbrEnvironments(THREE, renderer) : null;
   if (pbrEnvs) {
     scene.environment = pbrEnvs.dayTexture;
-    if ('environmentIntensity' in scene) {
-      scene.environmentIntensity = 1.06;
+    if ('environmentIntensity' in scene && (!aaaPipeline || aaaPipelineFailed)) {
+      scene.environmentIntensity = 0.58;
     }
   }
 
@@ -1490,6 +1506,10 @@ export function createDesertGame({
   const tmpPlayerWorldPos = new THREE.Vector3();
   const tmpFuelPortWorld = new THREE.Vector3();
   const tmpSkyFogColor = new THREE.Color();
+  const tmpClipOrigin = new THREE.Vector3();
+  const tmpClipCandidate = new THREE.Vector3();
+  const tmpClipResult = new THREE.Vector3();
+  let real3dClipRatio = 1;
 
   // Zero-GC reusable state bags for AAA subsystems
   const atmoSunState = { progress: 0, skyT: 0, mile: 0, isIndoors: false, cameraPos: camera.position };
@@ -1531,12 +1551,15 @@ export function createDesertGame({
   };
   const aaaRenderState = {
     camera,
+    cameraView: 'chase',
+    inCab: false,
     isIndoors: false,
     isWalking: false,
     speedMph: 0,
     nightFactor: 0,
     time: 0,
     dofFocus: 14,
+    focusDistance: 14,
   };
   const interiorZoneResult = { isIndoors: false, reverbZone: 'outdoor', interiorId: null };
   const renderStatsOut = {
@@ -1969,13 +1992,13 @@ export function createDesertGame({
       const dx = px - pad.x;
       const dz = pz - pad.z;
       if (dx * dx + dz * dz > 55 * 55) continue;
-      const rot = Number(pad.heading) || 0;
+      const rot = Number.isFinite(pad.heading) ? pad.heading : Math.PI * 0.5;
       const cosR = Math.cos(-rot);
       const sinR = Math.sin(-rot);
       const lx = dx * cosR + dz * sinR;
       const lz = -dx * sinR + dz * cosR;
       const isCstore = pad.id === 'quartzsite' || pad.id === 'coachella' || pad.id === 'pilot_e15';
-      if (isCstore && lx >= -31 && lx <= -7.5 && Math.abs(lz) <= 18.5) {
+      if (isCstore && lx >= -24.5 && lx <= -6.6 && Math.abs(lz) <= 11.2) {
         interiorZoneResult.isIndoors = true;
         interiorZoneResult.reverbZone = 'cstore';
         interiorZoneResult.interiorId = pad.id;
@@ -2881,15 +2904,15 @@ export function createDesertGame({
   }
 
   function syncPbrEnvironmentForNight(isNight) {
-    // When AAA Pipeline + Physical Atmosphere own live PMREM/SH IBL, don't clobber scene.environment
-    if (aaaPipeline && !aaaPipelineFailed && atmosphere) return;
+    // When AAA Pipeline owns live PMREM/SH IBL & environmentIntensity, NEVER clobber scene.environmentIntensity
+    if (aaaPipeline && !aaaPipelineFailed) return;
     if (!pbrEnvs) return;
     const nextTex = isNight ? pbrEnvs.twilightTexture : pbrEnvs.dayTexture;
     if (scene.environment !== nextTex) {
       scene.environment = nextTex;
     }
     if ('environmentIntensity' in scene) {
-      scene.environmentIntensity = isNight ? 0.86 : 1.06;
+      scene.environmentIntensity = isNight ? 0.46 : 0.58;
     }
   }
 
@@ -3124,6 +3147,98 @@ export function createDesertGame({
     camera.lookAt(tmpCurrentLook);
   }
 
+  /**
+   * P0-3: Real Earth 3D Camera Occlusion Pull-In against live Photorealistic 3D Tiles.
+   * Defensively supports BOTH in-place mutation of `desiredCamPos` AND a returned Vector3/{x,y,z}.
+   * Instant wall-safe pull-in prevents clipping inside photogrammetry walls; smooth ease-out avoids pop.
+   */
+  function applyReal3DCameraClip(originPos, desiredPos, dt = 0.016, immediate = false) {
+    if (
+      worldMode !== 'real3d' ||
+      !google3d ||
+      typeof google3d.clipCameraToTiles !== 'function'
+    ) {
+      real3dClipRatio = 1;
+      return false;
+    }
+    const unoccludedDist = originPos.distanceTo(desiredPos);
+    if (!Number.isFinite(unoccludedDist) || unoccludedDist < 0.35) {
+      real3dClipRatio = 1;
+      return false;
+    }
+
+    tmpClipOrigin.copy(originPos);
+    tmpClipCandidate.copy(desiredPos);
+
+    let clippedVec = tmpClipCandidate;
+    try {
+      const res = google3d.clipCameraToTiles(tmpClipOrigin, tmpClipCandidate);
+      if (
+        res &&
+        typeof res === 'object' &&
+        Number.isFinite(res.x) &&
+        Number.isFinite(res.y) &&
+        Number.isFinite(res.z)
+      ) {
+        clippedVec = tmpClipResult.set(res.x, res.y, res.z);
+      }
+    } catch {
+      return false;
+    }
+
+    if (
+      !Number.isFinite(clippedVec.x) ||
+      !Number.isFinite(clippedVec.y) ||
+      !Number.isFinite(clippedVec.z)
+    ) {
+      return false;
+    }
+
+    const movedSq = clippedVec.distanceToSquared(desiredPos);
+    if (immediate) {
+      if (movedSq > 1e-4) {
+        desiredPos.copy(clippedVec);
+        return true;
+      }
+      return false;
+    }
+
+    if (movedSq > 1e-4) {
+      const clippedDist = originPos.distanceTo(clippedVec);
+      const targetRatio = clamp(clippedDist / unoccludedDist, 0.08, 1);
+      if (targetRatio >= 0.995) {
+        desiredPos.copy(clippedVec);
+        real3dClipRatio = targetRatio;
+        return true;
+      }
+      if (targetRatio <= real3dClipRatio) {
+        // Pull in immediately so the camera never penetrates a photogrammetry building wall
+        real3dClipRatio = targetRatio;
+        desiredPos.copy(clippedVec);
+      } else {
+        // Smoothly ease back out as wall recedes, strictly bounded by wall clearance
+        real3dClipRatio = Math.min(targetRatio, lerp(real3dClipRatio, targetRatio, dampFactor(6.5, dt)));
+        if (targetRatio - real3dClipRatio < 0.01) {
+          real3dClipRatio = targetRatio;
+          desiredPos.copy(clippedVec);
+        } else {
+          const blend = clamp(real3dClipRatio / Math.max(1e-4, targetRatio), 0, 1);
+          desiredPos.lerpVectors(originPos, clippedVec, blend);
+        }
+      }
+      return true;
+    }
+
+    if (real3dClipRatio < 0.999) {
+      real3dClipRatio = lerp(real3dClipRatio, 1, dampFactor(6.0, dt));
+      if (real3dClipRatio > 0.995) real3dClipRatio = 1;
+      desiredPos.lerpVectors(originPos, desiredPos, real3dClipRatio);
+    } else {
+      real3dClipRatio = 1;
+    }
+    return false;
+  }
+
   function snapDrivingCameraToTruck() {
     chaseHeading = state.truckHeading;
     const fx = Math.sin(state.truckHeading);
@@ -3132,11 +3247,14 @@ export function createDesertGame({
     const rz = Math.sin(state.truckHeading);
 
     if (state.mode === 'walk' || state.cameraView === 'walk') {
+      real3dClipRatio = 1;
       updateWalkCameraImmediate();
     } else if (state.cameraView === 'cab') {
+      real3dClipRatio = 1;
       if (truck?.group) truck.group.updateMatrixWorld(true);
       updateCabCameraImmediate();
     } else if (state.cameraView === 'hood') {
+      real3dClipRatio = 1;
       camera.up.set(0, 1, 0);
       camera.position
         .copy(tmpTruckPos)
@@ -3154,6 +3272,10 @@ export function createDesertGame({
         tmpTruckPos.y + 34,
         tmpTruckPos.z - fz * 26 + rz * 12
       );
+      if (worldMode === 'real3d') {
+        tmpDesiredLook.set(tmpTruckPos.x, tmpTruckPos.y + 1.85, tmpTruckPos.z);
+        applyReal3DCameraClip(tmpDesiredLook, camera.position, 0.016, true);
+      }
       tmpCurrentLook.set(tmpTruckPos.x + fx * 14, tmpTruckPos.y + 1.0, tmpTruckPos.z + fz * 14);
       camera.lookAt(tmpCurrentLook);
     } else if (state.cameraView === 'orbit' && controls) {
@@ -3161,6 +3283,9 @@ export function createDesertGame({
       camera.up.set(0, 1, 0);
       camera.position.copy(pose.camPos);
       controls.target.copy(pose.target);
+      if (worldMode === 'real3d') {
+        applyReal3DCameraClip(controls.target, camera.position, 0.016, true);
+      }
       controls.update();
     } else {
       camera.up.set(0, 1, 0);
@@ -3168,6 +3293,10 @@ export function createDesertGame({
       const camZ = tmpTruckPos.z - fz * 10.6;
       const groundCamY = getGroundYSafe(camX, camZ, tmpTruckPos.y);
       camera.position.set(camX, Math.max(tmpTruckPos.y + 4.1, groundCamY + 2.2), camZ);
+      if (worldMode === 'real3d') {
+        tmpDesiredLook.set(tmpTruckPos.x, tmpTruckPos.y + 1.85, tmpTruckPos.z);
+        applyReal3DCameraClip(tmpDesiredLook, camera.position, 0.016, true);
+      }
       tmpCurrentLook.set(tmpTruckPos.x + fx * 8.2, tmpTruckPos.y + 1.5, tmpTruckPos.z + fz * 8.2);
       camera.lookAt(tmpCurrentLook);
     }
@@ -3428,7 +3557,7 @@ export function createDesertGame({
       id: 'enter_truck',
       kind: 'truck_door',
       label: 'Enter 2009 F-150',
-      prompt: '[E] / Tap: Enter F-150 (Drive / Cab)',
+      prompt: 'Enter F-150 (Drive / Cab)',
       action: 'enter_truck',
       x: state.truckX + tfx * 0.25,
       y: state.truckY + 1.2,
@@ -3441,7 +3570,7 @@ export function createDesertGame({
       id: 'pop_hood',
       kind: 'truck_hood',
       label: '5.4L Triton V8 Hood',
-      prompt: '[E] / Tap: Pop Hood & Inspect 5.4L V8',
+      prompt: 'Pop Hood & Inspect 5.4L V8',
       action: 'pop_hood',
       x: state.truckX + tfx * 2.85,
       y: state.truckY + 1.15,
@@ -4489,7 +4618,7 @@ export function createDesertGame({
   }
 
   /**
-   * Parks the F-150 cleanly outside ANY Phoenix venue & steps Jake out in Walk Mode facing its walk-in entrance!
+   * Parks the F-150 cleanly outside ANY Phoenix venue & steps driver out in Walk Mode facing its walk-in entrance!
    */
   function walkToVenue(venueId) {
     if (!venueId || venueId === 'truck') {
@@ -4770,22 +4899,19 @@ export function createDesertGame({
 
   function getViewportSize() {
     const parent = canvas.parentElement;
-    const width = Math.max(
-      1,
-      Math.floor(
-        canvas.clientWidth ||
-          (parent && parent.clientWidth) ||
-          (typeof window !== 'undefined' ? window.innerWidth : 1280)
-      )
-    );
-    const height = Math.max(
-      1,
-      Math.floor(
-        canvas.clientHeight ||
-          (parent && parent.clientHeight) ||
-          (typeof window !== 'undefined' ? window.innerHeight : 720)
-      )
-    );
+    const rect = typeof canvas.getBoundingClientRect === 'function' ? canvas.getBoundingClientRect() : null;
+    const rawW =
+      (canvas.clientWidth > 0 ? canvas.clientWidth : 0) ||
+      (rect && rect.width > 0 ? rect.width : 0) ||
+      (parent && parent.clientWidth > 0 ? parent.clientWidth : 0) ||
+      (typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 1280);
+    const rawH =
+      (canvas.clientHeight > 0 ? canvas.clientHeight : 0) ||
+      (rect && rect.height > 0 ? rect.height : 0) ||
+      (parent && parent.clientHeight > 0 ? parent.clientHeight : 0) ||
+      (typeof window !== 'undefined' && window.innerHeight > 0 ? window.innerHeight : 720);
+    const width = Math.max(1, Math.floor(rawW));
+    const height = Math.max(1, Math.floor(rawH));
     return { width, height };
   }
 
@@ -4813,6 +4939,7 @@ export function createDesertGame({
     forceIblRefresh = true;
     hasGroundSampleY = false;
     real3dCalibratedSettled = false;
+    real3dClipRatio = 1;
 
     updateTruckGroundingAndTransform(0.016, true);
     tmpPrevTruckPos.copy(tmpTruckPos);
@@ -4976,6 +5103,7 @@ export function createDesertGame({
       if (fuelAnim.active) {
         stopPumping();
       }
+      const prevActiveVenueId = state.activeVenueId;
       if (state.activeVenueId && state.activeVenueId !== 'truck') {
         state.activeVenueId = null;
         if (typeof onVenueFocus === 'function') onVenueFocus(null);
@@ -4985,7 +5113,7 @@ export function createDesertGame({
         optionalLocationId !== null && optionalLocationId !== undefined && optionalLocationId !== ''
           ? resolveRealLocationRecord(optionalLocationId, realLocationsList, realLocationId)
           : wasCustom
-            ? findClosestRealLocationForContext(state.mile, state.activeVenueId, realLocationsList)
+            ? findClosestRealLocationForContext(state.mile, prevActiveVenueId, realLocationsList)
             : resolveRealLocationRecord(realLocationId, realLocationsList);
 
       worldMode = 'real3d';
@@ -5003,6 +5131,7 @@ export function createDesertGame({
     // Deactivate Real Earth 3D cleanly and restore custom open world
     const wasReal3d = worldMode === 'real3d';
     worldMode = 'custom';
+    real3dClipRatio = 1;
     if (google3d && typeof google3d.deactivate === 'function') {
       try {
         google3d.deactivate();
@@ -5146,6 +5275,7 @@ export function createDesertGame({
     }
 
     syncWorldModeVisibility();
+    resize();
     emitHudUpdate();
     return getGraphicsOptions();
   }
@@ -5233,21 +5363,21 @@ export function createDesertGame({
       pipeStats && Number.isFinite(pipeStats.fps) && pipeStats.fps > 0
         ? Math.round(pipeStats.fps)
         : Math.round(smoothedFps);
-    renderStatsOut.drawCalls =
-      pipeStats && Number.isFinite(pipeStats.drawCalls)
-        ? pipeStats.drawCalls
-        : Number(rRender?.calls) || 0;
-    renderStatsOut.triangles =
-      pipeStats && Number.isFinite(pipeStats.triangles)
-        ? pipeStats.triangles
-        : Number(rRender?.triangles) || 0;
+    const pipeCalls =
+      pipeStats && Number.isFinite(pipeStats.drawCalls) ? Math.round(pipeStats.drawCalls) : null;
+    const pipeTris =
+      pipeStats && Number.isFinite(pipeStats.triangles) ? Math.round(pipeStats.triangles) : null;
+    const fallbackCalls = Number(rRender?.calls) || 0;
+    const fallbackTris = Number(rRender?.triangles) || 0;
+    renderStatsOut.drawCalls = pipeCalls !== null && pipeCalls > 0 ? pipeCalls : fallbackCalls;
+    renderStatsOut.triangles = pipeTris !== null && pipeTris > 0 ? pipeTris : fallbackTris;
     renderStatsOut.geometries =
-      pipeStats && Number.isFinite(pipeStats.geometries)
-        ? pipeStats.geometries
+      pipeStats && Number.isFinite(pipeStats.geometries) && pipeStats.geometries > 0
+        ? Math.round(pipeStats.geometries)
         : Number(rMem?.geometries) || 0;
     renderStatsOut.textures =
-      pipeStats && Number.isFinite(pipeStats.textures)
-        ? pipeStats.textures
+      pipeStats && Number.isFinite(pipeStats.textures) && pipeStats.textures > 0
+        ? Math.round(pipeStats.textures)
         : Number(rMem?.textures) || 0;
     renderStatsOut.quality = graphicsOptions.quality;
     renderStatsOut.worldMode = worldMode;
@@ -5281,24 +5411,44 @@ export function createDesertGame({
     return buildStateSnapshot();
   }
 
-  function resize() {
-    const { width, height } = getViewportSize();
-    camera.aspect = width / height;
+  function resize(optWidth, optHeight) {
+    const vp = getViewportSize();
+    const width =
+      typeof optWidth === 'number' && Number.isFinite(optWidth) && optWidth >= 1
+        ? Math.floor(optWidth)
+        : vp.width;
+    const height =
+      typeof optHeight === 'number' && Number.isFinite(optHeight) && optHeight >= 1
+        ? Math.floor(optHeight)
+        : vp.height;
+
+    camera.aspect = width / Math.max(1, height);
     if (state.cameraView === 'cab') {
       camera.fov = getCabBaseFov();
     }
     camera.updateProjectionMatrix();
 
+    // P0-1: UNCONDITIONALLY size WebGLRenderer backing canvas (NEVER skip when aaaPipeline.resize succeeds!)
+    const deviceDpr =
+      typeof window !== 'undefined' && Number.isFinite(window.devicePixelRatio)
+        ? window.devicePixelRatio
+        : 1;
+    const dprCap =
+      aaaPipeline && !aaaPipelineFailed
+        ? graphicsOptions.quality === 'high'
+          ? 1.0
+          : 1.25
+        : 2.0;
+    renderer.setPixelRatio(Math.min(Math.max(deviceDpr, 1), dprCap));
+    renderer.setSize(width, height, false);
+
     if (aaaPipeline && !aaaPipelineFailed && typeof aaaPipeline.resize === 'function') {
       try {
         aaaPipeline.resize(width, height);
       } catch {
-        renderer.setPixelRatio(Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2));
+        renderer.setPixelRatio(Math.min(Math.max(deviceDpr, 1), 2));
         renderer.setSize(width, height, false);
       }
-    } else {
-      renderer.setPixelRatio(Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2));
-      renderer.setSize(width, height, false);
     }
 
     if (google3d && typeof google3d.resize === 'function') {
@@ -6154,6 +6304,14 @@ export function createDesertGame({
         camera.position.y += Math.sin(u * Math.PI) * camTransition.arcLift;
       }
       tmpCurrentLook.lerpVectors(camTransition.fromTarget, camTransition.toTarget, eased);
+      if (
+        worldMode === 'real3d' &&
+        state.cameraView !== 'cab' &&
+        state.cameraView !== 'engine' &&
+        state.cameraView !== 'walk'
+      ) {
+        applyReal3DCameraClip(tmpCurrentLook, camera.position, dt, true);
+      }
       camera.lookAt(tmpCurrentLook);
 
       const nextFov = lerp(camTransition.fromFov, camTransition.toFov, eased);
@@ -6172,6 +6330,7 @@ export function createDesertGame({
     }
 
     if (state.mode === 'walk' || state.cameraView === 'walk') {
+      real3dClipRatio = 1;
       if (controls && controls.enabled) controls.enabled = false;
       updateWalkCameraImmediate();
       const targetFov = keys.shift && Math.hypot(state.walkVelX, state.walkVelZ) > 4.6 ? 70 : 66;
@@ -6184,6 +6343,9 @@ export function createDesertGame({
 
     if (state.cameraView === 'orbit' || state.cameraView === 'engine' || state.mode === 'overview') {
       camera.up.set(0, 1, 0);
+      if (state.cameraView === 'engine') {
+        real3dClipRatio = 1;
+      }
       if (controls) {
         if (
           state.cameraView !== 'engine' &&
@@ -6198,6 +6360,10 @@ export function createDesertGame({
         }
         controls.enabled = true;
         controls.update();
+        if (worldMode === 'real3d' && state.cameraView !== 'engine') {
+          applyReal3DCameraClip(controls.target, camera.position, dt, true);
+          camera.lookAt(controls.target);
+        }
         tmpCurrentLook.copy(controls.target);
       }
       return;
@@ -6246,6 +6412,7 @@ export function createDesertGame({
     roadShakeSmoothX = lerp(roadShakeSmoothX, rawShakeX, dampFactor(26, dt));
 
     if (state.cameraView === 'cab') {
+      real3dClipRatio = 1;
       const lookRate = cabLook.animating ? 7.5 : 16.0;
       cabLook.yaw = lerp(cabLook.yaw, cabLook.targetYaw, dampFactor(lookRate, dt));
       cabLook.pitch = lerp(cabLook.pitch, cabLook.targetPitch, dampFactor(lookRate, dt));
@@ -6321,14 +6488,25 @@ export function createDesertGame({
         .addScaledVector(tmpChaseFwd, 15)
         .addScaledVector(WORLD_UP, 1.0);
 
+      let birdClipped = false;
+      if (worldMode === 'real3d') {
+        tmpPos.set(tmpTruckPos.x, tmpTruckPos.y + 1.85, tmpTruckPos.z);
+        birdClipped = applyReal3DCameraClip(tmpPos, tmpDesiredCamPos, dt, false);
+      }
+
       if (camera.position.distanceTo(tmpDesiredCamPos) > 180) {
-        camera.position
-          .copy(tmpDesiredCamPos)
-          .addScaledVector(tmpChaseFwd, -18)
-          .addScaledVector(WORLD_UP, 14);
+        camera.position.copy(tmpDesiredCamPos);
+        if (!birdClipped) {
+          camera.position
+            .addScaledVector(tmpChaseFwd, -18)
+            .addScaledVector(WORLD_UP, 14);
+        }
         tmpCurrentLook.copy(tmpDesiredLook);
       } else {
-        camera.position.lerp(tmpDesiredCamPos, dampFactor(4.4, dt));
+        camera.position.lerp(tmpDesiredCamPos, dampFactor(birdClipped ? 22.0 : 4.4, dt));
+        if (birdClipped) {
+          applyReal3DCameraClip(tmpPos, camera.position, dt, true);
+        }
         tmpCurrentLook.lerp(tmpDesiredLook, dampFactor(6.8, dt));
       }
       camera.lookAt(tmpCurrentLook);
@@ -6358,14 +6536,26 @@ export function createDesertGame({
         .addScaledVector(tmpTruckLeft, chaseLookAheadLat)
         .addScaledVector(WORLD_UP, 1.5);
 
+      let chaseClipped = false;
+      if (worldMode === 'real3d') {
+        tmpPos.set(tmpTruckPos.x, tmpTruckPos.y + 1.85, tmpTruckPos.z);
+        chaseClipped = applyReal3DCameraClip(tmpPos, tmpDesiredCamPos, dt, false);
+      }
+
       if (camera.position.distanceTo(tmpDesiredCamPos) > 180) {
-        camera.position
-          .copy(tmpDesiredCamPos)
-          .addScaledVector(tmpChaseFwd, -12)
-          .addScaledVector(WORLD_UP, 5.5);
+        camera.position.copy(tmpDesiredCamPos);
+        if (!chaseClipped) {
+          camera.position
+            .addScaledVector(tmpChaseFwd, -12)
+            .addScaledVector(WORLD_UP, 5.5);
+        }
         tmpCurrentLook.copy(tmpDesiredLook);
       } else {
-        camera.position.lerp(tmpDesiredCamPos, dampFactor(6.8, dt));
+        camera.position.lerp(tmpDesiredCamPos, dampFactor(chaseClipped ? 22.0 : 6.8, dt));
+        if (chaseClipped) {
+          // Guarantee camera.position itself never lingers behind a clipped photogrammetry building wall
+          applyReal3DCameraClip(tmpPos, camera.position, dt, true);
+        }
         tmpCurrentLook.lerp(tmpDesiredLook, dampFactor(10.5, dt));
       }
       camera.lookAt(tmpCurrentLook);
@@ -6439,12 +6629,14 @@ export function createDesertGame({
       }
 
       // Sync ambient fill & fallback directional lights with physical Kelvin sun/sky
+      // (Rebalanced to stay crisp under AAA pipeline LightProbe + envMap + CSM!)
       const nf = clamp(Number(atmoRes.nightFactor) || 0, 0, 1);
+      const aaaActive = Boolean(aaaPipeline && !aaaPipelineFailed);
       if (worldMode === 'real3d') {
         if (atmoRes.skyColor) real3dHemiLight.color.copy(atmoRes.skyColor);
         if (atmoRes.ambientColor) real3dHemiLight.groundColor.copy(atmoRes.ambientColor);
-        real3dHemiLight.intensity = lerp(1.05, 0.58, nf);
-        real3dAmbientLight.intensity = lerp(0.24, 0.32, nf);
+        real3dHemiLight.intensity = aaaActive ? lerp(0.48, 0.34, nf) : lerp(0.72, 0.44, nf);
+        real3dAmbientLight.intensity = aaaActive ? lerp(0.10, 0.16, nf) : lerp(0.18, 0.24, nf);
         if (real3dSunLight.visible && atmoRes.sunDir) {
           real3dSunLight.color.copy(atmoRes.sunColor);
           real3dSunLight.intensity = atmoRes.sunIntensity;
@@ -6458,9 +6650,10 @@ export function createDesertGame({
         if (world?.hemiLight) {
           if (atmoRes.skyColor) world.hemiLight.color.copy(atmoRes.skyColor);
           if (atmoRes.ambientColor) world.hemiLight.groundColor.copy(atmoRes.ambientColor);
-          world.hemiLight.intensity = lerp(1.08, 0.62, nf);
+          const baseHemi = aaaActive ? lerp(0.48, 0.36, nf) : lerp(0.75, 0.48, nf);
+          world.hemiLight.intensity = isIndoors ? Math.min(baseHemi, 0.28) : baseHemi;
         }
-        const csmActive = Boolean(aaaPipeline && !aaaPipelineFailed && graphicsOptions.csm && aaaPipeline.getCSM?.());
+        const csmActive = Boolean(aaaActive && graphicsOptions.csm && aaaPipeline.getCSM?.());
         if (!csmActive && world?.sunLight && world.sunLight.visible && atmoRes.sunDir) {
           world.sunLight.color.copy(atmoRes.sunColor);
           world.sunLight.intensity = atmoRes.sunIntensity;
@@ -6777,18 +6970,23 @@ export function createDesertGame({
 
     // 9. Render frame via AAA EffectComposer Pipeline (with bulletproof direct WebGL fallback)
     if (aaaPipeline && !aaaPipelineFailed && typeof aaaPipeline.render === 'function') {
-      aaaRenderState.camera = camera;
-      aaaRenderState.isIndoors = interiorZone.isIndoors;
-      aaaRenderState.isWalking = state.mode === 'walk';
-      aaaRenderState.speedMph = Math.abs(state.speedMph);
-      aaaRenderState.nightFactor = liveNightFactor;
-      aaaRenderState.time = elapsedTimeSec;
-      aaaRenderState.dofFocus =
+      const rawFocus =
         state.cameraView === 'engine'
           ? 2.4
           : state.cameraView === 'cab'
             ? 8.5
             : clamp(camera.position.distanceTo(tmpCurrentLook), 4.0, 120.0);
+      const safeFocus = Number.isFinite(rawFocus) ? rawFocus : 14.0;
+      aaaRenderState.camera = camera;
+      aaaRenderState.cameraView = state.cameraView;
+      aaaRenderState.inCab = state.cameraView === 'cab';
+      aaaRenderState.isIndoors = Boolean(interiorZone.isIndoors);
+      aaaRenderState.isWalking = state.mode === 'walk';
+      aaaRenderState.speedMph = Math.abs(state.speedMph);
+      aaaRenderState.nightFactor = liveNightFactor;
+      aaaRenderState.time = elapsedTimeSec;
+      aaaRenderState.dofFocus = safeFocus;
+      aaaRenderState.focusDistance = safeFocus;
       try {
         aaaPipeline.render(dt, aaaRenderState);
       } catch (err) {

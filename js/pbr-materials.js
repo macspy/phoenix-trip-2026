@@ -503,6 +503,19 @@ function periodicBoxBlur(src, size, radius) {
 }
 
 /**
+ * Smooths high-frequency pixel noise in a periodic heightfield (tent/Gaussian low-pass via
+ * repeated separable periodic box passes) so Sobel normal maps never alias or moire at
+ * oblique viewing angles while preserving 100% wrap-edge seamlessness.
+ */
+function smoothPeriodicHeight(height, size, passes = 1, radius = 1) {
+  let cur = height;
+  for (let p = 0; p < passes; p++) {
+    cur = periodicBoxBlur(cur, size, radius);
+  }
+  return cur;
+}
+
+/**
  * Blends concavity-based crevice AO from the heightfield into an existing ao buffer.
  */
 function mixHeightCreviceAO(ao, height, size, strength = 0.55, radiusScale = 1.0) {
@@ -532,9 +545,9 @@ function stampPeriodicCrackPath(buffers, size, opts, rng) {
     turnJitter = 0.14,
     widthPx = Math.max(1.2, size * 0.0042),
     tarSeal = true,
-    depth = 0.34,
-    tarColor = [14, 14, 17],
-    tarRoughness = 0.22,
+    depth = 0.16,
+    tarColor = [28, 30, 34],
+    tarRoughness = 0.865,
     branchChance = 0.008,
     branchDepth = 0
   } = opts;
@@ -574,14 +587,14 @@ function stampPeriodicCrackPath(buffers, size, opts, rng) {
         const tSeal = 1.0 - smoothstep(localW * 0.45, localW * 1.95, d);
 
         if (tarSeal) {
-          // Tar ribbon: dark glossy collar + narrow recessed center seam + subtle raised tar lip
+          // Weathered matte-rubber tar ribbon: dark muted collar + gentle recessed seam
           const lip = smoothstep(localW * 0.35, localW * 0.95, d) * (1.0 - smoothstep(localW * 0.95, localW * 1.85, d));
-          height[idx] = clamp01(height[idx] - tCore * depth * 0.65 + lip * 0.08);
-          roughness[idx] = lerp(roughness[idx], tarRoughness, tSeal * 0.88);
-          ao[idx] = Math.min(ao[idx], lerp(1.0, 0.35, tCore * 0.92));
+          height[idx] = clamp01(height[idx] - tCore * depth * 0.55 + lip * 0.025);
+          roughness[idx] = lerp(roughness[idx], tarRoughness, tSeal * 0.82);
+          ao[idx] = Math.min(ao[idx], lerp(1.0, 0.52, tCore * 0.85));
 
           const o = idx << 2;
-          const blend = tSeal * 0.92;
+          const blend = tSeal * 0.78;
           albedo[o] = clampByte(lerp(albedo[o], tarColor[0], blend));
           albedo[o + 1] = clampByte(lerp(albedo[o + 1], tarColor[1], blend));
           albedo[o + 2] = clampByte(lerp(albedo[o + 2], tarColor[2], blend));
@@ -663,7 +676,7 @@ function stampPeriodicSkidArc(buffers, size, opts) {
         albedo[o] = clampByte(lerp(albedo[o], skidColor[0], w * 0.32));
         albedo[o + 1] = clampByte(lerp(albedo[o + 1], skidColor[1], w * 0.32));
         albedo[o + 2] = clampByte(lerp(albedo[o + 2], skidColor[2], w * 0.32));
-        roughness[idx] = lerp(roughness[idx], 0.74, w * 0.25);
+        roughness[idx] = lerp(roughness[idx], 0.82, w * 0.25);
       }
     }
   }
@@ -900,19 +913,22 @@ function allocateBuffers(size) {
 
 /**
  * 1. asphaltRoad (1024px)
- * Sun-baked SoCal/AZ highway asphalt: crisp mineral aggregate sparkle, longitudinal
- * dual wheel-track tire-wear polish, wandering glossy tar-sealed cracks, macro sun-fade.
+ * Sun-baked SoCal/AZ highway asphalt: matte weathered charcoal aggregate (#34373c-#464a50),
+ * subtle longitudinal dual wheel tracks, matte-rubber tar-sealed cracks, macro sun-fade,
+ * and band-limited anti-aliased normals (zero specular glitter or moire swirls).
  */
 function generateAsphaltRoad(size) {
   const buf = allocateBuffers(size);
   const { albedo, height, roughness, ao } = buf;
 
   const macro = buildPeriodicFBM(size, { periodX: 2, periodY: 4, octaves: 3, persistence: 0.55, seed: 10101 });
-  const meso = buildPeriodicFBM(size, { periodX: 16, periodY: 16, octaves: 4, persistence: 0.54, seed: 10102 });
+  const meso = buildPeriodicFBM(size, { periodX: 16, periodY: 16, octaves: 3, persistence: 0.50, seed: 10102 });
   const trackWarp = buildPeriodicFBM(size, { periodX: 4, periodY: 8, octaves: 3, persistence: 0.5, seed: 10103 });
   const micro = buildMicroGrain(size, 10104);
-  const agg = buildPeriodicWorley(size, Math.min(128, size), Math.min(128, size), 10105, { cellVal: true });
-  const fineAgg = buildPeriodicFBM(size, { periodX: Math.min(256, size), periodY: Math.min(256, size), octaves: 1, seed: 10106 });
+  const aggCells = Math.min(64, Math.max(16, size >> 4));
+  const agg = buildPeriodicWorley(size, aggCells, aggCells, 10105, { cellVal: true });
+  const finePeriod = Math.min(32, Math.max(8, size >> 5));
+  const fineAgg = buildPeriodicFBM(size, { periodX: finePeriod, periodY: finePeriod, octaves: 2, persistence: 0.50, seed: 10106 });
 
   for (let y = 0; y < size; y++) {
     const rowOff = y * size;
@@ -929,55 +945,37 @@ function generateAsphaltRoad(size) {
         1.0 - smoothstep(0.03, 0.135, dRight)
       );
 
-      // Multi-scale crushed aggregate stones (pebble dome + mineral color diversity)
-      const stoneA = 1.0 - smoothstep(0.18, 0.64, agg.f1[i]);
+      // Smooth band-limited crushed aggregate stones (no high-frequency salt-and-pepper sparkle)
+      const stoneA = 1.0 - smoothstep(0.20, 0.66, agg.f1[i]);
       const stoneB = fineAgg[i];
       const mineralVal = agg.cellVal[i];
-      const fineVal = micro[i];
 
-      // Sun-baked charcoal asphalt binder base + macro sun-bleach
+      // Rich weathered dark charcoal asphalt binder (#34373c-#464a50) + macro sun-fade
       const sunFade = (macro[i] - 0.5) * 14;
-      const midVar = (meso[i] - 0.5) * 12;
-      let r = 46 + sunFade + midVar;
-      let g = 45 + sunFade * 0.96 + midVar * 0.96;
-      let b = 48 + sunFade * 0.90 + midVar * 0.92;
+      const midVar = (meso[i] - 0.5) * 10;
+      let r = 65 + sunFade + midVar;
+      let g = 68 + sunFade * 0.98 + midVar * 0.98;
+      let b = 74 + sunFade * 0.96 + midVar * 0.96;
 
-      // Mineral aggregate flecks: quartz sparkle, desert granite, dark basalt chips
-      if (mineralVal > 0.80) {
-        const q = stoneA * (0.45 + (mineralVal - 0.80) * 2.5);
-        r += q * 54;
-        g += q * 50;
-        b += q * 45;
-      } else if (mineralVal > 0.55) {
-        const w = stoneA * 0.55;
-        r += w * 26;
-        g += w * 21;
-        b += w * 16;
-      } else if (mineralVal < 0.24) {
-        const d = stoneA * 0.65;
-        r -= d * 18;
-        g -= d * 18;
-        b -= d * 17;
-      }
+      // Subtle muted mineral aggregate variation (zero bright white quartz glitter flecks)
+      const chipVar = (mineralVal - 0.5) * 16 * stoneA + (stoneB - 0.5) * 9 + (micro[i] - 0.5) * 6;
+      r += chipVar;
+      g += chipVar * 0.98;
+      b += chipVar * 0.95;
 
-      const microDelta = (micro[i] - 0.5) * 18 + (stoneB - 0.4) * (fineVal - 0.45) * 26;
-      r += microDelta;
-      g += microDelta * 0.98;
-      b += microDelta * 0.95;
-
-      // Rubber-polished tire track darkening
-      const tireDark = 1.0 - wheelTrack * 0.22;
+      // Subtle sun-faded / rubber-darkened tire tracks
+      const tireDark = 1.0 - wheelTrack * 0.14;
       r *= tireDark;
       g *= tireDark;
       b *= tireDark;
 
       // Subtle desert roadside dust near shoulders (u near 0 or 1)
-      const shoulder = Math.max(1.0 - smoothstep(0.0, 0.08, u), 1.0 - smoothstep(0.0, 0.08, 1.0 - u));
+      const shoulder = Math.max(1.0 - smoothstep(0.0, 0.075, u), 1.0 - smoothstep(0.0, 0.075, 1.0 - u));
       if (shoulder > 0.01) {
-        const dust = shoulder * (0.28 + 0.35 * meso[i]);
-        r = lerp(r, 98, dust * 0.45);
-        g = lerp(g, 87, dust * 0.45);
-        b = lerp(b, 72, dust * 0.45);
+        const dust = shoulder * (0.20 + 0.26 * meso[i]);
+        r = lerp(r, 94, dust * 0.36);
+        g = lerp(g, 87, dust * 0.36);
+        b = lerp(b, 78, dust * 0.36);
       }
 
       const o = i << 2;
@@ -986,22 +984,21 @@ function generateAsphaltRoad(size) {
       albedo[o + 2] = clampByte(b);
       albedo[o + 3] = 255;
 
-      // Height: compacted slightly in wheel tracks, crisp aggregate relief everywhere
-      const h = 0.42 + stoneA * 0.28 + stoneB * 0.16 + meso[i] * 0.14 + (micro[i] - 0.5) * 0.10 - wheelTrack * 0.06;
+      // Smooth band-limited heightfield (no single-pixel micro noise spikes -> zero moire!)
+      const h = 0.48 + stoneA * 0.12 + (stoneB - 0.5) * 0.08 + (meso[i] - 0.5) * 0.10 - wheelTrack * 0.03;
       height[i] = clamp01(h);
 
-      // Roughness: matte dry aggregate (0.82-0.93), tire-polished wheel tracks (0.56-0.68), quartz glint
-      const quartzGlint = mineralVal > 0.86 ? stoneA * 0.22 : 0;
-      let rough = 0.85 + (0.5 - meso[i]) * 0.12 + (micro[i] - 0.5) * 0.08 - quartzGlint;
-      rough = lerp(rough, 0.60 + (micro[i] - 0.5) * 0.08, wheelTrack * 0.82);
-      rough = lerp(rough, 0.94, shoulder * 0.5);
-      roughness[i] = clamp(rough, 0.16, 0.98);
+      // Matte sun-baked asphalt roughness strictly in [0.865, 0.96] (zero glossy sparkle)
+      let rough = 0.91 + (0.5 - meso[i]) * 0.05 + (micro[i] - 0.5) * 0.03;
+      rough = lerp(rough, 0.875 + (micro[i] - 0.5) * 0.02, wheelTrack * 0.72);
+      rough = lerp(rough, 0.955, shoulder * 0.50);
+      roughness[i] = clamp(rough, 0.865, 0.96);
 
-      ao[i] = clamp01(0.86 + stoneA * 0.14 + stoneB * 0.06 - (1.0 - meso[i]) * 0.08);
+      ao[i] = clamp01(0.88 + stoneA * 0.10 + (stoneB - 0.5) * 0.04 - (1.0 - meso[i]) * 0.05);
     }
   }
 
-  // Stamp 4 realistic wandering tar-sealed Arizona highway cracks (seamless wrap)
+  // Stamp 4 subtle weathered matte-rubber tar-sealed Arizona highway cracks (seamless wrap)
   const rng = mulberry32(10199);
   for (let c = 0; c < 4; c++) {
     stampPeriodicCrackPath(
@@ -1011,44 +1008,53 @@ function generateAsphaltRoad(size) {
         startX: (0.12 + c * 0.24 + (rng() - 0.5) * 0.1) * size,
         startY: rng() * size,
         angle: (c % 2 === 0 ? Math.PI * 0.5 : 0.15) + (rng() - 0.5) * 0.6,
-        steps: Math.round(size * (0.65 + rng() * 0.45)),
-        widthPx: Math.max(1.2, size * (0.0036 + rng() * 0.002)),
+        steps: Math.round(size * (0.55 + rng() * 0.35)),
+        widthPx: Math.max(1.2, size * (0.0028 + rng() * 0.0014)),
         tarSeal: true,
-        depth: 0.30,
-        tarColor: [13, 13, 16],
-        tarRoughness: 0.21,
-        branchChance: 0.009
+        depth: 0.14,
+        tarColor: [34, 36, 40],
+        tarRoughness: 0.865,
+        branchChance: 0.008
       },
       rng
     );
   }
 
-  mixHeightCreviceAO(ao, height, size, 0.52, 1.0);
+  // Enforce strict matte roughness floor (>= 0.865 -> byte >= 221) across every pixel including tar cracks
+  const total = size * size;
+  for (let i = 0; i < total; i++) {
+    roughness[i] = clamp(roughness[i], 0.865, 0.96);
+  }
+
+  // Band-limit heightmap via 2-pass periodic tent blur to eliminate oblique mipmap moire & glitter
+  height.set(smoothPeriodicHeight(height, size, 2, Math.max(1, Math.round(size / 512))));
+  mixHeightCreviceAO(ao, height, size, 0.40, 1.0);
   return {
     ...buf,
-    normalStrength: 2.85,
-    normalScale: 1.05,
-    aoMapIntensity: 0.72,
+    normalStrength: 1.20,
+    normalScale: 0.35,
+    aoMapIntensity: 0.58,
     materialType: 'standard',
-    materialProps: { metalness: 0.04, roughness: 1.0, envMapIntensity: 0.92 }
+    materialProps: { metalness: 0.0, roughness: 1.0, envMapIntensity: 0.20 }
   };
 }
 
 /**
  * 2. asphaltLot (1024px)
- * Parking lot & gas station apron asphalt: coarser aggregate, oil/grime drip stains,
- * sealed alligator cracks, damp/wet-spot puddles (low roughness + physical clearcoat sheen).
+ * Dry Southwest parking lot & gas station apron asphalt: clean matte MeshStandardMaterial,
+ * weathered aggregate, dry oil/wear tonal variation, subtle sealed alligator cracks,
+ * zero wet clearcoat mirror glare and zero moire aliasing.
  */
 function generateAsphaltLot(size) {
   const buf = allocateBuffers(size);
   const { albedo, height, roughness, ao } = buf;
-  const clearcoatRoughness = new Float32Array(size * size);
 
-  const macro = buildPeriodicFBM(size, { periodX: 2, periodY: 2, octaves: 4, persistence: 0.54, seed: 20201 });
-  const oilField = buildPeriodicFBM(size, { periodX: 4, periodY: 4, octaves: 4, persistence: 0.56, seed: 20202 });
-  const wetField = buildPeriodicFBM(size, { periodX: 2, periodY: 2, octaves: 3, persistence: 0.52, seed: 20203 });
-  const coarseAgg = buildPeriodicWorley(size, Math.min(64, size), Math.min(64, size), 20204, { cellVal: true });
-  const fineAgg = buildPeriodicFBM(size, { periodX: Math.min(128, size), periodY: Math.min(128, size), octaves: 2, persistence: 0.55, seed: 20205 });
+  const macro = buildPeriodicFBM(size, { periodX: 2, periodY: 2, octaves: 4, persistence: 0.52, seed: 20201 });
+  const oilField = buildPeriodicFBM(size, { periodX: 4, periodY: 4, octaves: 4, persistence: 0.54, seed: 20202 });
+  const aggCells = Math.min(64, Math.max(16, size >> 4));
+  const coarseAgg = buildPeriodicWorley(size, aggCells, aggCells, 20204, { cellVal: true });
+  const finePeriod = Math.min(32, Math.max(8, size >> 5));
+  const fineAgg = buildPeriodicFBM(size, { periodX: finePeriod, periodY: finePeriod, octaves: 2, persistence: 0.50, seed: 20205 });
   const gatorWork = Math.min(size, 256);
   const alligatorRaw = buildPeriodicWorley(gatorWork, Math.min(8, gatorWork), Math.min(8, gatorWork), 20206, { edge: true });
   const alligatorEdge = gatorWork === size ? alligatorRaw.edge : upsamplePeriodic(alligatorRaw.edge, gatorWork, size);
@@ -1059,53 +1065,43 @@ function generateAsphaltLot(size) {
     for (let x = 0; x < size; x++) {
       const i = rowOff + x;
 
-      const stoneC = 1.0 - smoothstep(0.14, 0.66, coarseAgg.f1[i]);
+      const stoneC = 1.0 - smoothstep(0.18, 0.68, coarseAgg.f1[i]);
       const stoneF = fineAgg[i];
       const cv = coarseAgg.cellVal[i];
 
-      // Coarser weathered apron asphalt base
-      const m = (macro[i] - 0.5) * 18;
-      let r = 51 + m;
-      let g = 49 + m * 0.96;
-      let b = 52 + m * 0.92;
+      // Rich weathered dry parking apron charcoal base
+      const m = (macro[i] - 0.5) * 14;
+      let r = 62 + m;
+      let g = 64 + m * 0.98;
+      let b = 68 + m * 0.96;
 
-      // Aggregate variation
-      const chip = (cv - 0.45) * 44 * stoneC + (stoneF - 0.5) * 24 + (micro[i] - 0.5) * 18;
+      // Subtle dry aggregate tonal variation (zero bright white glitter specks)
+      const chip = (cv - 0.5) * 18 * stoneC + (stoneF - 0.5) * 10 + (micro[i] - 0.5) * 6;
       r += chip;
-      g += chip * 0.96;
-      b += chip * 0.90;
+      g += chip * 0.98;
+      b += chip * 0.95;
 
-      // Desert dust in high-macro worn pockets
-      const dustMask = smoothstep(0.60, 0.86, macro[i]) * 0.35;
+      // Subtle desert dust in high-macro worn pockets
+      const dustMask = smoothstep(0.62, 0.88, macro[i]) * 0.28;
       r = lerp(r, 98, dustMask);
-      g = lerp(g, 89, dustMask);
-      b = lerp(b, 77, dustMask);
+      g = lerp(g, 91, dustMask);
+      b = lerp(b, 82, dustMask);
 
-      // Oil / fuel-apron grime drip stains
-      const oilMask = smoothstep(0.66, 0.82, oilField[i]);
-      const oilFringe = smoothstep(0.58, 0.70, oilField[i]) * (1.0 - oilMask);
-      if (oilMask > 0.001 || oilFringe > 0.001) {
-        r = lerp(r, 22, oilMask * 0.72) + oilFringe * 6;
-        g = lerp(g, 20, oilMask * 0.72) + oilFringe * 2;
-        b = lerp(b, 21, oilMask * 0.72);
+      // Dry oil / fuel-apron grime wear stains (purely tonal dry patina, zero wet puddle glare)
+      const oilMask = smoothstep(0.68, 0.84, oilField[i]);
+      if (oilMask > 0.001) {
+        r = lerp(r, 36, oilMask * 0.52);
+        g = lerp(g, 36, oilMask * 0.52);
+        b = lerp(b, 39, oilMask * 0.52);
       }
 
-      // Damp / wet-spot puddles (darkened wet albedo + glossy low roughness)
-      const wetMask = smoothstep(0.68, 0.80, wetField[i]) * (1.0 - dustMask);
-      if (wetMask > 0.001) {
-        const wetDark = 1.0 - wetMask * 0.42;
-        r *= wetDark;
-        g *= wetDark;
-        b *= wetDark * 1.04;
-      }
-
-      // Sealed alligator crack network in localized aged zones
-      const crackZone = smoothstep(0.56, 0.74, 1.0 - macro[i]);
+      // Subtle weathered alligator crack network in localized aged zones
+      const crackZone = smoothstep(0.58, 0.76, 1.0 - macro[i]);
       const gatorCrack = (1.0 - smoothstep(0.015, 0.055, alligatorEdge[i])) * crackZone;
       if (gatorCrack > 0.01) {
-        r = lerp(r, 14, gatorCrack * 0.86);
-        g = lerp(g, 14, gatorCrack * 0.86);
-        b = lerp(b, 17, gatorCrack * 0.86);
+        r = lerp(r, 28, gatorCrack * 0.72);
+        g = lerp(g, 29, gatorCrack * 0.72);
+        b = lerp(b, 33, gatorCrack * 0.72);
       }
 
       const o = i << 2;
@@ -1114,28 +1110,22 @@ function generateAsphaltLot(size) {
       albedo[o + 2] = clampByte(b);
       albedo[o + 3] = 255;
 
-      // Height: coarser rock relief, flattened slightly inside wet puddle film, recessed in cracks
-      let h = 0.40 + stoneC * 0.34 + stoneF * 0.16 + macro[i] * 0.10 + (micro[i] - 0.5) * 0.10;
-      h = lerp(h, 0.36, wetMask * 0.72);
-      h -= gatorCrack * 0.24;
+      // Band-limited dry asphalt heightfield (no single-pixel micro noise or wet puddle seams)
+      let h = 0.48 + stoneC * 0.14 + (stoneF - 0.5) * 0.08 + (macro[i] - 0.5) * 0.08;
+      h -= gatorCrack * 0.12;
       height[i] = clamp01(h);
 
-      // Roughness: dry rough (0.85-0.95), oil grime (0.34-0.46), tar gator cracks (0.25), wet spots (0.10-0.18)
-      let rough = 0.87 + (micro[i] - 0.5) * 0.08 + dustMask * 0.10;
-      rough = lerp(rough, 0.38, oilMask * 0.82);
-      rough = lerp(rough, 0.24, gatorCrack * 0.85);
-      rough = lerp(rough, 0.12, wetMask * 0.92);
-      roughness[i] = clamp(rough, 0.08, 0.98);
+      // Strictly matte dry roughness [0.865, 0.96] with subtle dry oil/wear & dust variation
+      let rough = 0.905 + (micro[i] - 0.5) * 0.03 + dustMask * 0.05;
+      rough = lerp(rough, 0.87, oilMask * 0.65);
+      rough = lerp(rough, 0.87, gatorCrack * 0.75);
+      roughness[i] = clamp(rough, 0.865, 0.96);
 
-      // Clearcoat roughness: crisp shiny film ONLY on wet spots & heavy oil stains
-      const sheenMask = clamp01(wetMask * 0.95 + oilMask * 0.45);
-      clearcoatRoughness[i] = clamp(lerp(0.92, 0.08, sheenMask), 0.06, 0.98);
-
-      ao[i] = clamp01(0.84 + stoneC * 0.16 - gatorCrack * 0.52);
+      ao[i] = clamp01(0.87 + stoneC * 0.11 - gatorCrack * 0.34);
     }
   }
 
-  // Add 3 wandering sealed lot cracks
+  // Add 3 subtle matte-rubber wandering sealed lot cracks
   const rng = mulberry32(20299);
   for (let c = 0; c < 3; c++) {
     stampPeriodicCrackPath(
@@ -1146,53 +1136,60 @@ function generateAsphaltLot(size) {
         startY: rng() * size,
         angle: rng() * Math.PI * 2,
         steps: Math.round(size * 0.55),
-        widthPx: Math.max(1.2, size * 0.0042),
+        widthPx: Math.max(1.4, size * 0.0042),
         tarSeal: true,
-        depth: 0.32,
-        tarColor: [13, 13, 16],
-        tarRoughness: 0.23,
+        depth: 0.14,
+        tarColor: [28, 30, 34],
+        tarRoughness: 0.865,
         branchChance: 0.014
       },
       rng
     );
   }
 
-  mixHeightCreviceAO(ao, height, size, 0.55, 1.0);
+  // Enforce strict matte roughness floor (>= 0.865 -> byte >= 221) across every pixel
+  const total = size * size;
+  for (let i = 0; i < total; i++) {
+    roughness[i] = clamp(roughness[i], 0.865, 0.96);
+  }
+
+  // Smooth heightmap via 2-pass periodic tent blur to eliminate oblique moire on large aprons
+  height.set(smoothPeriodicHeight(height, size, 2, Math.max(1, Math.round(size / 512))));
+  mixHeightCreviceAO(ao, height, size, 0.42, 1.0);
   return {
     ...buf,
-    clearcoatRoughness,
-    normalStrength: 3.0,
-    normalScale: 1.1,
-    aoMapIntensity: 0.76,
-    materialType: 'physical',
+    normalStrength: 1.25,
+    normalScale: 0.35,
+    aoMapIntensity: 0.60,
+    materialType: 'standard',
     materialProps: {
-      metalness: 0.04,
+      metalness: 0.0,
       roughness: 1.0,
-      clearcoat: 0.22,
-      clearcoatRoughness: 1.0,
-      reflectivity: 0.65,
-      envMapIntensity: 1.05
+      envMapIntensity: 0.22
     }
   };
 }
 
 /**
  * 3. concreteCurb (512px)
- * Weathered sidewalk & curb concrete: broom-finish micro-grooves, chamfered expansion joints
- * with AO darkening, tire scuff grime along curb edges, pitted aggregate pores.
+ * Weathered sidewalk, patio & curb concrete: subtle broom-finish grain, smoothly anti-aliased
+ * chamfered expansion joints (zero dark dotted stipple aliasing at oblique angles),
+ * muted curb-edge scuff patina & matte mineral roughness.
  */
 function generateConcreteCurb(size) {
   const buf = allocateBuffers(size);
   const { albedo, height, roughness, ao } = buf;
 
-  const macro = buildPeriodicFBM(size, { periodX: 2, periodY: 2, octaves: 4, persistence: 0.55, seed: 30301 });
-  const broom = buildPeriodicFBM(size, { periodX: 8, periodY: 128, octaves: 3, persistence: 0.52, seed: 30302 });
-  const pores = buildPeriodicWorley(size, Math.min(48, size), Math.min(48, size), 30303, { cellVal: true });
-  const scuffNoise = buildPeriodicFBM(size, { periodX: 4, periodY: 16, octaves: 3, persistence: 0.55, seed: 30304 });
+  const macro = buildPeriodicFBM(size, { periodX: 2, periodY: 2, octaves: 4, persistence: 0.54, seed: 30301 });
+  const broomY = Math.min(64, Math.max(16, size >> 3));
+  const broom = buildPeriodicFBM(size, { periodX: 8, periodY: broomY, octaves: 3, persistence: 0.48, seed: 30302 });
+  const poreCells = Math.min(32, Math.max(8, size >> 4));
+  const pores = buildPeriodicWorley(size, poreCells, poreCells, 30303, { cellVal: true });
+  const scuffNoise = buildPeriodicFBM(size, { periodX: 4, periodY: 16, octaves: 3, persistence: 0.54, seed: 30304 });
   const micro = buildMicroGrain(size, 30305);
 
-  const jointW = 0.011;
-  const bevelW = 0.026;
+  const jointW = 0.014;
+  const bevelW = 0.036;
 
   for (let y = 0; y < size; y++) {
     const v = y / size;
@@ -1205,40 +1202,40 @@ function generateConcreteCurb(size) {
       const u = x / size;
       const i = rowOff + x;
 
-      // Cross expansion joint at u = 0.5
+      // Cross expansion joint at u = 0.5 (soft anti-aliased falloff -> zero dotted stipple)
       const duJoint = Math.min(Math.abs(u - 0.5), Math.min(u, 1.0 - u));
       const dJoint = Math.min(duJoint, dvJoint);
-      const inJoint = 1.0 - smoothstep(jointW * 0.45, jointW, dJoint);
+      const inJoint = 1.0 - smoothstep(jointW * 0.25, jointW * 1.35, dJoint);
       const inTrowelBand = 1.0 - smoothstep(jointW, bevelW * 2.2, dJoint);
 
-      // Pitted air-bubble concrete pores
-      const poreMask = pores.cellVal[i] > 0.72 ? (1.0 - smoothstep(0.05, 0.24, pores.f1[i])) : 0;
+      // Subtle concrete aggregate pores
+      const poreMask = pores.cellVal[i] > 0.74 ? (1.0 - smoothstep(0.10, 0.30, pores.f1[i])) : 0;
 
       // Warm sun-baked desert sidewalk concrete
-      const tone = (macro[i] - 0.5) * 26 + (micro[i] - 0.5) * 14;
+      const tone = (macro[i] - 0.5) * 24 + (micro[i] - 0.5) * 8;
       let r = 197 + tone;
       let g = 188 + tone * 0.96;
       let b = 173 + tone * 0.90;
 
       // Fine broom groove highlight/shadow micro-banding
-      const broomDelta = (broom[i] - 0.5) * 12 * (1.0 - inTrowelBand * 0.75);
+      const broomDelta = (broom[i] - 0.5) * 9 * (1.0 - inTrowelBand * 0.75);
       r += broomDelta;
       g += broomDelta;
       b += broomDelta;
 
       // Tire scuff & road grime along curb edge
-      const scuff = edgeBand * smoothstep(0.42, 0.80, scuffNoise[i]) * 0.65;
+      const scuff = edgeBand * smoothstep(0.44, 0.82, scuffNoise[i]) * 0.55;
       if (scuff > 0.01) {
-        r = lerp(r, 76, scuff);
-        g = lerp(g, 73, scuff);
-        b = lerp(b, 70, scuff);
+        r = lerp(r, 84, scuff);
+        g = lerp(g, 80, scuff);
+        b = lerp(b, 76, scuff);
       }
 
-      // Darken recessed joints & pores
-      const crevice = clamp01(inJoint * 0.85 + poreMask * 0.45);
-      r = lerp(r, 92, crevice * 0.70);
-      g = lerp(g, 87, crevice * 0.70);
-      b = lerp(b, 80, crevice * 0.70);
+      // Smooth, non-harsh darkening in recessed joints & pores
+      const crevice = clamp01(inJoint * 0.58 + poreMask * 0.24);
+      r = lerp(r, 134, crevice * 0.52);
+      g = lerp(g, 128, crevice * 0.52);
+      b = lerp(b, 118, crevice * 0.52);
 
       const o = i << 2;
       albedo[o] = clampByte(r);
@@ -1246,50 +1243,51 @@ function generateConcreteCurb(size) {
       albedo[o + 2] = clampByte(b);
       albedo[o + 3] = 255;
 
-      // Height: broom grooves + chamfered expansion joint + pitted pores
-      const bevelSlope = smoothstep(jointW * 0.5, bevelW, dJoint);
-      let h = 0.58 + (broom[i] - 0.5) * 0.14 * (1.0 - inTrowelBand * 0.75) + (macro[i] - 0.5) * 0.10 + (micro[i] - 0.5) * 0.07;
-      h *= lerp(0.18, 1.0, bevelSlope);
-      h -= poreMask * 0.26;
+      // Height: gentle broom texture + smooth chamfered joint bevel (zero harsh cliff aliasing)
+      const bevelSlope = smoothstep(jointW * 0.35, bevelW, dJoint);
+      let h = 0.60 + (broom[i] - 0.5) * 0.08 * (1.0 - inTrowelBand * 0.75) + (macro[i] - 0.5) * 0.08;
+      h *= lerp(0.58, 1.0, bevelSlope);
+      h -= poreMask * 0.10;
       height[i] = clamp01(h);
 
-      // Roughness: chalky broom concrete (0.80-0.93), burnished joint edging (0.64)
-      let rough = 0.86 + (micro[i] - 0.5) * 0.08 + (1.0 - broom[i]) * 0.05;
-      rough = lerp(rough, 0.65, inTrowelBand * (1.0 - inJoint) * 0.7);
-      rough = lerp(rough, 0.72, scuff * 0.55);
-      rough = lerp(rough, 0.96, inJoint);
-      roughness[i] = clamp(rough, 0.55, 0.98);
+      // Matte chalky concrete roughness strictly >= 0.805 (0.805-0.96)
+      let rough = 0.87 + (micro[i] - 0.5) * 0.04 + (1.0 - broom[i]) * 0.04;
+      rough = lerp(rough, 0.81, inTrowelBand * (1.0 - inJoint) * 0.6);
+      rough = lerp(rough, 0.83, scuff * 0.45);
+      rough = lerp(rough, 0.95, inJoint);
+      roughness[i] = clamp(rough, 0.805, 0.96);
 
-      ao[i] = clamp01(1.0 - inJoint * 0.72 - poreMask * 0.38);
+      ao[i] = clamp01(1.0 - inJoint * 0.38 - poreMask * 0.18);
     }
   }
 
-  mixHeightCreviceAO(ao, height, size, 0.58, 1.0);
+  height.set(smoothPeriodicHeight(height, size, 1, 1));
+  mixHeightCreviceAO(ao, height, size, 0.40, 1.0);
   return {
     ...buf,
-    normalStrength: 2.35,
-    normalScale: 0.95,
-    aoMapIntensity: 0.80,
+    normalStrength: 1.35,
+    normalScale: 0.42,
+    aoMapIntensity: 0.56,
     materialType: 'standard',
-    materialProps: { metalness: 0.02, roughness: 1.0, envMapIntensity: 0.75 }
+    materialProps: { metalness: 0.0, roughness: 1.0, envMapIntensity: 0.32 }
   };
 }
 
 /**
  * 4. concreteGarage (512px)
- * Central Station multi-level parking deck concrete: troweled slab swirl, saw-cut
- * control joints, subtle tire-turn skid arcs, oil patina & corner dust.
+ * Central Station multi-level parking deck concrete: troweled slab swirl, softly anti-aliased
+ * saw-cut control joints, subtle tire-turn skid arcs, dry oil patina & matte roughness.
  */
 function generateConcreteGarage(size) {
   const buf = allocateBuffers(size);
   const { albedo, height, roughness, ao } = buf;
 
-  const macro = buildPeriodicFBM(size, { periodX: 2, periodY: 2, octaves: 4, persistence: 0.55, seed: 40401 });
-  const swirl = buildPeriodicFBM(size, { periodX: 8, periodY: 8, octaves: 4, persistence: 0.52, seed: 40402 });
+  const macro = buildPeriodicFBM(size, { periodX: 2, periodY: 2, octaves: 4, persistence: 0.54, seed: 40401 });
+  const swirl = buildPeriodicFBM(size, { periodX: 8, periodY: 8, octaves: 4, persistence: 0.50, seed: 40402 });
   const oil = buildPeriodicFBM(size, { periodX: 4, periodY: 4, octaves: 3, persistence: 0.54, seed: 40403 });
   const micro = buildMicroGrain(size, 40404);
 
-  const sawW = 0.0045;
+  const sawW = 0.0085;
 
   for (let y = 0; y < size; y++) {
     const v = y / size;
@@ -1301,36 +1299,36 @@ function generateConcreteGarage(size) {
       const i = rowOff + x;
       const du = Math.min(Math.abs(u - 0.5), Math.min(u, 1.0 - u));
       const dJoint = Math.min(du, dv);
-      const sawCut = 1.0 - smoothstep(sawW * 0.4, sawW, dJoint);
+      const sawCut = 1.0 - smoothstep(sawW * 0.20, sawW * 1.35, dJoint);
 
       // Power-trowel circular sheen swirl pattern (periodic trig swirl modulated by FBM)
       const angle = Math.atan2(Math.sin((v * 4) * Math.PI * 2), Math.cos((u * 4) * Math.PI * 2));
       const swirlBand = Math.sin(angle * 3.0 + swirl[i] * 9.0) * 0.5 + 0.5;
 
       // Cool structural architectural garage deck concrete
-      const baseVar = (macro[i] - 0.5) * 24 + (swirlBand - 0.5) * 10 + (micro[i] - 0.5) * 10;
+      const baseVar = (macro[i] - 0.5) * 22 + (swirlBand - 0.5) * 9 + (micro[i] - 0.5) * 7;
       let r = 148 + baseVar;
       let g = 149 + baseVar;
       let b = 151 + baseVar * 1.02;
 
-      // Subtle oil drip patina in parking stalls
+      // Subtle dry oil drip patina in parking stalls
       const oilPatch = smoothstep(0.68, 0.85, oil[i]);
       if (oilPatch > 0.001) {
-        r = lerp(r, 64, oilPatch * 0.62);
-        g = lerp(g, 60, oilPatch * 0.62);
-        b = lerp(b, 56, oilPatch * 0.62);
+        r = lerp(r, 76, oilPatch * 0.55);
+        g = lerp(g, 73, oilPatch * 0.55);
+        b = lerp(b, 69, oilPatch * 0.55);
       }
 
       // Fine dusty crevices near saw-cut joints
-      const jointDust = (1.0 - smoothstep(sawW, sawW * 6.5, dJoint)) * (0.3 + 0.5 * swirl[i]);
-      r = lerp(r, 128, jointDust * 0.35);
-      g = lerp(g, 124, jointDust * 0.35);
-      b = lerp(b, 118, jointDust * 0.35);
+      const jointDust = (1.0 - smoothstep(sawW, sawW * 5.0, dJoint)) * (0.3 + 0.5 * swirl[i]);
+      r = lerp(r, 128, jointDust * 0.30);
+      g = lerp(g, 124, jointDust * 0.30);
+      b = lerp(b, 118, jointDust * 0.30);
 
-      // Darken narrow saw-cut control joints
-      r = lerp(r, 48, sawCut * 0.82);
-      g = lerp(g, 48, sawCut * 0.82);
-      b = lerp(b, 50, sawCut * 0.82);
+      // Smoothly anti-aliased saw-cut control joints (no black dotted aliasing at oblique views)
+      r = lerp(r, 96, sawCut * 0.54);
+      g = lerp(g, 96, sawCut * 0.54);
+      b = lerp(b, 98, sawCut * 0.54);
 
       const o = i << 2;
       albedo[o] = clampByte(r);
@@ -1338,19 +1336,19 @@ function generateConcreteGarage(size) {
       albedo[o + 2] = clampByte(b);
       albedo[o + 3] = 255;
 
-      // Height: smooth power-trowel undulation + crisp saw-cut incision
-      let h = 0.64 + (swirlBand - 0.5) * 0.06 + (macro[i] - 0.5) * 0.08 + (micro[i] - 0.5) * 0.04;
-      h -= sawCut * 0.48;
+      // Height: smooth power-trowel undulation + softly anti-aliased saw-cut recess
+      let h = 0.64 + (swirlBand - 0.5) * 0.05 + (macro[i] - 0.5) * 0.07;
+      h -= sawCut * 0.16;
       height[i] = clamp01(h);
 
-      // Roughness: semi-burnished deck (0.48-0.64) catches garage lights, glossy oil (0.24), dusty seams (0.86)
-      let rough = 0.54 + (0.5 - swirlBand) * 0.12 + (macro[i] - 0.5) * 0.10 + (micro[i] - 0.5) * 0.05;
-      rough = lerp(rough, 0.82, jointDust * 0.6);
-      rough = lerp(rough, 0.25, oilPatch * 0.85);
-      rough = lerp(rough, 0.94, sawCut);
-      roughness[i] = clamp(rough, 0.20, 0.97);
+      // Matte architectural garage concrete roughness strictly >= 0.805 (0.805-0.96)
+      let rough = 0.835 + (0.5 - swirlBand) * 0.04 + (macro[i] - 0.5) * 0.04 + (micro[i] - 0.5) * 0.02;
+      rough = lerp(rough, 0.90, jointDust * 0.6);
+      rough = lerp(rough, 0.805, oilPatch * 0.7);
+      rough = lerp(rough, 0.95, sawCut);
+      roughness[i] = clamp(rough, 0.805, 0.96);
 
-      ao[i] = clamp01(1.0 - sawCut * 0.78 - jointDust * 0.14);
+      ao[i] = clamp01(1.0 - sawCut * 0.42 - jointDust * 0.10);
     }
   }
 
@@ -1375,20 +1373,26 @@ function generateConcreteGarage(size) {
     size,
     {
       startX: size * 0.32, startY: size * 0.14, angle: 0.9,
-      steps: Math.round(size * 0.42), widthPx: Math.max(0.9, size * 0.0022),
-      tarSeal: false, depth: 0.18, branchChance: 0.007
+      steps: Math.round(size * 0.42), widthPx: Math.max(1.0, size * 0.0024),
+      tarSeal: false, depth: 0.12, branchChance: 0.007
     },
     rng
   );
 
-  mixHeightCreviceAO(ao, height, size, 0.50, 1.0);
+  const total = size * size;
+  for (let i = 0; i < total; i++) {
+    roughness[i] = clamp(roughness[i], 0.805, 0.96);
+  }
+
+  height.set(smoothPeriodicHeight(height, size, 1, 1));
+  mixHeightCreviceAO(ao, height, size, 0.38, 1.0);
   return {
     ...buf,
-    normalStrength: 2.0,
-    normalScale: 0.85,
-    aoMapIntensity: 0.75,
+    normalStrength: 1.30,
+    normalScale: 0.42,
+    aoMapIntensity: 0.58,
     materialType: 'standard',
-    materialProps: { metalness: 0.04, roughness: 1.0, envMapIntensity: 1.0 }
+    materialProps: { metalness: 0.0, roughness: 1.0, envMapIntensity: 0.34 }
   };
 }
 
@@ -1448,13 +1452,13 @@ function generateStuccoDesert(size) {
       albedo[o + 2] = clampByte(b);
       albedo[o + 3] = 255;
 
-      // Height: hand-troweled flats + sharp silica sand grit
-      const h = 0.36 + trowelFlat * 0.34 + sandGrit[i] * 0.18 + (trowelB[i] - 0.5) * 0.08 + (micro[i] - 0.5) * 0.08;
+      // Height: hand-troweled flats + smooth silica sand relief
+      const h = 0.36 + trowelFlat * 0.32 + sandGrit[i] * 0.14 + (trowelB[i] - 0.5) * 0.07 + (micro[i] - 0.5) * 0.015;
       height[i] = clamp01(h);
 
-      // Roughness: chalky sun-baked mineral stucco (0.76 on flats, 0.95 in gritty pockets)
-      let rough = lerp(0.93, 0.77, trowelFlat) + (micro[i] - 0.5) * 0.06 + drip * 0.08;
-      roughness[i] = clamp(rough, 0.68, 0.98);
+      // Roughness: matte sun-baked mineral stucco (>= 0.79 -> zero plastic glare)
+      let rough = lerp(0.94, 0.82, trowelFlat) + (micro[i] - 0.5) * 0.03 + drip * 0.05;
+      roughness[i] = clamp(rough, 0.79, 0.96);
 
       ao[i] = clamp01(0.86 + trowelFlat * 0.14 - drip * 0.16);
     }
@@ -1468,19 +1472,25 @@ function generateStuccoDesert(size) {
     {
       startX: size * 0.64, startY: size * 0.28, angle: 1.4,
       steps: Math.round(size * 0.35), widthPx: Math.max(0.8, size * 0.0018),
-      tarSeal: false, depth: 0.16, branchChance: 0.006
+      tarSeal: false, depth: 0.14, branchChance: 0.006
     },
     rng
   );
 
-  mixHeightCreviceAO(ao, height, size, 0.48, 1.0);
+  const total = size * size;
+  for (let i = 0; i < total; i++) {
+    roughness[i] = clamp(roughness[i], 0.79, 0.96);
+  }
+
+  height.set(smoothPeriodicHeight(height, size, 1, 1));
+  mixHeightCreviceAO(ao, height, size, 0.44, 1.0);
   return {
     ...buf,
-    normalStrength: 2.45,
-    normalScale: 0.95,
-    aoMapIntensity: 0.65,
+    normalStrength: 1.80,
+    normalScale: 0.65,
+    aoMapIntensity: 0.56,
     materialType: 'standard',
-    materialProps: { metalness: 0.01, roughness: 1.0, envMapIntensity: 0.74 }
+    materialProps: { metalness: 0.0, roughness: 1.0, envMapIntensity: 0.34 }
   };
 }
 
@@ -1495,13 +1505,14 @@ function generateStuccoStudioCity(size) {
 
   const macro = buildPeriodicFBM(size, { periodX: 2, periodY: 2, octaves: 4, persistence: 0.52, seed: 60601 });
   const floatWave = buildPeriodicFBM(size, { periodX: 8, periodY: 8, octaves: 3, persistence: 0.5, seed: 60602 });
-  const sand = buildPeriodicFBM(size, { periodX: 64, periodY: 64, octaves: 3, persistence: 0.58, seed: 60603 });
+  const sandPeriod = Math.min(32, Math.max(16, size >> 4));
+  const sand = buildPeriodicFBM(size, { periodX: sandPeriod, periodY: sandPeriod, octaves: 3, persistence: 0.52, seed: 60603 });
   const micro = buildMicroGrain(size, 60604);
 
   const total = size * size;
   for (let i = 0; i < total; i++) {
     const m = (macro[i] - 0.5) * 14 + (floatWave[i] - 0.5) * 8;
-    const grit = (sand[i] - 0.5) * 9 + (micro[i] - 0.5) * 7;
+    const grit = (sand[i] - 0.5) * 8 + (micro[i] - 0.5) * 5;
 
     // Warm SoCal Ventura Blvd ivory-cream plaster
     const r = 238 + m + grit;
@@ -1514,20 +1525,21 @@ function generateStuccoStudioCity(size) {
     albedo[o + 2] = clampByte(b);
     albedo[o + 3] = 255;
 
-    // Fine sand-float relief
-    height[i] = clamp01(0.50 + (floatWave[i] - 0.5) * 0.16 + (sand[i] - 0.5) * 0.24 + (micro[i] - 0.5) * 0.14);
-    roughness[i] = clamp(0.80 + (0.5 - floatWave[i]) * 0.08 + (micro[i] - 0.5) * 0.06, 0.70, 0.94);
-    ao[i] = clamp01(0.92 + (sand[i] - 0.5) * 0.10);
+    // Fine sand-float relief (smoothed so sunlit walls stay clean & matte)
+    height[i] = clamp01(0.50 + (floatWave[i] - 0.5) * 0.14 + (sand[i] - 0.5) * 0.18 + (micro[i] - 0.5) * 0.015);
+    roughness[i] = clamp(0.84 + (0.5 - floatWave[i]) * 0.06 + (micro[i] - 0.5) * 0.03, 0.79, 0.95);
+    ao[i] = clamp01(0.92 + (sand[i] - 0.5) * 0.08);
   }
 
-  mixHeightCreviceAO(ao, height, size, 0.36, 0.85);
+  height.set(smoothPeriodicHeight(height, size, 1, 1));
+  mixHeightCreviceAO(ao, height, size, 0.34, 0.85);
   return {
     ...buf,
-    normalStrength: 2.2,
-    normalScale: 0.58,
-    aoMapIntensity: 0.50,
+    normalStrength: 1.55,
+    normalScale: 0.45,
+    aoMapIntensity: 0.45,
     materialType: 'standard',
-    materialProps: { metalness: 0.01, roughness: 1.0, envMapIntensity: 0.78 }
+    materialProps: { metalness: 0.0, roughness: 1.0, envMapIntensity: 0.35 }
   };
 }
 
@@ -1638,28 +1650,28 @@ function generateSandstoneStriated(size) {
       albedo[o + 3] = 255;
 
       // Height: raised ashlar block face + sedimentary bedding ledges + chiseled relief
-      const blockRelief = 0.56 + (blockSeed - 0.5) * 0.08 + (strataFine[i] - 0.5) * 0.16 + (chisel[i] - 0.5) * 0.18 + (grain[i] - 0.5) * 0.10 + (micro[i] - 0.5) * 0.06;
-      const h = lerp(0.10, blockRelief, bevel);
+      const blockRelief = 0.56 + (blockSeed - 0.5) * 0.08 + (strataFine[i] - 0.5) * 0.14 + (chisel[i] - 0.5) * 0.15 + (grain[i] - 0.5) * 0.08 + (micro[i] - 0.5) * 0.01;
+      const h = lerp(0.16, blockRelief, bevel);
       height[i] = clamp01(h);
 
-      // Roughness: raw matte sandstone (0.76-0.94), subtle mica flecks, rough mortar
-      const mica = micro[i] > 0.92 ? 0.20 : 0;
-      let rough = 0.84 + (0.5 - chisel[i]) * 0.10 + (micro[i] - 0.5) * 0.06 - mica;
+      // Roughness: raw matte sandstone strictly >= 0.79 (no single-pixel mica sparkle drops)
+      let rough = 0.85 + (0.5 - chisel[i]) * 0.07 + (micro[i] - 0.5) * 0.03;
       rough = lerp(rough, 0.96, inJoint);
-      roughness[i] = clamp(rough, 0.52, 0.98);
+      roughness[i] = clamp(rough, 0.79, 0.97);
 
-      ao[i] = clamp01(lerp(0.24, 1.0, smoothstep(jointH * 0.4, bevelDist * 1.15, dEdge)) - (1.0 - strataFine[i]) * 0.08);
+      ao[i] = clamp01(lerp(0.28, 1.0, smoothstep(jointH * 0.4, bevelDist * 1.15, dEdge)) - (1.0 - strataFine[i]) * 0.07);
     }
   }
 
-  mixHeightCreviceAO(ao, height, size, 0.58, 1.1);
+  height.set(smoothPeriodicHeight(height, size, 1, 1));
+  mixHeightCreviceAO(ao, height, size, 0.52, 1.1);
   return {
     ...buf,
-    normalStrength: 3.15,
-    normalScale: 1.18,
-    aoMapIntensity: 0.88,
+    normalStrength: 2.15,
+    normalScale: 0.76,
+    aoMapIntensity: 0.74,
     materialType: 'standard',
-    materialProps: { metalness: 0.03, roughness: 1.0, envMapIntensity: 0.80 }
+    materialProps: { metalness: 0.01, roughness: 1.0, envMapIntensity: 0.34 }
   };
 }
 
@@ -1767,28 +1779,29 @@ function generateRedBrickMasonry(size) {
       albedo[o + 3] = 255;
 
       // Height: proud bricks with individual thickness variation, deeply recessed concave mortar
-      const brickH = 0.74 + bTilt + (clay[i] - 0.5) * 0.14 + (micro[i] - 0.5) * 0.06;
-      const mortarHVal = 0.14 + (mortarGrain[i] - 0.5) * 0.10 + (micro[i] - 0.5) * 0.05;
+      const brickH = 0.74 + bTilt + (clay[i] - 0.5) * 0.12 + (micro[i] - 0.5) * 0.01;
+      const mortarHVal = 0.18 + (mortarGrain[i] - 0.5) * 0.08 + (micro[i] - 0.5) * 0.01;
       height[i] = clamp01(lerp(mortarHVal, brickH, brickMask));
 
-      // Roughness: clay brick (0.72-0.89, slight clinker glaze on dark bricks), sandy mortar (0.94-0.98)
+      // Roughness: matte kiln-fired clay brick (>= 0.79) & sandy lime mortar (0.94-0.98)
       const isClinker = pIdx === 3 || pIdx === 5;
-      let bRough = (isClinker ? 0.68 : 0.81) + (0.5 - clay[i]) * 0.12 + (micro[i] - 0.5) * 0.06 + effMask * 0.12;
-      const mRough = 0.95 + (micro[i] - 0.5) * 0.04;
-      roughness[i] = clamp(lerp(mRough, bRough, 1.0 - inMortar), 0.55, 0.99);
+      let bRough = (isClinker ? 0.80 : 0.86) + (0.5 - clay[i]) * 0.07 + (micro[i] - 0.5) * 0.03 + effMask * 0.08;
+      const mRough = 0.95 + (micro[i] - 0.5) * 0.03;
+      roughness[i] = clamp(lerp(mRough, bRough, 1.0 - inMortar), 0.79, 0.98);
 
-      ao[i] = clamp01(lerp(0.26, 1.0, smoothstep(0.05, 0.85, brickMask)));
+      ao[i] = clamp01(lerp(0.28, 1.0, smoothstep(0.05, 0.85, brickMask)));
     }
   }
 
-  mixHeightCreviceAO(ao, height, size, 0.62, 1.0);
+  height.set(smoothPeriodicHeight(height, size, 1, 1));
+  mixHeightCreviceAO(ao, height, size, 0.56, 1.0);
   return {
     ...buf,
-    normalStrength: 3.4,
-    normalScale: 1.22,
-    aoMapIntensity: 0.90,
+    normalStrength: 2.35,
+    normalScale: 0.80,
+    aoMapIntensity: 0.78,
     materialType: 'standard',
-    materialProps: { metalness: 0.02, roughness: 1.0, envMapIntensity: 0.78 }
+    materialProps: { metalness: 0.01, roughness: 1.0, envMapIntensity: 0.34 }
   };
 }
 
@@ -1862,27 +1875,28 @@ function generateSplitFaceBlock(size) {
       albedo[o + 2] = clampByte(b);
       albedo[o + 3] = 255;
 
-      // Height: dramatic craggy split-face concrete protrusion, clean recessed mortar line
-      const faceH = 0.46 + splitRelief * 0.46 + (micro[i] - 0.5) * 0.08;
-      const mortH = 0.12 + (grit[i] - 0.5) * 0.06;
+      // Height: craggy split-face concrete protrusion, clean recessed mortar line (anti-aliased)
+      const faceH = 0.48 + splitRelief * 0.40 + (micro[i] - 0.5) * 0.01;
+      const mortH = 0.16 + (grit[i] - 0.5) * 0.05;
       height[i] = clamp01(lerp(mortH, faceH, blockMask));
 
-      // Roughness: rough porous split concrete (0.84-0.97)
-      const rough = lerp(0.96, 0.87 + (0.5 - splitRelief) * 0.12 + (micro[i] - 0.5) * 0.06, 1.0 - inMortar);
-      roughness[i] = clamp(rough, 0.68, 0.99);
+      // Roughness: matte porous split concrete strictly >= 0.80 (0.80-0.98)
+      const rough = lerp(0.96, 0.87 + (0.5 - splitRelief) * 0.08 + (micro[i] - 0.5) * 0.03, 1.0 - inMortar);
+      roughness[i] = clamp(rough, 0.80, 0.98);
 
-      ao[i] = clamp01(lerp(0.24, 0.82 + splitRelief * 0.18, smoothstep(0.08, 0.90, blockMask)));
+      ao[i] = clamp01(lerp(0.28, 0.82 + splitRelief * 0.18, smoothstep(0.08, 0.90, blockMask)));
     }
   }
 
-  mixHeightCreviceAO(ao, height, size, 0.62, 1.0);
+  height.set(smoothPeriodicHeight(height, size, 1, 1));
+  mixHeightCreviceAO(ao, height, size, 0.56, 1.0);
   return {
     ...buf,
-    normalStrength: 3.45,
-    normalScale: 1.24,
-    aoMapIntensity: 0.85,
+    normalStrength: 2.30,
+    normalScale: 0.78,
+    aoMapIntensity: 0.76,
     materialType: 'standard',
-    materialProps: { metalness: 0.02, roughness: 1.0, envMapIntensity: 0.72 }
+    materialProps: { metalness: 0.0, roughness: 1.0, envMapIntensity: 0.32 }
   };
 }
 
@@ -2023,42 +2037,35 @@ function generateBrushedSteel(size) {
 
 /**
  * 12. darkBasalt (512px)
- * Volcanic Phoenix dark charcoal basalt / architectural stone: pitted volcanic pores,
- * chiseled angular grain, subtle mineral flecks & honed satin sheen.
+ * Volcanic Phoenix dark charcoal architectural basalt: refined velvety charcoal stone
+ * with smooth volcanic dimples & chiseled tonal grain, matte MeshStandardMaterial
+ * (zero clearcoat glare and zero white pixel sparkle specks under crimson neon light).
  */
 function generateDarkBasalt(size) {
   const buf = allocateBuffers(size);
   const { albedo, height, roughness, ao } = buf;
 
   const macro = buildPeriodicFBM(size, { periodX: 2, periodY: 2, octaves: 4, persistence: 0.54, seed: 12031 });
-  const chisel = buildPeriodicFBM(size, { periodX: 8, periodY: 16, octaves: 4, persistence: 0.54, seed: 12032, ridged: true });
-  const vesiclesA = buildPeriodicWorley(size, Math.min(32, size), Math.min(32, size), 12033, { cellVal: true });
-  const vesiclesB = buildPeriodicWorley(size, Math.min(64, size), Math.min(64, size), 12034, { cellVal: true });
+  const chisel = buildPeriodicFBM(size, { periodX: 8, periodY: 16, octaves: 3, persistence: 0.50, seed: 12032, ridged: true });
+  const poreCells = Math.min(32, Math.max(8, size >> 4));
+  const vesiclesA = buildPeriodicWorley(size, poreCells, poreCells, 12033, { cellVal: true });
   const micro = buildMicroGrain(size, 12035);
 
   const total = size * size;
   for (let i = 0; i < total; i++) {
-    // Volcanic gas vesicles (pitted concave pores on select cells)
-    const poreA = vesiclesA.cellVal[i] > 0.66 ? (1.0 - smoothstep(0.06, 0.30, vesiclesA.f1[i])) : 0;
-    const poreB = vesiclesB.cellVal[i] > 0.74 ? (1.0 - smoothstep(0.05, 0.26, vesiclesB.f1[i])) : 0;
-    const pore = clamp01(Math.max(poreA, poreB * 0.8));
+    // Softly recessed volcanic gas dimples (broad gentle rims -> zero sharp 1px normal spikes)
+    const pore = vesiclesA.cellVal[i] > 0.68 ? (1.0 - smoothstep(0.14, 0.38, vesiclesA.f1[i])) : 0;
 
-    // Deep volcanic charcoal basalt base
-    const tone = (macro[i] - 0.5) * 16 + (chisel[i] - 0.5) * 14 + (micro[i] - 0.5) * 10;
-    let r = 49 + tone;
-    let g = 50 + tone;
-    let b = 55 + tone * 1.05;
+    // Deep velvety volcanic charcoal basalt base (no bright white crystal fleck noise!)
+    const tone = (macro[i] - 0.5) * 14 + (chisel[i] - 0.5) * 11 + (micro[i] - 0.5) * 5;
+    let r = 46 + tone;
+    let g = 48 + tone;
+    let b = 53 + tone * 1.04;
 
-    // Subtle light plagioclase / mineral crystal flecks
-    const fleck = micro[i] > 0.90 && pore < 0.1 ? (micro[i] - 0.90) * 320 : 0;
-    r += fleck * 0.95;
-    g += fleck * 0.98;
-    b += fleck * 1.05;
-
-    // Darken deep volcanic pores
-    r = lerp(r, 17, pore * 0.82);
-    g = lerp(g, 18, pore * 0.82);
-    b = lerp(b, 21, pore * 0.82);
+    // Gently darken smooth volcanic pores
+    r = lerp(r, 24, pore * 0.58);
+    g = lerp(g, 25, pore * 0.58);
+    b = lerp(b, 29, pore * 0.58);
 
     const o = i << 2;
     albedo[o] = clampByte(r);
@@ -2066,32 +2073,31 @@ function generateDarkBasalt(size) {
     albedo[o + 2] = clampByte(b);
     albedo[o + 3] = 255;
 
-    // Height: chiseled rock facets punctured by crisp concave volcanic pores
-    const h = 0.68 + (chisel[i] - 0.5) * 0.18 + (macro[i] - 0.5) * 0.08 + (micro[i] - 0.5) * 0.05 - pore * 0.54;
+    // Smooth band-limited architectural basalt relief (no single-pixel micro or cliff pits)
+    const h = 0.62 + (chisel[i] - 0.5) * 0.14 + (macro[i] - 0.5) * 0.08 - pore * 0.18;
     height[i] = clamp01(h);
 
-    // Roughness: honed architectural basalt satin (0.42-0.58), rough pores (0.92), crystal glints (0.30)
-    let rough = 0.48 + (0.5 - chisel[i]) * 0.14 + (macro[i] - 0.5) * 0.10 - (fleck > 0 ? 0.16 : 0);
-    rough = lerp(rough, 0.92, pore);
-    roughness[i] = clamp(rough, 0.26, 0.97);
+    // Velvety matte volcanic basalt roughness strictly in [0.825, 0.94] (zero specular sparks)
+    let rough = 0.85 + (0.5 - chisel[i]) * 0.06 + (macro[i] - 0.5) * 0.04 + (micro[i] - 0.5) * 0.02;
+    rough = lerp(rough, 0.94, pore);
+    roughness[i] = clamp(rough, 0.825, 0.94);
 
-    ao[i] = clamp01(1.0 - pore * 0.78 - (1.0 - chisel[i]) * 0.10);
+    ao[i] = clamp01(1.0 - pore * 0.45 - (1.0 - chisel[i]) * 0.08);
   }
 
-  mixHeightCreviceAO(ao, height, size, 0.60, 1.0);
+  // Smooth heightmap via 2-pass periodic tent blur for silky-smooth neon grazing reflections
+  height.set(smoothPeriodicHeight(height, size, 2, Math.max(1, Math.round(size / 256))));
+  mixHeightCreviceAO(ao, height, size, 0.40, 1.0);
   return {
     ...buf,
-    normalStrength: 2.9,
-    normalScale: 1.08,
-    aoMapIntensity: 0.82,
-    materialType: 'physical',
+    normalStrength: 1.15,
+    normalScale: 0.38,
+    aoMapIntensity: 0.65,
+    materialType: 'standard',
     materialProps: {
-      metalness: 0.08,
+      metalness: 0.02,
       roughness: 1.0,
-      clearcoat: 0.18,
-      clearcoatRoughness: 0.38,
-      reflectivity: 0.70,
-      envMapIntensity: 1.12
+      envMapIntensity: 0.24
     }
   };
 }

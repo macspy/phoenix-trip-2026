@@ -53,156 +53,164 @@ const CALIBRATION_OFFSETS = [
   [0, -7],
 ];
 
+// Camera wall-occlusion padding against 3D photogrammetry buildings
+const CAM_WALL_PADDING_M = 0.85;
+const CAM_MIN_DIST_M = 1.4;
+const CAM_RAY_NEAR_M = 0.65;
+const CAM_MIN_GROUND_CLEARANCE_M = 0.65;
+
 const QUALITY_PROFILES = Object.freeze({
   ultra: Object.freeze({
-    errorTarget: 4,
-    maxDepth: 28,
-    lruMinSize: 800,
-    lruMaxSize: 1300,
-    lruMinBytes: 256 * MB,
-    lruMaxBytes: 420 * MB,
-    downloadMaxJobs: 24,
-    parseMaxJobs: 10,
+    errorTarget: 12,
+    maxDepth: 20,
+    lruMinSize: 280,
+    lruMaxSize: 420,
+    lruMinBytes: 110 * MB,
+    lruMaxBytes: 180 * MB,
+    downloadMaxJobs: 10,
+    parseMaxJobs: 4,
     castShadow: true,
-    anisotropy: 8,
+    anisotropy: 4,
   }),
   high: Object.freeze({
-    errorTarget: 8,
-    maxDepth: 24,
-    lruMinSize: 600,
-    lruMaxSize: 1000,
-    lruMinBytes: 180 * MB,
-    lruMaxBytes: 300 * MB,
-    downloadMaxJobs: 20,
-    parseMaxJobs: 8,
+    errorTarget: 14,
+    maxDepth: 18,
+    lruMinSize: 220,
+    lruMaxSize: 340,
+    lruMinBytes: 85 * MB,
+    lruMaxBytes: 140 * MB,
+    downloadMaxJobs: 8,
+    parseMaxJobs: 3,
     castShadow: true,
     anisotropy: 4,
   }),
   mobile: Object.freeze({
-    errorTarget: 14,
-    maxDepth: 18,
-    lruMinSize: 300,
-    lruMaxSize: 500,
-    lruMinBytes: 90 * MB,
-    lruMaxBytes: 160 * MB,
-    downloadMaxJobs: 12,
-    parseMaxJobs: 4,
+    errorTarget: 18,
+    maxDepth: 16,
+    lruMinSize: 140,
+    lruMaxSize: 220,
+    lruMinBytes: 55 * MB,
+    lruMaxBytes: 95 * MB,
+    downloadMaxJobs: 6,
+    parseMaxJobs: 2,
     castShadow: false,
     anisotropy: 2,
   }),
 });
 
 /**
- * All 11 verified real-world GPS anchors along the LA -> Phoenix Desert Run corridor.
+ * All 11 OSM-verified open-sky roadway/lot GPS anchors along the LA -> Phoenix Desert Run corridor.
+ * Every anchor is audited clear of building footprints (>= 14.5m–999m clearance) so F-150 & chase camera
+ * always spawn under open sky on real streets or parking aprons.
  */
 export const REAL_LOCATIONS = Object.freeze({
   studio_city: Object.freeze({
     id: 'studio_city',
     name: 'Studio City · Ventura Blvd & Laurel Canyon',
-    lat: 34.1431,
-    lon: -118.3965,
+    lat: 34.14344,
+    lon: -118.39682,
     elev: 192,
-    heading: 90,
+    heading: 84,
     mile: 0.0,
     tag: 'STUDIO CITY, CA',
   }),
   burbank: Object.freeze({
     id: 'burbank',
     name: 'Costco #677 Burbank · I-5 Exit 146B',
-    lat: 34.1795,
-    lon: -118.3204,
+    lat: 34.18521,
+    lon: -118.32360,
     elev: 175,
-    heading: 130,
+    heading: 330,
     mile: 7.5,
     tag: 'BURBANK, CA · $4.839',
   }),
   gorgonio: Object.freeze({
     id: 'gorgonio',
     name: 'San Gorgonio Pass · Wind Farm',
-    lat: 33.9182,
-    lon: -116.5881,
+    lat: 33.91611,
+    lon: -116.61452,
     elev: 365,
-    heading: 105,
+    heading: 104,
     mile: 105.0,
     tag: 'I-10 SAN GORGONIO',
   }),
   palmdesert: Object.freeze({
     id: 'palmdesert',
     name: 'Costco #441 Palm Desert · Exit 131',
-    lat: 33.7768,
-    lon: -116.3948,
+    lat: 33.80339,
+    lon: -116.38959,
     elev: 75,
-    heading: 110,
+    heading: 0,
     mile: 128.8,
     tag: 'PALM DESERT, CA · $4.159',
   }),
   coachella: Object.freeze({
     id: 'coachella',
     name: "Love's #207 Coachella · Exit 146",
-    lat: 33.7136,
-    lon: -116.1707,
+    lat: 33.71708,
+    lon: -116.17044,
     elev: -20,
-    heading: 100,
+    heading: 300,
     mile: 142.9,
     tag: 'COACHELLA, CA · $3.989*',
   }),
   quartzsite: Object.freeze({
     id: 'quartzsite',
     name: "Love's #286 Quartzsite · Exit 17",
-    lat: 33.6609,
-    lon: -114.2368,
+    lat: 33.66163,
+    lon: -114.24131,
     elev: 268,
-    heading: 90,
+    heading: 170,
     mile: 257.2,
     tag: 'QUARTZSITE, AZ · $2.849*',
   }),
   wickenburg: Object.freeze({
     id: 'wickenburg',
     name: 'Historic Wickenburg · US-60 & Frontier St',
-    lat: 33.9686,
-    lon: -112.7296,
+    lat: 33.96885,
+    lon: -112.73009,
     elev: 635,
-    heading: 145,
+    heading: 48,
     mile: 349.8,
     tag: 'WICKENBURG, AZ · US-60',
   }),
   garage: Object.freeze({
     id: 'garage',
     name: 'Central Station Garage · 300 N Central Ave',
-    lat: 33.4519,
-    lon: -112.0742,
+    lat: 33.45242,
+    lon: -112.07388,
     elev: 331,
-    heading: 180,
+    heading: 195,
     mile: 406.2,
     tag: "CENTRAL STATION · 8'2\" BOOKED",
   }),
   pcc: Object.freeze({
     id: 'pcc',
     name: 'Phoenix Convention Center North · 100 N 3rd St',
-    lat: 33.4496,
-    lon: -112.0710,
+    lat: 33.44985,
+    lon: -112.06995,
     elev: 331,
-    heading: 90,
+    heading: 180,
     mile: 406.2,
     tag: 'AMERICAFEST 2026',
   }),
   sonesta: Object.freeze({
     id: 'sonesta',
     name: 'Sonesta Select Camelback · 2101 E Camelback',
-    lat: 33.5089,
-    lon: -112.0380,
+    lat: 33.50927,
+    lon: -112.03779,
     elev: 365,
-    heading: 45,
+    heading: 90,
     mile: 406.2,
     tag: '#1 BASECAMP · CAMELBACK',
   }),
   hie: Object.freeze({
     id: 'hie',
     name: 'Holiday Inn Express Airport North · 800 N 44th St',
-    lat: 33.4581,
-    lon: -111.9866,
+    lat: 33.45792,
+    lon: -111.98704,
     elev: 348,
-    heading: 90,
+    heading: 180,
     mile: 406.2,
     tag: '#2 BASECAMP · AIRPORT N',
   }),
@@ -419,6 +427,11 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
   const _rayOrigin = new THREE.Vector3();
   const _rayDown = new THREE.Vector3(0, -1, 0);
   const _hits = [];
+  const _camRaycaster = new THREE.Raycaster();
+  const _camTarget = new THREE.Vector3();
+  const _camDesired = new THREE.Vector3();
+  const _camDir = new THREE.Vector3();
+  const _camHits = [];
   const _probeYs = [];
   const _attrScratch = [];
 
@@ -561,10 +574,10 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
         mat.toneMapped = true;
         if (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) {
           if (typeof mat.envMapIntensity === 'number') {
-            mat.envMapIntensity = Math.min(mat.envMapIntensity, 0.75);
+            mat.envMapIntensity = Math.min(mat.envMapIntensity, 0.35);
           }
-          if (typeof mat.roughness === 'number' && mat.roughness < 0.75) {
-            mat.roughness = 0.85;
+          if (typeof mat.roughness === 'number' && mat.roughness < 0.88) {
+            mat.roughness = 0.88;
           }
         }
         if (mat.map && mat.map.isTexture) {
@@ -584,6 +597,7 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
       tiles.lruCache.maxSize = p.lruMaxSize;
       tiles.lruCache.minBytesSize = p.lruMinBytes;
       tiles.lruCache.maxBytesSize = p.lruMaxBytes;
+      tiles.lruCache.unloadPercent = 0.25;
     }
     if (tiles.downloadQueue) {
       tiles.downloadQueue.maxJobs = p.downloadMaxJobs;
@@ -595,6 +609,80 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
       tiles.forEachLoadedModel((scene) => {
         styleTileModel(scene);
       });
+    }
+  }
+
+  /**
+   * Pauses background tile fetches and trims cached sub-tile geometry/textures from GPU VRAM
+   * when exiting Real Earth 3D mode, while preserving `tiles.root` and the 3-hour Google session
+   * token so re-entering Real Earth 3D never triggers a second `root.json` request.
+   */
+  function trimTilesForBackground() {
+    if (!tiles) return;
+    try {
+      if (tiles.downloadQueue) {
+        tiles.downloadQueue.autoUpdate = false;
+      }
+      if (tiles.parseQueue) {
+        tiles.parseQueue.autoUpdate = false;
+      }
+      if (Array.isArray(tiles.queuedTiles)) {
+        tiles.queuedTiles.length = 0;
+      }
+
+      const lru = tiles.lruCache;
+      if (lru) {
+        if (tiles.usedSet && typeof tiles.usedSet.forEach === 'function') {
+          tiles.usedSet.forEach((tile) => {
+            try {
+              lru.markUnused(tile);
+            } catch {
+              // Ignore individual markUnused errors
+            }
+          });
+          tiles.usedSet.clear();
+        }
+        if (typeof lru.markAllUnused === 'function') {
+          lru.markAllUnused();
+        }
+
+        const prevMinSize = lru.minSize;
+        const prevMaxSize = lru.maxSize;
+        const prevMinBytes = lru.minBytesSize;
+        const prevMaxBytes = lru.maxBytesSize;
+        const prevUnloadPercent = lru.unloadPercent;
+        try {
+          lru.minSize = 0;
+          lru.maxSize = 0;
+          lru.minBytesSize = 0;
+          lru.maxBytesSize = 0;
+          lru.unloadPercent = 1.0;
+          if (typeof lru.unloadUnusedContent === 'function') {
+            for (let pass = 0; pass < 4; pass++) {
+              const before = Array.isArray(lru.itemList) ? lru.itemList.length : 0;
+              if (before === 0) break;
+              lru.unloadUnusedContent();
+              const after = Array.isArray(lru.itemList) ? lru.itemList.length : 0;
+              if (after >= before) break;
+            }
+          }
+        } finally {
+          lru.minSize = prevMinSize;
+          lru.maxSize = prevMaxSize;
+          lru.minBytesSize = prevMinBytes;
+          lru.maxBytesSize = prevMaxBytes;
+          lru.unloadPercent = prevUnloadPercent;
+        }
+      }
+
+      if (tiles.visibleTiles && typeof tiles.visibleTiles.clear === 'function') {
+        tiles.visibleTiles.clear();
+      }
+      if (tiles.activeTiles && typeof tiles.activeTiles.clear === 'function') {
+        tiles.activeTiles.clear();
+      }
+    } catch {
+      // Non-fatal teardown trim guard
     }
   }
 
@@ -897,7 +985,13 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
     const wasUninitialized = tiles === null;
     ensureTilesInitialized();
 
-    if (!wasUninitialized && (locationChanged || locationId !== undefined)) {
+    if (tiles) {
+      if (tiles.downloadQueue) tiles.downloadQueue.autoUpdate = true;
+      if (tiles.parseQueue) tiles.parseQueue.autoUpdate = true;
+      applyQualityToTiles();
+    }
+
+    if (!wasUninitialized && (locationChanged || locationId !== undefined || !active)) {
       applyLocationOrientation(currentLocation, true);
     }
 
@@ -916,6 +1010,9 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
 
     // Reuse the single TilesRenderer instance — NEVER re-create it on location jumps!
     if (tiles && reorientationPlugin) {
+      if (Array.isArray(tiles.queuedTiles)) {
+        tiles.queuedTiles.length = 0;
+      }
       applyLocationOrientation(currentLocation, true);
     }
 
@@ -925,8 +1022,11 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
   function deactivate() {
     active = false;
     group.visible = false;
-    // Intentionally retain the TilesRenderer instance & LRU cache so re-activating
-    // reuses the same 3-hour Google session without incurring a second root request.
+    invalidateGroundCache();
+    // Pause pending downloads and flush cached sub-tile GPU VRAM cleanly so Custom World
+    // runs lean & fast, while retaining `tiles.root` + the 3-hour Google auth session token
+    // so re-activating Real Earth 3D never triggers a second root request.
+    trimTilesForBackground();
   }
 
   function isActive() {
@@ -995,6 +1095,92 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
     }
 
     return safeFallback;
+  }
+
+  /**
+   * Raycasts from `targetPos` (truck/player focus) toward `desiredCamPos` against loaded 3D tile
+   * meshes, pulling the chase camera cleanly in front of any photogrammetry building wall and
+   * keeping it above the local street surface. Zero-GC in the hot loop.
+   *
+   * Mutates `out` (if provided) or `desiredCamPos` in-place AND returns the clipped vector so
+   * both in-place (`clipCameraToTiles(target, pos)`) and return-value call styles work seamlessly.
+   */
+  function clipCameraToTiles(targetPos, desiredCamPos, out = null) {
+    const dest = out || desiredCamPos;
+    if (!targetPos || !desiredCamPos) return dest;
+
+    const tx = targetPos.x;
+    const ty = targetPos.y;
+    const tz = targetPos.z;
+    const dx0 = desiredCamPos.x;
+    const dy0 = desiredCamPos.y;
+    const dz0 = desiredCamPos.z;
+    if (
+      !Number.isFinite(tx) || !Number.isFinite(ty) || !Number.isFinite(tz) ||
+      !Number.isFinite(dx0) || !Number.isFinite(dy0) || !Number.isFinite(dz0)
+    ) {
+      return dest;
+    }
+
+    let outX = dx0;
+    let outY = dy0;
+    let outZ = dz0;
+
+    if (active && !disposed && tiles && tiles.group && tiles.root) {
+      _camTarget.set(tx, ty, tz);
+      _camDesired.set(dx0, dy0, dz0);
+      _camDir.subVectors(_camDesired, _camTarget);
+      const dist = _camDir.length();
+
+      if (Number.isFinite(dist) && dist > CAM_RAY_NEAR_M + 0.1) {
+        _camDir.multiplyScalar(1 / dist);
+        _camRaycaster.set(_camTarget, _camDir);
+        _camRaycaster.near = CAM_RAY_NEAR_M;
+        _camRaycaster.far = dist + 0.35;
+        _camRaycaster.firstHitOnly = true;
+
+        _camHits.length = 0;
+        _camRaycaster.intersectObject(tiles.group, true, _camHits);
+
+        if (_camHits.length > 0) {
+          let closestHitDist = Infinity;
+          for (let i = 0; i < _camHits.length; i++) {
+            const hd = _camHits[i].distance;
+            if (Number.isFinite(hd) && hd >= CAM_RAY_NEAR_M && hd < closestHitDist) {
+              closestHitDist = hd;
+            }
+          }
+          _camHits.length = 0;
+
+          if (closestHitDist < dist) {
+            const safeDist = Math.min(dist, Math.max(CAM_MIN_DIST_M, closestHitDist - CAM_WALL_PADDING_M));
+            outX = tx + _camDir.x * safeDist;
+            outY = ty + _camDir.y * safeDist;
+            outZ = tz + _camDir.z * safeDist;
+          }
+        }
+
+        // Prevent chase camera from dipping beneath undulating street photogrammetry
+        const gY = sampleTileGroundY(outX, outZ, outY);
+        if (Number.isFinite(gY) && gY - outY < 4.5) {
+          const minCamY = gY + CAM_MIN_GROUND_CLEARANCE_M;
+          if (outY < minCamY) {
+            outY = minCamY;
+          }
+        }
+      }
+    }
+
+    if (dest) {
+      if (typeof dest.set === 'function') {
+        dest.set(outX, outY, outZ);
+      } else {
+        dest.x = outX;
+        dest.y = outY;
+        dest.z = outZ;
+      }
+    }
+    return dest;
   }
 
   function setQuality(q) {
@@ -1157,6 +1343,7 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
     getCurrentLocation,
     getAttribution,
     sampleTileGroundY,
+    clipCameraToTiles,
     setQuality,
     resize,
     update,

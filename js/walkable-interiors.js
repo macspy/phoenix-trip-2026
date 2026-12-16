@@ -485,11 +485,11 @@ function createCStoreTilePBR(THREE, tracker) {
   const htx = bHeight.ctx;
   const rtx = bRough.ctx;
 
-  ctx.fillStyle = '#e7dfd2';
+  ctx.fillStyle = '#c8cdd2';
   ctx.fillRect(0, 0, 512, 512);
   htx.fillStyle = '#dadada';
   htx.fillRect(0, 0, 512, 512);
-  rtx.fillStyle = '#404040'; // polished terrazzo sheen (~0.25 roughness)
+  rtx.fillStyle = '#b8b8b8'; // satin-matte terrazzo (~0.72 roughness, zero mirror blowout!)
   rtx.fillRect(0, 0, 512, 512);
 
   const n = 4;
@@ -497,30 +497,30 @@ function createCStoreTilePBR(THREE, tracker) {
   for (let r = 0; r < n; r++) {
     for (let c = 0; c < n; c++) {
       const alt = (r + c) % 2 === 0;
-      ctx.fillStyle = alt ? '#ede6d9' : '#ddd3c3';
+      ctx.fillStyle = alt ? '#cfd4d9' : '#bcc2c8';
       ctx.fillRect(c * step + 3, r * step + 3, step - 6, step - 6);
-      htx.fillStyle = alt ? '#e4e4e4' : '#dcdcdc';
+      htx.fillStyle = alt ? '#e0e0e0' : '#d8d8d8';
       htx.fillRect(c * step + 3, r * step + 3, step - 6, step - 6);
-      rtx.fillStyle = alt ? '#363636' : '#4a4a4a';
+      rtx.fillStyle = alt ? '#b0b0b0' : '#c2c2c2';
       rtx.fillRect(c * step + 3, r * step + 3, step - 6, step - 6);
     }
   }
-  const flecks = ['#c5baa9', '#a59a89', '#f7f3eb', '#887f72', '#d2c2aa'];
+  const flecks = ['#a4abb3', '#8c949d', '#dfe3e8', '#767d85', '#b5bcc4'];
   for (let i = 0; i < 2200; i++) {
     const fx = rng() * 512;
     const fy = rng() * 512;
     const sz = 1 + rng() * 2.5;
     ctx.fillStyle = flecks[Math.floor(rng() * flecks.length)];
     ctx.fillRect(fx, fy, sz, sz);
-    htx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.08)' : 'rgba(90,90,90,0.08)';
+    htx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.06)' : 'rgba(90,90,90,0.06)';
     htx.fillRect(fx, fy, sz, sz);
   }
-  // Recessed matte grout lines for crisp specular reflection breakup!
-  ctx.strokeStyle = 'rgba(95,88,78,0.52)';
+  // Recessed matte grout lines for crisp subtle tile breakup!
+  ctx.strokeStyle = 'rgba(72,76,82,0.56)';
   ctx.lineWidth = 4;
-  htx.strokeStyle = '#383838';
+  htx.strokeStyle = '#484848';
   htx.lineWidth = 5;
-  rtx.strokeStyle = '#dcdcdc'; // matte grout (~0.86 roughness)
+  rtx.strokeStyle = '#e6e6e6'; // matte grout (~0.90 roughness)
   rtx.lineWidth = 6;
   for (let i = 0; i <= n; i++) {
     const p = i * step;
@@ -1713,11 +1713,11 @@ function buildTruckDieselBay(THREE, profile, shared, tracker, emissiveMats) {
   const dieselLedMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     emissive: new THREE.Color('#fff4dd'),
-    emissiveIntensity: 1.6,
-    roughness: 0.15,
+    emissiveIntensity: 1.15,
+    roughness: 0.18,
   });
   shared.matsToDispose.push(fasciaMat, stripeMat, soffitMat, dieselLedMat);
-  emissiveMats.push({ mat: dieselLedMat, day: 1.4, night: 2.3 });
+  emissiveMats.push({ mat: dieselLedMat, day: 1.12, night: 1.95 });
 
   // Strict non-overlapping vertical stack (ZERO underside Z-fighting!)
   const stripe = new THREE.Mesh(new THREE.BoxGeometry(canW + 0.08, 0.28, canD + 0.08), stripeMat);
@@ -1856,26 +1856,29 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
   const intWallTex = createInteriorPanelTexture(THREE, profile.trimColor, tracker);
   const intWallMat = new THREE.MeshStandardMaterial({
     map: intWallTex,
-    color: intWallTex ? '#ffffff' : '#f4efe6',
-    roughness: 0.72,
+    color: intWallTex ? '#eceae4' : '#dedad2',
+    roughness: 0.78,
+    envMapIntensity: 0.22,
   });
   const floorPBR = createCStoreTilePBR(THREE, tracker);
   const floorMat = new THREE.MeshStandardMaterial({
     map: floorPBR.map,
     normalMap: floorPBR.normalMap,
-    normalScale: new THREE.Vector2(0.55, 0.55),
+    normalScale: new THREE.Vector2(0.4, 0.4),
     roughnessMap: floorPBR.roughnessMap,
-    color: floorPBR.map ? '#ffffff' : '#e6e0d5',
-    roughness: 0.85, // driven down to ~0.24 on tiles by roughnessMap, matte on grout!
-    metalness: 0.06,
+    color: floorPBR.map ? '#ffffff' : '#c8cdd2',
+    roughness: 0.72,
+    metalness: 0.03,
+    envMapIntensity: 0.25,
   });
   const ceilPBR = createAcousticCeilingPBR(THREE, tracker);
   const ceilMat = new THREE.MeshStandardMaterial({
     map: ceilPBR.map,
     normalMap: ceilPBR.normalMap,
-    normalScale: new THREE.Vector2(0.4, 0.4),
-    color: ceilPBR.map ? '#ffffff' : '#ecebe6',
-    roughness: 0.86,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+    color: ceilPBR.map ? '#e6e5e0' : '#dcdbd6',
+    roughness: 0.9,
+    envMapIntensity: 0.2,
   });
   const roofMat = pbr.createTiledVariant('asphaltLot', 3, 3, { color: '#6b6f78', roughness: 0.92 });
   const trimMat = new THREE.MeshStandardMaterial({ color: profile.trimColor, roughness: 0.34, metalness: 0.16 });
@@ -2080,15 +2083,16 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
     shared
   );
 
-  // Physical 3D ceiling T-bar grid + recessed anodized troffer frames + bright bloom-ready LED diffusers!
+  // Physical 3D ceiling T-bar grid + recessed anodized troffer frames + balanced LED diffusers (<= 1.15, below bloom!)
   const trofferMat = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    emissive: new THREE.Color('#fff9ee'),
-    emissiveIntensity: 1.6,
-    roughness: 0.16,
+    color: '#f4f2ec',
+    emissive: new THREE.Color('#fff6e4'),
+    emissiveIntensity: 0.95,
+    roughness: 0.28,
+    envMapIntensity: 0.25,
   });
   shared.matsToDispose.push(trofferMat);
-  emissiveMats.push({ mat: trofferMat, day: 1.45, night: 2.15 });
+  emissiveMats.push({ mat: trofferMat, day: 0.92, night: 1.15 });
 
   const trofferFrameTs = [];
   const trofferGlowTs = [];
@@ -2112,29 +2116,29 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
   addInstancedBatch(THREE, g, shared.unitBoxGeo, trofferMat, trofferGlowTs);
   addInstancedBatch(THREE, g, shared.unitBoxGeo, shared.hvacBodyMat, ventTs);
 
-  // Real LTC RectAreaLights inside C-Store (proximity-gated in update() for 60 FPS!) + Warm/Cool PointLights
+  // Real LTC RectAreaLights inside C-Store (proximity-gated in update() for 60 FPS, calibrated for rich contrast — zero white blowout!)
   if (typeof THREE.RectAreaLight === 'function') {
-    const ceilRect = new THREE.RectAreaLight('#fff7ea', 1.8, W * 0.65, D * 0.56);
+    const ceilRect = new THREE.RectAreaLight('#fff5e4', 0.58, W * 0.65, D * 0.56);
     ceilRect.position.set(0.6, H - 0.18, 0);
     ceilRect.rotation.x = -Math.PI * 0.5; // points straight down -Y
     g.add(ceilRect);
-    rectLights.push({ light: ceilRect, day: 1.65, night: 2.9 });
+    rectLights.push({ light: ceilRect, day: 0.58, night: 1.35 });
 
-    const coolerRect = new THREE.RectAreaLight('#c8ecff', 1.25, Math.min(D - 5.2, 12.6), 2.1);
+    const coolerRect = new THREE.RectAreaLight('#c8ecff', 0.45, Math.min(D - 5.2, 12.6), 2.1);
     coolerRect.position.set(-halfW + wallT + 1.35, 1.55, -0.8);
     coolerRect.rotation.y = -Math.PI * 0.5; // points straight +X into the store!
     g.add(coolerRect);
-    rectLights.push({ light: coolerRect, day: 1.15, night: 1.95 });
+    rectLights.push({ light: coolerRect, day: 0.45, night: 0.95 });
   }
 
-  const mainLight = new THREE.PointLight('#fff6e5', 1.45, 22, 1.35);
+  const mainLight = new THREE.PointLight('#fff4e0', 0.42, 20, 1.45);
   mainLight.position.set(1.2, H - 0.45, 0);
-  const rollerWarmLight = new THREE.PointLight('#ffaa3b', 0.85, 8.5, 1.6);
+  const rollerWarmLight = new THREE.PointLight('#ffaa3b', 0.55, 8.5, 1.6);
   rollerWarmLight.position.set(0.85, floorY + 1.9, -halfD + 5.1);
   g.add(mainLight, rollerWarmLight);
   pointLights.push(
-    { light: mainLight, day: 1.25, night: 2.0 },
-    { light: rollerWarmLight, day: 0.75, night: 1.35 }
+    { light: mainLight, day: 0.42, night: 0.95 },
+    { light: rollerWarmLight, day: 0.55, night: 1.1 }
   );
 
   // 3. Exterior Brand Sign (3D Backlit Sign Cabinet, Exact Aspect Match!) + Food Tenant Badges + Ice/Propane + Domed Bollards
@@ -2228,13 +2232,14 @@ function buildWalkInCStoreBuilding(THREE, profile, storeCenterX, stationGroup, s
 
   const coolerShellMat = new THREE.MeshStandardMaterial({ color: '#171b22', roughness: 0.42, metalness: 0.42 });
   const coolerBackGlowMat = new THREE.MeshStandardMaterial({
-    color: '#edf9ff',
-    emissive: new THREE.Color('#cceeff'),
-    emissiveIntensity: 1.25,
-    roughness: 0.25,
+    color: '#dff2fb',
+    emissive: new THREE.Color('#b8e4fa'),
+    emissiveIntensity: 0.68,
+    roughness: 0.34,
+    envMapIntensity: 0.25,
   });
   shared.matsToDispose.push(coolerShellMat, coolerBackGlowMat);
-  emissiveMats.push({ mat: coolerBackGlowMat, day: 1.05, night: 1.65 });
+  emissiveMats.push({ mat: coolerBackGlowMat, day: 0.62, night: 1.05 });
 
   // Deep recessed cooler cabinet (top, bottom, ends, backlit rear interior wall!)
   const coolerTop = new THREE.Mesh(new THREE.BoxGeometry(coolerDepth, 0.26, coolerLen), coolerShellMat);
@@ -3417,12 +3422,12 @@ function buildCompleteStation(THREE, pad, ctx) {
   const canopyLedMat = new THREE.MeshStandardMaterial({
     color: '#ffffff',
     emissive: new THREE.Color('#fff7e4'),
-    emissiveIntensity: 1.75,
-    roughness: 0.14,
+    emissiveIntensity: 1.15,
+    roughness: 0.18,
   });
   shared.matsToDispose.push(stripeMat, fasciaMat, topBandMat, soffitDeckMat, canopyLedMat);
   emissiveMats.push({ mat: stripeMat, day: 0.24, night: 0.85 });
-  emissiveMats.push({ mat: canopyLedMat, day: 1.55, night: 2.55 });
+  emissiveMats.push({ mat: canopyLedMat, day: 1.15, night: 2.15 });
 
   // Multi-tiered architectural canopy fascia w/ metal coping lip & clean painted soffit
   const bandBot = new THREE.Mesh(new THREE.BoxGeometry(canW, lowerH, canD), stripeMat);
@@ -3966,12 +3971,17 @@ function buildCompleteStation(THREE, pad, ctx) {
   const cabH = faceH + 0.34;
   const cabY = pylonH - cabH * 0.34;
 
+  // Angle Pilot #328 Quartzsite pylon +36° toward Exit 17 / Love's apron & I-10 approaching traffic so "$3.09⁹ [E15]" reads head-on!
+  const pylonHead = new THREE.Group();
+  pylonHead.position.set(pylonX, cabY, pylonZ);
+  pylonHead.rotation.y = isE15 ? (36 * Math.PI) / 180 : 0;
+
   const cabBox = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, 0.92), shared.darkSteelMat);
-  cabBox.position.set(pylonX, cabY, pylonZ);
   cabBox.castShadow = true;
   const cabCap = new THREE.Mesh(new THREE.BoxGeometry(cabW + 0.2, 0.18, 1.06), shared.stainlessMat);
-  cabCap.position.set(pylonX, cabY + cabH * 0.5 + 0.09, pylonZ);
-  stationGroup.add(pylonPlinth, pole, cabBox, cabCap);
+  cabCap.position.set(0, cabH * 0.5 + 0.09, 0);
+  pylonHead.add(cabBox, cabCap);
+  stationGroup.add(pylonPlinth, pole, pylonHead);
 
   const pylonTex = createPricePylonTex(THREE, profile, tracker);
   const pylonFaceMat = new THREE.MeshStandardMaterial({
@@ -3985,9 +3995,9 @@ function buildCompleteStation(THREE, pad, ctx) {
   shared.matsToDispose.push(pylonFaceMat);
   emissiveMats.push({ mat: pylonFaceMat, day: 0.44, night: 1.25 });
 
-  addInstancedBatch(THREE, stationGroup, shared.unitPlaneGeo, pylonFaceMat, [
-    { x: pylonX, y: cabY, z: pylonZ - 0.52, ry: Math.PI, sx: faceW, sy: faceH, sz: 1 },
-    { x: pylonX, y: cabY, z: pylonZ + 0.52, ry: 0, sx: faceW, sy: faceH, sz: 1 },
+  addInstancedBatch(THREE, pylonHead, shared.unitPlaneGeo, pylonFaceMat, [
+    { x: 0, y: 0, z: -0.52, ry: Math.PI, sx: faceW, sy: faceH, sz: 1 },
+    { x: 0, y: 0, z: 0.52, ry: 0, sx: faceW, sy: faceH, sz: 1 },
   ]);
 
   addLocalCollider(THREE, colliders, stationWorldMatrix, pylonX - 0.7, pylonX + 0.7, pylonZ - 0.7, pylonZ + 0.7, {
@@ -4095,9 +4105,9 @@ function createSharedResources(THREE, pbr, tracker) {
     ? trackMat(
         new THREE.MeshBasicMaterial({
           map: steamTex,
-          color: '#fff9ef',
+          color: '#f4ede1',
           transparent: true,
-          opacity: 0.24,
+          opacity: 0.42,
           depthWrite: false,
           side: THREE.DoubleSide,
         })
@@ -4148,9 +4158,21 @@ function createSharedResources(THREE, pbr, tracker) {
     canopyColMat: pbr.createTiledVariant('stuccoStudioCity', 1, 3, { color: '#eeebe4', roughness: 0.56, metalness: 0.14 }),
     islandConcreteMat: pbr.createTiledVariant('concreteCurb', 4, 1, { color: '#a8a298', roughness: 0.86 }),
     sidewalkMat: pbr.createTiledVariant('concreteCurb', 6, 2, { color: '#d8d2c8', roughness: 0.84 }),
-    apronAsphaltMat: pbr.createTiledVariant('asphaltLot', 4, 4, { color: '#ffffff' }),
+    apronAsphaltMat: pbr.createTiledVariant('asphaltLot', 4, 4, {
+      color: '#d8dce2',
+      roughness: 0.92,
+      envMapIntensity: 0.22,
+      clearcoat: 0,
+      normalScale: 0.35,
+    }),
     woodTimberMat: pbr.createTiledVariant('woodTimber', 2, 1, { color: '#c8a07a', roughness: 0.54 }),
-    darkBasaltMat: pbr.createTiledVariant('darkBasalt', 2, 1, { color: '#464a52', roughness: 0.34 }),
+    darkBasaltMat: pbr.createTiledVariant('darkBasalt', 2, 1, {
+      color: '#464a52',
+      roughness: 0.62,
+      envMapIntensity: 0.26,
+      clearcoat: 0,
+      normalScale: 0.35,
+    }),
     copperRollerMat: pbr.createTiledVariant('brushedCopper', 2, 1, { color: '#d6824e', metalness: 0.84, roughness: 0.34 }),
     clearcoatGlassMat: pbr.get('clearcoatGlass', { opacity: 0.36, side: THREE.DoubleSide }),
     coolerGlassMat: pbr.get('clearcoatGlass', { color: '#e6f6ff', opacity: 0.22, roughness: 0.05, side: THREE.DoubleSide }),

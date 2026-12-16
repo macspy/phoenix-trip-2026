@@ -2,13 +2,13 @@
 // site/js/pedestrians.js
 // High-Craft Articulated Animated Pedestrian System (Three.js 0.170.0 ESM)
 //
-// Populates ~94 articulated, animated pedestrians across every active zone:
+// Populates ~98 articulated, animated pedestrians across every active zone:
 //   1. Studio City (Mi 0-5, Ventura Blvd sidewalks, cafes & crosswalks): 24 locals
 //      (incl. 4 dog-walkers with animated mini dogs on leashes, coffee cups, joggers)
 //   2. Costco #677 Burbank (Mi ~7.5) & Costco #441 Palm Desert (Mi ~128.8): 12 shoppers
 //      (pushing red Costco shopping carts + dining/chatting at $1.50 food court patio)
-//   3. Love's #286 Quartzsite (Mi ~257.2) & Love's #207 Coachella (Mi ~142.9): 11 people
-//      (travelers walking fuel pumps <-> sliding doors, cashiers, Subway/Chester's/Carl's Jr. staff)
+//   3. Love's #286 Quartzsite (Mi ~257.2) & Love's #207 Coachella (Mi ~142.9): 14 people
+//      (travelers walking fuel pumps <-> sliding doors, indoor aisle/cooler/coffee shoppers, cashiers, Subway/Chester's/Carl's Jr. staff)
 //   4. Central Station Plaza & PCC North (100 N 3rd St): 25 people
 //      (AmericaFest attendees walking glowing 6-min Polk->3rd St route w/ translucent clear totes + check-in staff)
 //   5. Sonesta Camelback & Holiday Inn Express Airport North: 11 people
@@ -1662,6 +1662,59 @@ function buildPedestrianSpecs(rng, assets, helpers) {
       topMat: T.oliveJacket,
       pantsMat: P.darkDenim,
       hairStyle: 'short',
+    });
+
+    // 3 Lively indoor C-store shoppers browsing snack aisle, cooler wall & coffee island (strictly clear of all colliders!)
+    // (a) Snack Aisle 1 center browser (gondola 1 Z:[-1.31,-0.49], gondola 2 Z:[1.34,2.16] -> Z=+0.42 has 0.91m clearance each side!)
+    addPed({
+      zone: 'loves_quartzsite',
+      mode: 'walk',
+      waypoints: [
+        helpers.padToWorld(pad, -12.1, 0.05, 0.42),
+        helpers.padToWorld(pad, -16.7, 0.05, 0.42),
+      ],
+      loopType: 'pingpong',
+      speed: 0.90,
+      startProgress: 0.36,
+      topMat: T.amfestRed,
+      pantsMat: P.darkDenim,
+      shortSleeve: true,
+      hairStyle: 'short',
+    });
+
+    // (b) 12-door Cold Beverage Cooler Wall shopper (back wall X=-21.61, gondolas X=-16.55 -> X=-19.8 has 1.8m+ clearance!)
+    addPed({
+      zone: 'loves_quartzsite',
+      mode: 'walk',
+      waypoints: [
+        helpers.padToWorld(pad, -19.8, 0.05, -2.0),
+        helpers.padToWorld(pad, -19.8, 0.05, 2.6),
+      ],
+      loopType: 'pingpong',
+      speed: 0.86,
+      startProgress: 0.48,
+      topMat: T.tealSport,
+      pantsMat: P.khaki,
+      shortSleeve: true,
+      hairStyle: 'long',
+    });
+
+    // (c) Coffee & Roller-Grill Island shopper (coffee_island Z:[-5.64,-4.16], gondola 1 Z:[-1.31,-0.49] -> Z=-3.05 clear by 1.1m+!)
+    addPed({
+      zone: 'loves_quartzsite',
+      mode: 'walk',
+      waypoints: [
+        helpers.padToWorld(pad, -14.2, 0.05, -3.05),
+        helpers.padToWorld(pad, -17.4, 0.05, -3.05),
+      ],
+      loopType: 'pingpong',
+      speed: 0.82,
+      startProgress: 0.35,
+      prop: 'coffee',
+      topMat: T.mustardTee,
+      pantsMat: P.charcoalSlacks,
+      hairStyle: 'cap',
+      hatMat: H.charcoal,
     });
   }
 

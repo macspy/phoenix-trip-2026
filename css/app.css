@@ -659,12 +659,12 @@ body.real3d-mode .help-popover {
 /* AAA Graphics & Lighting Settings Popover */
 .graphics-popover {
   position: fixed;
-  top: calc(100px + var(--safe-top));
+  top: calc(104px + var(--safe-top));
   left: calc(14px + var(--safe-left));
   z-index: 48;
   width: 316px;
   max-width: calc(100vw - 28px);
-  max-height: calc(100dvh - 130px);
+  max-height: calc(100dvh - 306px);
   overflow-y: auto;
   padding: 13px 14px 12px;
   border-radius: 17px;
@@ -680,8 +680,8 @@ body.real3d-mode .help-popover {
 }
 
 body.real3d-mode .graphics-popover {
-  top: calc(140px + var(--safe-top));
-  max-height: calc(100dvh - 170px);
+  top: calc(146px + var(--safe-top));
+  max-height: calc(100dvh - 348px);
 }
 
 .gfx-head {
@@ -971,7 +971,7 @@ body.real3d-mode .graphics-popover {
 
 body.real3d-mode .location-banner,
 body.real3d-mode .drive-prompt {
-  top: calc(144px + var(--safe-top));
+  top: calc(146px + var(--safe-top));
 }
 
 .loc-kicker {
@@ -1086,6 +1086,10 @@ body.has-status-toast .drive-prompt,
 body.has-loc-banner .drive-prompt {
   opacity: 0;
   pointer-events: none;
+}
+
+body.graphics-open .drive-prompt {
+  display: none !important;
 }
 
 .cab-hover-pill {
@@ -2076,7 +2080,7 @@ body.real3d-mode.in-cab-view .pitstop-toast {
   position: fixed;
   left: calc(14px + var(--safe-left));
   right: calc(14px + var(--safe-right));
-  bottom: calc(114px + var(--safe-bottom));
+  bottom: calc(204px + var(--safe-bottom));
   z-index: 35;
   display: flex;
   align-items: flex-end;
@@ -3130,6 +3134,26 @@ body.real3d-mode.in-cab-view .pitstop-toast {
   .drawer-handle-wrap { display: flex; }
 }
 
+@media (max-width: 768px) {
+  .drive-prompt {
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    white-space: normal;
+    text-align: center;
+    box-sizing: border-box;
+    border-radius: 14px;
+    line-height: 1.32;
+    justify-content: center;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  .drive-prompt > span:last-child {
+    min-width: 0;
+    overflow-wrap: break-word;
+  }
+}
+
 @media (max-width: 640px) {
   .hud-tl {
     top: calc(8px + var(--safe-top));
@@ -3192,57 +3216,27 @@ body.real3d-mode.in-cab-view .pitstop-toast {
     right: 8px;
     width: auto;
     max-width: 374px;
-    top: calc(84px + var(--safe-top));
-    max-height: calc(100dvh - 180px);
+    top: calc(88px + var(--safe-top));
+    max-height: calc(100dvh - 284px);
     padding: 11px 12px 10px;
     gap: 9px;
   }
 
   body.radio-active .graphics-popover,
   body.real3d-mode .graphics-popover {
-    top: calc(118px + var(--safe-top));
+    top: calc(124px + var(--safe-top));
+    max-height: calc(100dvh - 316px);
   }
 
   body.radio-active.real3d-mode .graphics-popover {
-    top: calc(152px + var(--safe-top));
-    max-height: calc(100dvh - 220px);
+    top: calc(160px + var(--safe-top));
+    max-height: calc(100dvh - 348px);
   }
 
   .location-banner {
     top: calc(88px + var(--safe-top));
     padding: 7px 14px 8px;
   }
-
-  body.radio-active .location-banner,
-  body.radio-active .status-toast,
-  body.radio-active .drive-prompt,
-  body.radio-active .pitstop-toast,
-  body.radio-active.in-cab-view .pitstop-toast,
-  body.real3d-mode .location-banner,
-  body.real3d-mode .status-toast,
-  body.real3d-mode .drive-prompt,
-  body.real3d-mode .pitstop-toast,
-  body.real3d-mode.in-cab-view .pitstop-toast {
-    top: calc(122px + var(--safe-top));
-    bottom: auto;
-  }
-
-  body.radio-active.real3d-mode .location-banner,
-  body.radio-active.real3d-mode .status-toast,
-  body.radio-active.real3d-mode .drive-prompt,
-  body.radio-active.real3d-mode .pitstop-toast,
-  body.radio-active.real3d-mode.in-cab-view .pitstop-toast {
-    top: calc(156px + var(--safe-top));
-    bottom: auto;
-  }
-
-  body.has-pitstop-toast .location-banner {
-    opacity: 0;
-    pointer-events: none;
-  }
-
-  .loc-title { font-size: 14.5px; }
-  .loc-sub { font-size: 10px; }
 
   .status-toast {
     top: calc(88px + var(--safe-top));
@@ -3257,9 +3251,49 @@ body.real3d-mode.in-cab-view .pitstop-toast {
   .drive-prompt {
     top: calc(88px + var(--safe-top));
     font-size: 10.8px;
-    padding: 5px 11px;
-    max-width: calc(100vw - 16px);
+    padding: 6px 12px;
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    white-space: normal;
+    text-align: center;
+    box-sizing: border-box;
+    border-radius: 14px;
+    line-height: 1.32;
+    justify-content: center;
+    overflow: visible;
+    text-overflow: clip;
   }
+
+  body.radio-active .location-banner,
+  body.radio-active .status-toast,
+  body.radio-active .drive-prompt,
+  body.radio-active .pitstop-toast,
+  body.radio-active.in-cab-view .pitstop-toast,
+  body.real3d-mode .location-banner,
+  body.real3d-mode .status-toast,
+  body.real3d-mode .drive-prompt,
+  body.real3d-mode .pitstop-toast,
+  body.real3d-mode.in-cab-view .pitstop-toast {
+    top: calc(126px + var(--safe-top));
+    bottom: auto;
+  }
+
+  body.radio-active.real3d-mode .location-banner,
+  body.radio-active.real3d-mode .status-toast,
+  body.radio-active.real3d-mode .drive-prompt,
+  body.radio-active.real3d-mode .pitstop-toast,
+  body.radio-active.real3d-mode.in-cab-view .pitstop-toast {
+    top: calc(162px + var(--safe-top));
+    bottom: auto;
+  }
+
+  body.has-pitstop-toast .location-banner {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .loc-title { font-size: 14.5px; }
+  .loc-sub { font-size: 10px; }
 
   body.has-pitstop-toast .drive-prompt {
     opacity: 0;
@@ -3340,7 +3374,7 @@ body.real3d-mode.in-cab-view .pitstop-toast {
 
   /* Real Earth 3D Attribution Watermark on 390px iPhone: cleanly above minimap & telemetry, below touch-pad */
   .real3d-attribution {
-    bottom: calc(134px + var(--safe-bottom));
+    bottom: calc(136px + var(--safe-bottom));
     max-width: calc(100vw - 20px);
     padding: 3px 9px;
     font-size: 9.5px;
@@ -3352,19 +3386,19 @@ body.real3d-mode.in-cab-view .pitstop-toast {
   }
 
   body.real3d-mode .touch-pad {
-    bottom: calc(162px + var(--safe-bottom));
+    bottom: calc(172px + var(--safe-bottom));
   }
 
   body.real3d-mode .cab-strip,
   body.real3d-mode .walk-interact-pill,
   body.real3d-mode .pump-hud {
-    bottom: calc(162px + var(--safe-bottom));
+    bottom: calc(170px + var(--safe-bottom));
   }
 
   body.real3d-mode.touch-pad-open .cab-strip,
   body.real3d-mode.touch-pad-open .walk-interact-pill,
   body.real3d-mode.touch-pad-open .pump-hud {
-    bottom: calc(236px + var(--safe-bottom));
+    bottom: calc(248px + var(--safe-bottom));
   }
 
   body.real3d-mode.in-engine-view .real3d-attribution,

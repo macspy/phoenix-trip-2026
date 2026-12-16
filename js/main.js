@@ -647,8 +647,18 @@ function normalizeCompass(headingDeg, compassDir) {
   return { deg, dir, degStr };
 }
 
+function hideLocationBanner() {
+  if (!els.locationBanner) return;
+  clearTimeout(app.locBannerTimer);
+  clearTimeout(app.locBannerFadeTimer);
+  els.locationBanner.classList.remove('is-fading');
+  els.locationBanner.hidden = true;
+  document.body.classList.remove('has-loc-banner');
+  syncDrivePromptVisibility();
+}
+
 function showLocationBanner(kicker, title, sub, durationMs = 3600) {
-  if (!els.locationBanner || app.openDrawer || app.phoneOpen) return;
+  if (!els.locationBanner || app.openDrawer || app.phoneOpen || app.graphicsOpen) return;
   if (els.locKicker) els.locKicker.textContent = kicker || 'THE DESERT RUN';
   if (els.locTitle) els.locTitle.textContent = title || '';
   if (els.locSub) els.locSub.textContent = sub || '';
@@ -658,12 +668,15 @@ function showLocationBanner(kicker, title, sub, durationMs = 3600) {
   els.locationBanner.classList.remove('is-fading');
   els.locationBanner.hidden = false;
   document.body.classList.add('has-loc-banner');
+  syncDrivePromptVisibility();
 
   app.locBannerTimer = setTimeout(() => {
     els.locationBanner.classList.add('is-fading');
-    document.body.classList.remove('has-loc-banner');
     app.locBannerFadeTimer = setTimeout(() => {
       els.locationBanner.hidden = true;
+      els.locationBanner.classList.remove('is-fading');
+      document.body.classList.remove('has-loc-banner');
+      syncDrivePromptVisibility();
     }, 660);
   }, durationMs);
 }
@@ -712,12 +725,15 @@ function syncDrivePromptVisibility() {
   const mode = app.lastState.mode || 'cruise';
   const inCab = app.lastState.cameraView === 'cab';
   const inEngine = app.lastState.cameraView === 'engine' || Boolean(app.lastState.hoodOpen);
+  const locBannerVisible = Boolean(els.locationBanner && !els.locationBanner.hidden);
   const canShow =
     (mode === 'drive' || mode === 'walk' || inCab) &&
     !inEngine &&
     !app.drivePromptDismissed &&
     !app.openDrawer &&
     !app.phoneOpen &&
+    !app.graphicsOpen &&
+    !locBannerVisible &&
     !app.activeVenueId;
   if (!canShow) {
     els.drivePrompt.hidden = true;
@@ -1582,6 +1598,9 @@ function resolveRealLocationId(target) {
     : Number.isFinite(app.lastState.mile)
       ? app.lastState.mile
       : 0;
+  if (mile < 5.2 && locs.some((l) => l.id === 'studio_city')) {
+    return 'studio_city';
+  }
   let best = locs[0];
   let bestDist = Infinity;
   for (const loc of locs) {
@@ -1865,19 +1884,24 @@ function openGraphicsPopover() {
     els.btnHelp?.setAttribute('aria-expanded', 'false');
   }
   app.graphicsOpen = true;
+  document.body.classList.add('graphics-open');
+  hideLocationBanner();
   els.graphicsPopover.hidden = false;
   syncGraphicsControlsFromEngine();
   refreshRenderStatsAndAttribution();
   ensureLiveSyncTimer();
   syncHudChrome();
+  syncDrivePromptVisibility();
 }
 
 function closeGraphicsPopover() {
   if (!app.graphicsOpen) return;
   app.graphicsOpen = false;
+  document.body.classList.remove('graphics-open');
   if (els.graphicsPopover) els.graphicsPopover.hidden = true;
   ensureLiveSyncTimer();
   syncHudChrome();
+  syncDrivePromptVisibility();
 }
 
 function toggleGraphicsPopover() {
@@ -2489,6 +2513,7 @@ function openTripPhone() {
   }
   closeDrawer();
   closeGraphicsPopover();
+  hideLocationBanner();
   els.helpPopover.hidden = true;
   els.btnHelp?.setAttribute('aria-expanded', 'false');
   app.phoneOpen = true;
@@ -2635,6 +2660,7 @@ function openDrawer(key) {
 
   closeTripPhone();
   closeGraphicsPopover();
+  hideLocationBanner();
   clearTimeout(app.cabInteractTimer);
   handleCabHover(null);
   els.helpPopover.hidden = true;
