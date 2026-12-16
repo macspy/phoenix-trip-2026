@@ -33,7 +33,10 @@ const COMPASS_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 const STOP_MILES = {
   start: 0,
   studiocity: 0,
+  studio_city: 0,
   burbank: 7.5,
+  gorgonio: 102.0,
+  sangorgonio: 102.0,
   palmdesert: 128.8,
   coachella: 142.9,
   boxcanyon: 158.0,
@@ -41,6 +44,42 @@ const STOP_MILES = {
   quartzsite: 257.2,
   wickenburg: 349.8,
   phoenix: 406.2
+};
+
+const REAL_LOCATION_SHORT_LABELS = {
+  studio_city: 'Studio City',
+  burbank: 'Costco Burbank',
+  gorgonio: 'San Gorgonio',
+  palmdesert: 'Costco Palm Desert',
+  coachella: "Love's Coachella",
+  quartzsite: "Love's Quartzsite",
+  wickenburg: 'Wickenburg',
+  garage: 'Central Station',
+  pcc: 'PCC North',
+  sonesta: 'Sonesta Camelback',
+  hie: 'HIE Airport N'
+};
+
+const FALLBACK_REAL_LOCATIONS = [
+  { id: 'studio_city', name: 'Studio City — Ventura Blvd', lat: 34.1436, lon: -118.3965, elev: 194, heading: 90, mile: 0.0, tag: 'LAUNCH · LA' },
+  { id: 'burbank', name: 'Costco #677 Burbank', lat: 34.1835, lon: -118.3278, elev: 186, heading: 90, mile: 7.5, tag: 'STOP 01 · CA' },
+  { id: 'gorgonio', name: 'San Gorgonio Wind Pass', lat: 33.9258, lon: -116.6480, elev: 396, heading: 105, mile: 102.0, tag: 'SCENIC PASS' },
+  { id: 'palmdesert', name: 'Costco #441 Palm Desert', lat: 33.7997, lon: -116.3924, elev: 85, heading: 110, mile: 128.8, tag: 'STOP 02 · CA' },
+  { id: 'coachella', name: "Love's #207 Coachella", lat: 33.7042, lon: -116.1704, elev: -22, heading: 115, mile: 142.9, tag: '24/7 CA UPSET' },
+  { id: 'quartzsite', name: "Love's #286 Quartzsite", lat: 33.6584, lon: -114.2298, elev: 268, heading: 90, mile: 257.2, tag: '★ CROWN STOP · AZ' },
+  { id: 'wickenburg', name: 'Historic Wickenburg, AZ', lat: 33.9686, lon: -112.7296, elev: 639, heading: 135, mile: 349.8, tag: 'SCENIC US-60' },
+  { id: 'garage', name: "Central Station Garage (8'2\")", lat: 33.4517, lon: -112.0740, elev: 331, heading: 180, mile: 406.2, tag: 'BOOKED GARAGE' },
+  { id: 'pcc', name: 'Phoenix Convention Center North', lat: 33.4494, lon: -112.0695, elev: 331, heading: 90, mile: 406.2, tag: 'AMERICAFEST 2026' },
+  { id: 'sonesta', name: 'Sonesta Select Camelback', lat: 33.5091, lon: -112.0372, elev: 360, heading: 90, mile: 406.2, tag: '#1 HOTEL PICK' },
+  { id: 'hie', name: 'Holiday Inn Express Airport N', lat: 33.4566, lon: -111.9866, elev: 350, heading: 270, mile: 406.2, tag: '#2 HOTEL PICK' }
+];
+
+const TOD_LABELS = {
+  auto: 'Auto',
+  morning: 'Morning',
+  noon: 'Noon',
+  golden: 'Golden Hour',
+  night: 'Night'
 };
 
 const FAST_TRAVEL_STATIONS = [
@@ -330,14 +369,28 @@ const els = {
   btnHoodLabel: $('btn-hood-label'),
   btnTravel: $('btn-travel'),
   btnTravelLabel: $('btn-travel-label'),
+  btnReal3d: $('btn-real3d'),
+  btnReal3dLabel: $('btn-real3d-label'),
+
+  real3dLocBar: $('real3d-loc-bar'),
+  real3dLocChips: $('real3d-loc-chips'),
+  real3dAttribution: $('real3d-attribution'),
+  real3dAttributionText: $('real3d-attribution-text'),
 
   btnPhone: $('btn-phone'),
   btnCam: $('btn-cam'),
   btnCamLabel: $('btn-cam-label'),
+  btnGraphics: $('btn-graphics'),
+  btnGraphicsLabel: $('btn-graphics-label'),
   btnAudio: $('btn-audio'),
   btnTouchToggle: $('btn-touch-toggle'),
   btnHelp: $('btn-help'),
   helpPopover: $('help-popover'),
+
+  graphicsPopover: $('graphics-popover'),
+  gfxQualityBadge: $('gfx-quality-badge'),
+  gfxStatsReadout: $('gfx-stats-readout'),
+  btnGraphicsClose: $('btn-graphics-close'),
 
   radioTuner: $('radio-tuner'),
   radioFreq: $('radio-freq'),
@@ -517,6 +570,20 @@ const app = {
   nearbyInteractable: null,
   preVenueMode: 'cruise',
   radioState: { index: 0, count: 5, freq: 'OFF', name: '5.4L V8 RAW', playing: false },
+  worldMode: 'custom',
+  realLocations: FALLBACK_REAL_LOCATIONS,
+  realLocationId: 'studio_city',
+  graphicsOpen: false,
+  graphicsOpts: {
+    quality: 'ultra',
+    timeOfDay: 'auto',
+    gtao: true,
+    bloom: true,
+    clouds: true,
+    dof: false,
+    living: true
+  },
+  liveSyncTimer: null,
   minimapRaf: null,
   minimapLastDraw: 0,
   lastState: {
@@ -1253,6 +1320,11 @@ function driveToStationById(stationId) {
   const st = FAST_TRAVEL_STATIONS.find((s) => s.id === stationId);
   if (!st) return;
   closeOverlays();
+  if (app.worldMode === 'real3d') {
+    const realId = resolveRealLocationId(stationId);
+    jumpToRealLocationById(realId);
+    return;
+  }
   exitVenueMode('drive');
   if (app.game?.driveToStation) {
     app.game.driveToStation(stationId);
@@ -1269,6 +1341,7 @@ function driveToStationById(stationId) {
 function walkToStationById(stationId) {
   const st = FAST_TRAVEL_STATIONS.find((s) => s.id === stationId);
   closeOverlays();
+  returnToCustomWorldForInterior();
   app.activeVenueId = null;
   els.venueCard.hidden = true;
   if (app.lastState.hoodOpen || app.lastState.cameraView === 'engine') {
@@ -1292,6 +1365,7 @@ function walkToStationById(stationId) {
 
 function walkToVenueById(venueId, venueName) {
   closeOverlays();
+  returnToCustomWorldForInterior();
   app.activeVenueId = null;
   els.venueCard.hidden = true;
   if (app.lastState.hoodOpen || app.lastState.cameraView === 'engine') {
@@ -1318,6 +1392,11 @@ function walkToVenueById(venueId, venueName) {
 
 function driveToVenueById(venueId, venueName) {
   closeOverlays();
+  if (app.worldMode === 'real3d') {
+    const realId = resolveRealLocationId(venueId);
+    jumpToRealLocationById(realId);
+    return;
+  }
   app.activeVenueId = null;
   els.venueCard.hidden = true;
   els.pitstopToast.hidden = true;
@@ -1453,6 +1532,360 @@ function markOilCheckedFromEngine() {
 }
 
 // ============================================================================
+// REAL EARTH 3D TILES & AAA GRAPHICS POPOVER CONTROLLERS
+// ============================================================================
+
+function formatTriangles(n) {
+  if (!Number.isFinite(n) || n < 0) return '--';
+  if (n >= 1000000) return `${(n / 1000000).toFixed(2)}M`;
+  if (n >= 10000) return `${Math.round(n / 1000)}k`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(Math.round(n));
+}
+
+function resolveRealLocationId(target) {
+  const locs = Array.isArray(app.realLocations) && app.realLocations.length > 0
+    ? app.realLocations
+    : FALLBACK_REAL_LOCATIONS;
+
+  if (typeof target === 'string') {
+    const key = target.trim().toLowerCase();
+    const exact = locs.find((l) => l.id === key);
+    if (exact) return exact.id;
+    const aliasMap = {
+      start: 'studio_city',
+      studiocity: 'studio_city',
+      studio_city: 'studio_city',
+      burbank: 'burbank',
+      sangorgonio: 'gorgonio',
+      gorgonio: 'gorgonio',
+      palmdesert: 'palmdesert',
+      coachella: 'coachella',
+      boxcanyon: 'coachella',
+      border: 'quartzsite',
+      quartzsite: 'quartzsite',
+      wickenburg: 'wickenburg',
+      garage: 'garage',
+      nightlife: 'garage',
+      phoenix: 'garage',
+      pcc: 'pcc',
+      rally: 'pcc',
+      sonesta: 'sonesta',
+      hie: 'hie'
+    };
+    const mapped = aliasMap[key];
+    if (mapped && locs.some((l) => l.id === mapped)) return mapped;
+  }
+
+  const mile = typeof target === 'number' && Number.isFinite(target)
+    ? target
+    : Number.isFinite(app.lastState.mile)
+      ? app.lastState.mile
+      : 0;
+  let best = locs[0];
+  let bestDist = Infinity;
+  for (const loc of locs) {
+    const d = Math.abs((Number.isFinite(loc.mile) ? loc.mile : 0) - mile);
+    if (d < bestDist) {
+      bestDist = d;
+      best = loc;
+    }
+  }
+  return best?.id || 'studio_city';
+}
+
+function getRealLocationRecord(locId) {
+  const locs = Array.isArray(app.realLocations) && app.realLocations.length > 0
+    ? app.realLocations
+    : FALLBACK_REAL_LOCATIONS;
+  return locs.find((l) => l.id === locId) || locs[0];
+}
+
+function setActiveRealLocationChip(locId, scrollIntoView = false) {
+  if (!locId) return;
+  app.realLocationId = locId;
+  els.real3dLocChips?.querySelectorAll('.real3d-chip').forEach((btn) => {
+    const active = btn.dataset.realLoc === locId;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-current', active ? 'location' : 'false');
+    if (active && scrollIntoView) {
+      try {
+        btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      } catch {}
+    }
+  });
+}
+
+function populateRealLocationBar() {
+  if (typeof app.game?.getRealLocations === 'function') {
+    const live = app.game.getRealLocations();
+    if (Array.isArray(live) && live.length > 0) {
+      app.realLocations = live;
+    }
+  }
+  if (!els.real3dLocChips) return;
+  els.real3dLocChips.innerHTML = '';
+  app.realLocations.forEach((loc) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `real3d-chip${loc.id === app.realLocationId ? ' active' : ''}`;
+    btn.dataset.realLoc = loc.id;
+    btn.textContent = REAL_LOCATION_SHORT_LABELS[loc.id] || loc.short || loc.name || loc.id;
+    const tagStr = loc.tag ? ` · ${loc.tag}` : '';
+    const mileStr = Number.isFinite(loc.mile) ? ` · MI ${loc.mile.toFixed(1)}` : '';
+    btn.title = `${loc.name || btn.textContent}${tagStr}${mileStr}`;
+    btn.addEventListener('click', () => jumpToRealLocationById(loc.id));
+    els.real3dLocChips.appendChild(btn);
+  });
+}
+
+function refreshRealAttribution(overrideText) {
+  if (!els.real3dAttributionText) return;
+  let raw = typeof overrideText === 'string' ? overrideText : '';
+  if (!raw && typeof app.game?.getRealAttribution === 'function') {
+    try {
+      raw = app.game.getRealAttribution() || '';
+    } catch {}
+  }
+  const clean = String(raw || '').trim();
+  const display = clean || 'Map data ©2026 Google · Photorealistic 3D Tiles';
+  setTextCached(els.real3dAttributionText, 'realAttrText', display);
+}
+
+function ensureLiveSyncTimer() {
+  const needsTimer = app.graphicsOpen || app.worldMode === 'real3d';
+  if (needsTimer && !app.liveSyncTimer) {
+    app.liveSyncTimer = setInterval(refreshRenderStatsAndAttribution, 500);
+  } else if (!needsTimer && app.liveSyncTimer) {
+    clearInterval(app.liveSyncTimer);
+    app.liveSyncTimer = null;
+  }
+}
+
+function refreshRenderStatsAndAttribution() {
+  let stats = null;
+  if (typeof app.game?.getRenderStats === 'function') {
+    try {
+      stats = app.game.getRenderStats();
+    } catch {}
+  }
+
+  // Keep worldMode synced if engine switched modes internally (e.g., interior walk or fallback)
+  let engineMode = stats?.worldMode;
+  if (!engineMode && typeof app.game?.getWorldMode === 'function') {
+    try {
+      engineMode = app.game.getWorldMode();
+    } catch {}
+  }
+  if ((engineMode === 'real3d' || engineMode === 'custom') && engineMode !== app.worldMode) {
+    app.worldMode = engineMode;
+    syncHudChrome();
+  }
+
+  if (app.worldMode === 'real3d') {
+    if (stats?.realLocationId && stats.realLocationId !== app.realLocationId) {
+      setActiveRealLocationChip(stats.realLocationId, false);
+    }
+    refreshRealAttribution(stats?.realAttribution);
+  }
+
+  if (app.graphicsOpen && els.gfxStatsReadout) {
+    const fps = Number.isFinite(stats?.fps) ? Math.round(stats.fps) : '--';
+    const draws = Number.isFinite(stats?.drawCalls) ? Math.round(stats.drawCalls) : '--';
+    const tris = formatTriangles(stats?.triangles);
+    setTextCached(els.gfxStatsReadout, 'gfxStats', `${fps} FPS · ${draws} draws · ${tris} tris`);
+    if (stats?.quality && stats.quality !== app.graphicsOpts.quality) {
+      syncGraphicsControlsFromEngine();
+    }
+  }
+
+  ensureLiveSyncTimer();
+}
+
+function returnToCustomWorldForInterior() {
+  if (app.worldMode !== 'real3d') return;
+  if (typeof app.game?.setWorldMode === 'function') {
+    try {
+      app.game.setWorldMode('custom');
+    } catch {}
+  }
+  app.worldMode = 'custom';
+  ensureLiveSyncTimer();
+  syncHudChrome();
+}
+
+function setWorldMode(nextMode, optionalLocationId, { silent = false } = {}) {
+  const targetMode = nextMode === 'real3d' ? 'real3d' : 'custom';
+  closeOverlays();
+  closeGraphicsPopover();
+  if (els.helpPopover) {
+    els.helpPopover.hidden = true;
+    els.btnHelp?.setAttribute('aria-expanded', 'false');
+  }
+
+  if (targetMode === 'real3d') {
+    if (app.activeVenueId) {
+      app.activeVenueId = null;
+      els.venueCard.hidden = true;
+    }
+    const locId = optionalLocationId || resolveRealLocationId(app.lastState.mile);
+    if (typeof app.game?.setWorldMode === 'function') {
+      try {
+        app.game.setWorldMode('real3d', locId);
+      } catch (err) {
+        console.error('setWorldMode(real3d) error:', err);
+      }
+    }
+    const confirmedMode = typeof app.game?.getWorldMode === 'function'
+      ? app.game.getWorldMode()
+      : 'real3d';
+
+    if (confirmedMode !== 'real3d') {
+      app.worldMode = 'custom';
+      ensureLiveSyncTimer();
+      syncHudChrome();
+      if (!silent) showStatusToast('Real Earth 3D tiles unavailable on this session', 'amber');
+      return;
+    }
+
+    app.worldMode = 'real3d';
+    const liveStats = typeof app.game?.getRenderStats === 'function' ? app.game.getRenderStats() : null;
+    const activeId = liveStats?.realLocationId || locId;
+    setActiveRealLocationChip(activeId, true);
+    refreshRealAttribution(liveStats?.realAttribution);
+    ensureLiveSyncTimer();
+    syncHudChrome();
+
+    if (!silent) {
+      const loc = getRealLocationRecord(activeId);
+      showLocationBanner(
+        `LIVE GOOGLE EARTH 3D · ${loc?.tag || 'PHOTOREALISTIC TILES'}`,
+        (loc?.name || 'Real Earth 3D').toUpperCase(),
+        'Real 3D Tiles · Drive your 2009 F-150 or press F to walk · Pick any GPS stop above',
+        4000
+      );
+    }
+    return;
+  }
+
+  if (typeof app.game?.setWorldMode === 'function') {
+    try {
+      app.game.setWorldMode('custom');
+    } catch (err) {
+      console.error('setWorldMode(custom) error:', err);
+    }
+  }
+  app.worldMode = 'custom';
+  ensureLiveSyncTimer();
+  syncHudChrome();
+  if (!silent) {
+    showStatusToast('🏜️ Custom Walk-In World Active', 'pine');
+  }
+}
+
+function jumpToRealLocationById(locId) {
+  if (!locId) return;
+  const resolvedId = resolveRealLocationId(locId);
+  const loc = getRealLocationRecord(resolvedId);
+  closeOverlays();
+  if (app.activeVenueId) {
+    app.activeVenueId = null;
+    els.venueCard.hidden = true;
+  }
+
+  if (app.worldMode !== 'real3d') {
+    setWorldMode('real3d', resolvedId, { silent: true });
+    if (app.worldMode !== 'real3d') return;
+  } else if (typeof app.game?.jumpRealLocation === 'function') {
+    try {
+      app.game.jumpRealLocation(resolvedId);
+    } catch (err) {
+      console.error('jumpRealLocation error:', err);
+    }
+  }
+
+  setActiveRealLocationChip(resolvedId, true);
+  refreshRealAttribution();
+  syncHudChrome();
+  if (loc) {
+    const coordStr = Number.isFinite(loc.lat) && Number.isFinite(loc.lon)
+      ? `${loc.lat.toFixed(4)}°N, ${Math.abs(loc.lon).toFixed(4)}°W`
+      : 'Photorealistic 3D Tiles';
+    const mileStr = Number.isFinite(loc.mile) ? ` · MI ${loc.mile.toFixed(1)}` : '';
+    showLocationBanner(
+      `LIVE GOOGLE EARTH 3D · ${loc.tag || 'GPS ANCHOR'}`,
+      (loc.name || resolvedId).toUpperCase(),
+      `${coordStr}${mileStr} · Streaming Google 3D Mesh`,
+      3400
+    );
+  }
+}
+
+function syncGraphicsControlsFromEngine() {
+  if (typeof app.game?.getGraphicsOptions === 'function') {
+    try {
+      const live = app.game.getGraphicsOptions();
+      if (live && typeof live === 'object') {
+        app.graphicsOpts = { ...app.graphicsOpts, ...live };
+      }
+    } catch {}
+  }
+
+  const quality = String(app.graphicsOpts.quality || 'ultra').toLowerCase();
+  const tod = String(app.graphicsOpts.timeOfDay || 'auto').toLowerCase();
+
+  setTextCached(els.gfxQualityBadge, 'gfxBadge', quality.toUpperCase());
+
+  els.graphicsPopover?.querySelectorAll('[data-gfx-quality]').forEach((btn) => {
+    const active = btn.dataset.gfxQuality === quality;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+
+  els.graphicsPopover?.querySelectorAll('[data-gfx-tod]').forEach((btn) => {
+    const active = btn.dataset.gfxTod === tod;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+
+  els.graphicsPopover?.querySelectorAll('[data-gfx-opt]').forEach((btn) => {
+    const key = btn.dataset.gfxOpt;
+    const isOn = Boolean(app.graphicsOpts[key]);
+    btn.classList.toggle('is-on', isOn);
+    btn.setAttribute('aria-checked', String(isOn));
+  });
+}
+
+function openGraphicsPopover() {
+  if (!els.graphicsPopover) return;
+  closeTripPhone();
+  closeDrawer();
+  if (els.helpPopover) {
+    els.helpPopover.hidden = true;
+    els.btnHelp?.setAttribute('aria-expanded', 'false');
+  }
+  app.graphicsOpen = true;
+  els.graphicsPopover.hidden = false;
+  syncGraphicsControlsFromEngine();
+  refreshRenderStatsAndAttribution();
+  ensureLiveSyncTimer();
+  syncHudChrome();
+}
+
+function closeGraphicsPopover() {
+  if (!app.graphicsOpen) return;
+  app.graphicsOpen = false;
+  if (els.graphicsPopover) els.graphicsPopover.hidden = true;
+  ensureLiveSyncTimer();
+  syncHudChrome();
+}
+
+function toggleGraphicsPopover() {
+  if (app.graphicsOpen) closeGraphicsPopover();
+  else openGraphicsPopover();
+}
+
+// ============================================================================
 // HUD CHROME SYNCHRONIZATION (ZERO OVERLAP, CLEAN GAME VIEWPORT)
 // ============================================================================
 
@@ -1463,6 +1896,7 @@ function syncHudChrome() {
   const inEngine = camView === 'engine' || Boolean(app.lastState.hoodOpen);
   const inCab = camView === 'cab' && !inWalk && !inEngine && !app.activeVenueId && mode !== 'orbit';
   const inOrbit = Boolean(app.activeVenueId) || mode === 'orbit';
+  const inReal3d = app.worldMode === 'real3d';
   const overlayOpen = Boolean(app.openDrawer) || app.phoneOpen;
   const compact = window.innerWidth <= 640;
 
@@ -1492,7 +1926,22 @@ function syncHudChrome() {
   els.btnTravel.classList.toggle('active', app.openDrawer === 'travel');
   setTextCached(els.btnTravelLabel, 'travelLbl', compact ? 'Travel' : 'Fast Travel');
 
+  els.btnReal3d?.classList.toggle('active', inReal3d);
+  els.btnReal3d?.setAttribute('aria-pressed', String(inReal3d));
+  setTextCached(els.btnReal3dLabel, 'real3dLbl', compact ? 'Earth' : 'Real Earth 3D');
+
+  els.btnGraphics?.classList.toggle('is-active', app.graphicsOpen);
+  els.btnGraphics?.setAttribute('aria-expanded', String(app.graphicsOpen));
+  setTextCached(els.btnGraphicsLabel, 'gfxLbl', compact ? 'GFX' : 'Graphics');
+
   els.btnPhone?.classList.toggle('is-active', app.phoneOpen);
+
+  // Real Earth 3D GPS Location Bar & Mandatory Bottom-Center Google Attribution
+  if (els.real3dLocBar) els.real3dLocBar.hidden = !inReal3d || overlayOpen;
+  if (els.real3dAttribution) els.real3dAttribution.hidden = !inReal3d || overlayOpen;
+  document.body.classList.toggle('real3d-mode', inReal3d && !overlayOpen);
+  document.body.classList.toggle('in-engine-view', inEngine && !overlayOpen);
+  document.body.classList.toggle('in-venue-view', inOrbit && !overlayOpen);
 
   // Touch Pad visibility (auto on coarse-pointer touch screens in exterior drive or walk; off by default in-cab so props/chips stay unobstructed unless manually toggled!)
   const shouldShowTouch =
@@ -1707,6 +2156,18 @@ function handleHudUpdate(state = {}) {
     renderVenueCard(null);
   }
 
+  if (state.worldMode && (state.worldMode === 'real3d' || state.worldMode === 'custom') && state.worldMode !== app.worldMode) {
+    app.worldMode = state.worldMode;
+    ensureLiveSyncTimer();
+    syncHudChrome();
+  }
+  if (state.realLocationId && state.realLocationId !== app.realLocationId) {
+    setActiveRealLocationChip(state.realLocationId, false);
+  }
+  if (typeof state.realAttribution === 'string' && state.realAttribution.trim()) {
+    refreshRealAttribution(state.realAttribution);
+  }
+
   if (prevMode !== mode || prevCamView !== camView || prevHoodOpen !== hoodOpen) {
     syncHudChrome();
   }
@@ -1900,6 +2361,9 @@ function handleVenueFocus(venueOrId) {
 function focusVenueById(venueId) {
   if (!venueId) return;
   closeOverlays();
+  if (venueId !== 'truck') {
+    returnToCustomWorldForInterior();
+  }
   if (app.lastState.mode === 'drive' || app.lastState.mode === 'cruise') {
     app.preVenueMode = app.lastState.mode;
   }
@@ -2024,7 +2488,9 @@ function openTripPhone() {
     return;
   }
   closeDrawer();
+  closeGraphicsPopover();
   els.helpPopover.hidden = true;
+  els.btnHelp?.setAttribute('aria-expanded', 'false');
   app.phoneOpen = true;
   els.phoneBackdrop.hidden = false;
   els.tripPhone.hidden = false;
@@ -2042,6 +2508,7 @@ function closeTripPhone() {
 function closeOverlays() {
   closeTripPhone();
   closeDrawer();
+  closeGraphicsPopover();
 }
 
 function handleFlyTo(target) {
@@ -2049,6 +2516,10 @@ function handleFlyTo(target) {
   if (target == null) return;
 
   if (typeof target === 'number' && Number.isFinite(target)) {
+    if (app.worldMode === 'real3d') {
+      jumpToRealLocationById(resolveRealLocationId(target));
+      return;
+    }
     exitVenueMode('drive');
     app.game?.jumpToMile?.(target);
     const z = getZoneRecord(target);
@@ -2058,7 +2529,15 @@ function handleFlyTo(target) {
 
   if (typeof target === 'string') {
     const key = target.trim().toLowerCase();
+    if (app.worldMode === 'real3d' && (key in STOP_MILES || app.realLocations.some((l) => l.id === key))) {
+      jumpToRealLocationById(resolveRealLocationId(key));
+      return;
+    }
     if (app.venueList.some((v) => v.id === key) || FALLBACK_VENUES.some((v) => v.id === key)) {
+      if (app.worldMode === 'real3d' && key !== 'truck') {
+        jumpToRealLocationById(resolveRealLocationId(key));
+        return;
+      }
       focusVenueById(key);
       return;
     }
@@ -2074,6 +2553,10 @@ function handleFlyTo(target) {
   if (typeof target === 'object') {
     const venueId = target.venueId || target.venue || (app.venueList.some((v) => v.id === target.id) ? target.id : null);
     if (venueId) {
+      if (app.worldMode === 'real3d' && venueId !== 'truck') {
+        jumpToRealLocationById(resolveRealLocationId(venueId));
+        return;
+      }
       focusVenueById(venueId);
       return;
     }
@@ -2151,6 +2634,7 @@ function openDrawer(key) {
   }
 
   closeTripPhone();
+  closeGraphicsPopover();
   clearTimeout(app.cabInteractTimer);
   handleCabHover(null);
   els.helpPopover.hidden = true;
@@ -2277,24 +2761,37 @@ function wireTouchPad() {
 
 function wireFastTravelScrubber() {
   let dragging = false;
+  let lastScrubRealId = null;
   const scrubFromClientX = (clientX) => {
     const rect = els.scrubberRail.getBoundingClientRect();
     if (!rect.width) return;
     const pct = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
     const mile = pct * TOTAL_MILES;
-    app.game?.jumpToMile?.(mile);
+    if (app.worldMode === 'real3d') {
+      const nearestId = resolveRealLocationId(mile);
+      if (nearestId !== lastScrubRealId) {
+        lastScrubRealId = nearestId;
+        if (typeof app.game?.jumpRealLocation === 'function') {
+          app.game.jumpRealLocation(nearestId);
+        }
+        setActiveRealLocationChip(nearestId, true);
+      }
+    } else {
+      app.game?.jumpToMile?.(mile);
+    }
     setTextCached(els.ftMileReadout, 'ftMile', `MI ${mile.toFixed(1)} / ${TOTAL_MILES.toFixed(1)}`);
   };
 
   els.scrubberRail?.addEventListener('pointerdown', (e) => {
     dragging = true;
+    lastScrubRealId = null;
     try { els.scrubberRail.setPointerCapture(e.pointerId); } catch {}
     scrubFromClientX(e.clientX);
   });
   els.scrubberRail?.addEventListener('pointermove', (e) => {
     if (dragging) scrubFromClientX(e.clientX);
   });
-  const endDrag = () => { dragging = false; };
+  const endDrag = () => { dragging = false; lastScrubRealId = null; };
   els.scrubberRail?.addEventListener('pointerup', endDrag);
   els.scrubberRail?.addEventListener('pointercancel', endDrag);
 
@@ -2303,6 +2800,10 @@ function wireFastTravelScrubber() {
       const mile = parseFloat(btn.dataset.jumpMile);
       if (!Number.isFinite(mile)) return;
       closeOverlays();
+      if (app.worldMode === 'real3d') {
+        jumpToRealLocationById(resolveRealLocationId(mile));
+        return;
+      }
       const keepMode = app.lastState.mode === 'drive' ? 'drive' : 'cruise';
       exitVenueMode(keepMode);
       app.game?.jumpToMile?.(mile);
@@ -2350,6 +2851,69 @@ function wireEvents() {
   els.btnWalk.addEventListener('click', () => toggleWalkMode());
   els.btnHood.addEventListener('click', () => toggleHoodInspect());
   els.btnTravel.addEventListener('click', () => openDrawer('travel'));
+  els.btnReal3d?.addEventListener('click', () => {
+    setWorldMode(app.worldMode === 'real3d' ? 'custom' : 'real3d');
+  });
+
+  // AAA Graphics & Lighting Popover
+  els.btnGraphics?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleGraphicsPopover();
+  });
+  els.btnGraphicsClose?.addEventListener('click', closeGraphicsPopover);
+  els.graphicsPopover?.addEventListener('click', (e) => e.stopPropagation());
+
+  els.graphicsPopover?.querySelectorAll('[data-gfx-quality]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const preset = btn.dataset.gfxQuality;
+      if (!preset) return;
+      app.graphicsOpts.quality = preset;
+      if (typeof app.game?.setGraphicsQuality === 'function') {
+        try {
+          app.game.setGraphicsQuality(preset);
+        } catch (err) {
+          console.error('setGraphicsQuality error:', err);
+        }
+      }
+      syncGraphicsControlsFromEngine();
+      refreshRenderStatsAndAttribution();
+      showStatusToast(`⚙️ Graphics Preset: ${preset.toUpperCase()}`, 'pine');
+    });
+  });
+
+  els.graphicsPopover?.querySelectorAll('[data-gfx-tod]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tod = btn.dataset.gfxTod;
+      if (!tod) return;
+      app.graphicsOpts.timeOfDay = tod;
+      if (typeof app.game?.setTimeOfDay === 'function') {
+        try {
+          app.game.setTimeOfDay(tod);
+        } catch (err) {
+          console.error('setTimeOfDay error:', err);
+        }
+      }
+      syncGraphicsControlsFromEngine();
+      showStatusToast(`☀️ Time of Day: ${TOD_LABELS[tod] || tod}`, 'amber');
+    });
+  });
+
+  els.graphicsPopover?.querySelectorAll('[data-gfx-opt]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const key = btn.dataset.gfxOpt;
+      if (!key) return;
+      const nextVal = !Boolean(app.graphicsOpts[key]);
+      app.graphicsOpts[key] = nextVal;
+      if (typeof app.game?.setGraphicsOptions === 'function') {
+        try {
+          app.game.setGraphicsOptions({ [key]: nextVal });
+        } catch (err) {
+          console.error('setGraphicsOptions error:', err);
+        }
+      }
+      syncGraphicsControlsFromEngine();
+    });
+  });
 
   // Subtle Utilities
   els.btnPhone.addEventListener('click', openTripPhone);
@@ -2408,15 +2972,19 @@ function wireEvents() {
 
   els.btnHelp?.addEventListener('click', (e) => {
     e.stopPropagation();
+    closeGraphicsPopover();
     const willOpen = els.helpPopover.hidden;
     els.helpPopover.hidden = !willOpen;
     els.btnHelp.setAttribute('aria-expanded', String(willOpen));
   });
 
   document.addEventListener('click', (e) => {
-    if (!els.helpPopover.hidden && !els.helpPopover.contains(e.target) && e.target !== els.btnHelp) {
+    if (!els.helpPopover.hidden && !els.helpPopover.contains(e.target) && !els.btnHelp?.contains(e.target)) {
       els.helpPopover.hidden = true;
       els.btnHelp?.setAttribute('aria-expanded', 'false');
+    }
+    if (app.graphicsOpen && !els.graphicsPopover?.contains(e.target) && !els.btnGraphics?.contains(e.target)) {
+      closeGraphicsPopover();
     }
   });
 
@@ -2582,6 +3150,7 @@ function wireEvents() {
     }
     if (e.key !== 'Escape') return;
     if (!els.lightbox.hidden) closeLightbox();
+    else if (app.graphicsOpen) closeGraphicsPopover();
     else if (!els.helpPopover.hidden) {
       els.helpPopover.hidden = true;
       els.btnHelp?.setAttribute('aria-expanded', 'false');
@@ -2692,8 +3261,16 @@ function bootstrap() {
 
     const initialState = app.game?.getState?.();
     if (initialState) handleHudUpdate(initialState);
+    if (typeof app.game?.getWorldMode === 'function') {
+      const initMode = app.game.getWorldMode();
+      if (initMode === 'real3d' || initMode === 'custom') app.worldMode = initMode;
+    }
+    populateRealLocationBar();
+    syncGraphicsControlsFromEngine();
+    refreshRealAttribution();
     syncOilChecklistToDash();
     syncRadioTuner(app.game?.getRadioState?.());
+    ensureLiveSyncTimer();
     syncHudChrome();
 
     // Start live rotating GTA-6 Mini-Map Radar loop

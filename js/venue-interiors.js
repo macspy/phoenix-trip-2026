@@ -1,7 +1,8 @@
 // =============================================================================
 // site/js/venue-interiors.js
 // Full AAA Walk-In 3D Interiors for ALL 6 Phoenix Venues (7 Distinct Spaces)
-// Three.js 0.170.0 ESM · 100% Procedural PBR + CanvasTextures · Zero PII
+// Three.js 0.170.0 ESM · Photorealistic PBR + LTC RectAreaLights + Zero-Clip Signs
+// Zero PII · Headless Node.js Safe
 //
 // Exports:
 //   createVenueInteriors(THREE, anchors) -> {
@@ -25,6 +26,14 @@
 //   5. Downtown Nightlife (`anchors.cornish` & `anchors.valleybar`) — Cornish Pasty Brick Pub + Valley Bar Speakeasy
 //   6. Fuentes Rally III (`anchors.rally`) — Obsidian/Crimson VIP Vestibule + AddToWallet Pedestal + Main Stage
 // =============================================================================
+
+import { createPBRMaterialLibrary, heightCanvasToNormalTexture } from './pbr-materials.js';
+import {
+  drawFittedText,
+  createArchitecturalSignTexture,
+  fitCanvasAspect,
+  makeSafeCanvas,
+} from './sign-factory.js';
 
 // -----------------------------------------------------------------------------
 // 1. DEFAULT FALLBACK ANCHORS (Overridden 100% by venues.venueInteriorAnchors)
@@ -113,8 +122,11 @@ const DEFAULT_ANCHORS = {
 };
 
 // -----------------------------------------------------------------------------
-// 2. DETERMINISTIC RNG, CANVAS & PROCEDURAL PBR TEXTURE ENGINE
+// 2. DETERMINISTIC RNG, SOBEL PBR SURFACE GENERATORS & ZERO-CLIP SIGN TEXTURES
 // -----------------------------------------------------------------------------
+const FONT_SANS = '"Space Grotesk", "Inter", system-ui, -apple-system, sans-serif';
+const FONT_MONO = '"JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+
 function createRng(seed = 20261219) {
   let a = seed >>> 0;
   return function rng() {
@@ -127,79 +139,47 @@ function createRng(seed = 20261219) {
 }
 
 function makeCanvas(w, h) {
-  if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
-    const c = document.createElement('canvas');
-    c.width = w;
-    c.height = h;
-    return c;
-  }
-  // Headless Node fallback with no-op 2D context so Three.js verification runs identically
-  const noop = () => {};
-  const gradStub = { addColorStop: noop };
-  const ctx = {
-    fillStyle: '#000',
-    strokeStyle: '#000',
-    lineWidth: 1,
-    font: '16px sans-serif',
-    textAlign: 'left',
-    textBaseline: 'top',
-    shadowColor: 'transparent',
-    shadowBlur: 0,
-    globalAlpha: 1,
-    globalCompositeOperation: 'source-over',
-    fillRect: noop,
-    strokeRect: noop,
-    clearRect: noop,
-    fillText: noop,
-    strokeText: noop,
-    beginPath: noop,
-    closePath: noop,
-    moveTo: noop,
-    lineTo: noop,
-    quadraticCurveTo: noop,
-    bezierCurveTo: noop,
-    arc: noop,
-    ellipse: noop,
-    rect: noop,
-    roundRect: noop,
-    fill: noop,
-    stroke: noop,
-    save: noop,
-    restore: noop,
-    translate: noop,
-    rotate: noop,
-    scale: noop,
-    clip: noop,
-    setLineDash: noop,
-    measureText: (s) => ({ width: String(s || '').length * 10 }),
-    createLinearGradient: () => gradStub,
-    createRadialGradient: () => gradStub,
-  };
-  return {
-    width: w,
-    height: h,
-    getContext: () => ctx,
-  };
+  return makeSafeCanvas(w, h).canvas;
 }
 
-function finalizeTex(THREE, canvas, { repeatX = 1, repeatY = 1, srgb = true, tracker = null } = {}) {
+function finalizeTex(THREE, canvas, {
+  repeatX = 1,
+  repeatY = 1,
+  srgb = true,
+  anisotropy = 16,
+  tracker = null,
+} = {}) {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.anisotropy = 4;
+  tex.anisotropy = anisotropy;
   if (srgb && THREE.SRGBColorSpace) {
     tex.colorSpace = THREE.SRGBColorSpace;
+  } else if (!srgb && THREE.NoColorSpace) {
+    tex.colorSpace = THREE.NoColorSpace;
   }
   if (repeatX !== 1 || repeatY !== 1) {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(repeatX, repeatY);
+  } else if (THREE.ClampToEdgeWrapping) {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
   }
   tex.needsUpdate = true;
   if (tracker) tracker.push(tex);
   return tex;
 }
 
+function buildHeightNormalTex(THREE, heightCanvas, strength, { repeatX = 1, repeatY = 1, tracker = null } = {}) {
+  const tex = heightCanvasToNormalTexture(THREE, heightCanvas, strength, {
+    anisotropy: 16,
+    repeat: [repeatX, repeatY],
+  });
+  if (tracker && tex) tracker.push(tex);
+  return tex;
+}
+
 function drawRoundedRect(ctx, x, y, w, h, r) {
-  const rad = Math.min(r, w * 0.5, h * 0.5);
+  const rad = Math.max(0, Math.min(r, w * 0.5, h * 0.5));
   ctx.beginPath();
   ctx.moveTo(x + rad, y);
   ctx.lineTo(x + w - rad, y);
@@ -213,7 +193,12 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
-function makeTileFloorTexture(THREE, tracker, {
+/**
+ * Generates paired Albedo + Sobel Normal + Roughness maps for interior honed
+ * travertine / porcelain tile floors so overhead lights & RectAreaLights catch
+ * realistic tile bevels and matte grout recesses.
+ */
+function makeTileFloorPBR(THREE, tracker, {
   base = '#d9c8ae',
   grout = '#9c8a72',
   tiles = 4,
@@ -222,72 +207,116 @@ function makeTileFloorTexture(THREE, tracker, {
   seed = 101,
   repeatX = 4,
   repeatY = 4,
+  tileRoughGray = 88,
+  groutRoughGray = 225,
+  normalStrength = 2.2,
 } = {}) {
   const s = 512;
   const c = makeCanvas(s, s);
   const ctx = c.getContext('2d');
+  const hCan = makeCanvas(s, s);
+  const hCtx = hCan.getContext('2d');
+  const rCan = makeCanvas(s, s);
+  const rCtx = rCan.getContext('2d');
   const rng = createRng(seed);
 
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, s, s);
+  hCtx.fillStyle = 'rgb(200,200,200)';
+  hCtx.fillRect(0, 0, s, s);
+  rCtx.fillStyle = `rgb(${tileRoughGray},${tileRoughGray},${tileRoughGray})`;
+  rCtx.fillRect(0, 0, s, s);
 
   const step = s / tiles;
   for (let gx = 0; gx < tiles; gx++) {
     for (let gy = 0; gy < tiles; gy++) {
-      const shade = (rng() - 0.5) * 14;
+      const shade = (rng() - 0.5) * 18;
       ctx.fillStyle = shade >= 0
         ? `rgba(255,250,240,${(shade / 255).toFixed(3)})`
         : `rgba(30,22,14,${(-shade / 255).toFixed(3)})`;
-      ctx.fillRect(gx * step + 2, gy * step + 2, step - 4, step - 4);
+      ctx.fillRect(gx * step + 3, gy * step + 3, step - 6, step - 6);
+
+      const hVal = Math.round(196 + (rng() - 0.5) * 14);
+      hCtx.fillStyle = `rgb(${hVal},${hVal},${hVal})`;
+      hCtx.fillRect(gx * step + 4, gy * step + 4, step - 8, step - 8);
+
+      const rVal = Math.max(40, Math.min(240, Math.round(tileRoughGray + (rng() - 0.5) * 24)));
+      rCtx.fillStyle = `rgb(${rVal},${rVal},${rVal})`;
+      rCtx.fillRect(gx * step + 3, gy * step + 3, step - 6, step - 6);
     }
   }
 
   if (veinColor) {
     ctx.strokeStyle = veinColor;
-    ctx.lineWidth = 2.2;
-    for (let i = 0; i < 24; i++) {
-      ctx.beginPath();
+    ctx.lineWidth = 2.4;
+    hCtx.strokeStyle = 'rgba(162,162,162,0.35)';
+    hCtx.lineWidth = 2.0;
+    for (let i = 0; i < 28; i++) {
       let vx = rng() * s;
       let vy = rng() * s;
+      ctx.beginPath();
+      hCtx.beginPath();
       ctx.moveTo(vx, vy);
+      hCtx.moveTo(vx, vy);
       for (let k = 0; k < 4; k++) {
         vx += (rng() - 0.5) * 90;
         vy += (rng() - 0.5) * 44;
         ctx.lineTo(vx, vy);
+        hCtx.lineTo(vx, vy);
       }
       ctx.stroke();
+      hCtx.stroke();
     }
   }
 
   if (speckle) {
-    for (let i = 0; i < 1400; i++) {
+    for (let i = 0; i < 1600; i++) {
       const bright = rng() > 0.48;
-      ctx.fillStyle = bright ? 'rgba(255,252,245,0.12)' : 'rgba(28,24,20,0.11)';
+      const sx = rng() * s;
+      const sy = rng() * s;
       const sz = 1.5 + rng() * 3.0;
-      ctx.fillRect(rng() * s, rng() * s, sz, sz);
+      ctx.fillStyle = bright ? 'rgba(255,252,245,0.12)' : 'rgba(28,24,20,0.11)';
+      ctx.fillRect(sx, sy, sz, sz);
+      if (i % 3 === 0) {
+        hCtx.fillStyle = bright ? 'rgba(218,218,218,0.22)' : 'rgba(155,155,155,0.24)';
+        hCtx.fillRect(sx, sy, sz, sz);
+      }
     }
   }
 
+  // Beveled grout joints (albedo + deep height recess + high matte roughness)
   ctx.strokeStyle = grout;
-  ctx.lineWidth = 3;
+  ctx.lineWidth = 4;
+  hCtx.strokeStyle = 'rgb(70,70,70)';
+  hCtx.lineWidth = 6;
+  rCtx.strokeStyle = `rgb(${groutRoughGray},${groutRoughGray},${groutRoughGray})`;
+  rCtx.lineWidth = 6;
   for (let i = 0; i <= tiles; i++) {
     const pos = Math.round(i * step);
-    ctx.beginPath();
-    ctx.moveTo(pos, 0);
-    ctx.lineTo(pos, s);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(0, pos);
-    ctx.lineTo(s, pos);
-    ctx.stroke();
+    for (const target of [ctx, hCtx, rCtx]) {
+      target.beginPath();
+      target.moveTo(pos, 0);
+      target.lineTo(pos, s);
+      target.moveTo(0, pos);
+      target.lineTo(s, pos);
+      target.stroke();
+    }
   }
 
-  return finalizeTex(THREE, c, { repeatX, repeatY, tracker });
+  return {
+    map: finalizeTex(THREE, c, { repeatX, repeatY, srgb: true, tracker }),
+    normalMap: buildHeightNormalTex(THREE, hCan, normalStrength, { repeatX, repeatY, tracker }),
+    roughnessMap: finalizeTex(THREE, rCan, { repeatX, repeatY, srgb: false, tracker }),
+  };
 }
 
-function makeTerrazzoTexture(THREE, tracker, {
+/**
+ * Generates paired Albedo + Sobel Normal + Roughness maps for polished Sonoran
+ * terrazzo with inlaid brass divider strips (PCC North & Central Station Lobby).
+ */
+function makeTerrazzoPBR(THREE, tracker, {
   base = '#ded8cc',
-  chips = ['#9b7d5e', '#c68a4d', '#54737e', '#f5f1e6', '#3d464d'],
+  chips = ['#9b7d5e', '#c68a4d', '#54737e', '#f5f1e6', '#3d464d', '#b86842'],
   repeatX = 5,
   repeatY = 4,
   seed = 303,
@@ -295,14 +324,51 @@ function makeTerrazzoTexture(THREE, tracker, {
   const s = 512;
   const c = makeCanvas(s, s);
   const ctx = c.getContext('2d');
+  const hCan = makeCanvas(s, s);
+  const hCtx = hCan.getContext('2d');
+  const rCan = makeCanvas(s, s);
+  const rCtx = rCan.getContext('2d');
   const rng = createRng(seed);
 
   ctx.fillStyle = base;
   ctx.fillRect(0, 0, s, s);
+  hCtx.fillStyle = 'rgb(188,188,188)';
+  hCtx.fillRect(0, 0, s, s);
+  rCtx.fillStyle = 'rgb(76,76,76)';
+  rCtx.fillRect(0, 0, s, s);
 
-  // Subtle brass divider grid
-  ctx.strokeStyle = 'rgba(176, 134, 68, 0.45)';
-  ctx.lineWidth = 3;
+  // Flowing Sonoran terrazzo marble/copper/turquoise aggregate chips
+  for (let i = 0; i < 2100; i++) {
+    ctx.fillStyle = chips[Math.floor(rng() * chips.length)];
+    ctx.globalAlpha = 0.28 + rng() * 0.48;
+    const x = rng() * s;
+    const y = rng() * s;
+    const rx = 1.8 + rng() * 5.2;
+    const ry = rx * (0.45 + rng() * 0.65);
+    const rot = rng() * Math.PI;
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (i % 4 === 0) {
+      const hv = Math.round(176 + rng() * 24);
+      hCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+      hCtx.beginPath();
+      hCtx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+      hCtx.fill();
+
+      const rv = Math.round(52 + rng() * 44);
+      rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+      rCtx.beginPath();
+      rCtx.ellipse(x, y, rx, ry, rot, 0, Math.PI * 2);
+      rCtx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+
+  // Brass inlay divider grid (slightly raised seam in normal map, polished in roughness)
+  ctx.strokeStyle = 'rgba(186, 142, 72, 0.72)';
+  ctx.lineWidth = 4;
   ctx.strokeRect(2, 2, s - 4, s - 4);
   ctx.beginPath();
   ctx.moveTo(s * 0.5, 0);
@@ -311,233 +377,152 @@ function makeTerrazzoTexture(THREE, tracker, {
   ctx.lineTo(s, s * 0.5);
   ctx.stroke();
 
-  // Flowing Sonoran terrazzo chips
-  for (let i = 0; i < 1900; i++) {
-    ctx.fillStyle = chips[Math.floor(rng() * chips.length)];
-    ctx.globalAlpha = 0.25 + rng() * 0.45;
-    const x = rng() * s;
-    const y = rng() * s;
-    const r = 1.8 + rng() * 5.2;
-    ctx.beginPath();
-    ctx.ellipse(x, y, r, r * (0.45 + rng() * 0.65), rng() * Math.PI, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.globalAlpha = 1;
+  hCtx.strokeStyle = 'rgb(225,225,225)';
+  hCtx.lineWidth = 4;
+  hCtx.strokeRect(2, 2, s - 4, s - 4);
+  hCtx.beginPath();
+  hCtx.moveTo(s * 0.5, 0);
+  hCtx.lineTo(s * 0.5, s);
+  hCtx.moveTo(0, s * 0.5);
+  hCtx.lineTo(s, s * 0.5);
+  hCtx.stroke();
 
-  return finalizeTex(THREE, c, { repeatX, repeatY, tracker });
+  rCtx.strokeStyle = 'rgb(44,44,44)';
+  rCtx.lineWidth = 4;
+  rCtx.strokeRect(2, 2, s - 4, s - 4);
+
+  return {
+    map: finalizeTex(THREE, c, { repeatX, repeatY, srgb: true, tracker }),
+    normalMap: buildHeightNormalTex(THREE, hCan, 1.35, { repeatX, repeatY, tracker }),
+    roughnessMap: finalizeTex(THREE, rCan, { repeatX, repeatY, srgb: false, tracker }),
+  };
 }
 
-function makeWoodTexture(THREE, tracker, {
-  base = '#5b3922',
-  grain = '#3b2212',
-  highlight = '#7b5134',
-  planks = 6,
-  repeatX = 2,
-  repeatY = 2,
-  seed = 202,
-} = {}) {
-  const s = 512;
-  const c = makeCanvas(s, s);
+/**
+ * Generates vertical pleated velvet drapery normal map for Valley Bar stage curtains.
+ */
+function makeVelvetPleatNormal(THREE, tracker) {
+  const w = 256;
+  const h = 256;
+  const c = makeCanvas(w, h);
   const ctx = c.getContext('2d');
-  const rng = createRng(seed);
-
-  ctx.fillStyle = base;
-  ctx.fillRect(0, 0, s, s);
-
-  const pw = s / planks;
-  for (let i = 0; i < planks; i++) {
-    ctx.fillStyle = rng() > 0.5 ? 'rgba(255,220,180,0.06)' : 'rgba(12,6,2,0.08)';
-    ctx.fillRect(i * pw, 0, pw, s);
-    ctx.strokeStyle = grain;
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(i * pw, 0);
-    ctx.lineTo(i * pw, s);
-    ctx.stroke();
+  for (let x = 0; x < w; x++) {
+    const u = (x / w) * Math.PI * 2;
+    const pleat = 0.5 + 0.38 * Math.sin(u * 9) + 0.12 * Math.sin(u * 18 + 0.7);
+    const v = Math.max(0, Math.min(255, Math.round(pleat * 255)));
+    ctx.fillStyle = `rgb(${v},${v},${v})`;
+    ctx.fillRect(x, 0, 1, h);
   }
-
-  for (let i = 0; i < 160; i++) {
-    ctx.strokeStyle = i % 3 === 0 ? highlight : grain;
-    ctx.globalAlpha = 0.14 + rng() * 0.16;
-    ctx.lineWidth = 1 + rng() * 2.2;
-    const x = rng() * s;
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.quadraticCurveTo(x + (rng() - 0.5) * 14, s * 0.5, x + (rng() - 0.5) * 10, s);
-    ctx.stroke();
-  }
-  ctx.globalAlpha = 1;
-
-  return finalizeTex(THREE, c, { repeatX, repeatY, tracker });
+  return buildHeightNormalTex(THREE, c, 3.2, { repeatX: 2, repeatY: 1, tracker });
 }
 
-function makeBrickTexture(THREE, tracker, {
-  mortar = '#3c312b',
-  bricks = ['#7d3a2c', '#692f24', '#8e4533', '#5a2820', '#964e38'],
-  repeatX = 4,
-  repeatY = 2,
-  seed = 505,
-} = {}) {
-  const s = 512;
-  const c = makeCanvas(s, s);
-  const ctx = c.getContext('2d');
-  const rng = createRng(seed);
-
-  ctx.fillStyle = mortar;
-  ctx.fillRect(0, 0, s, s);
-
-  const rows = 12;
-  const cols = 6;
-  const rh = s / rows;
-  const cw = s / cols;
-
-  for (let r = 0; r < rows; r++) {
-    const off = (r % 2) * (cw * 0.5);
-    for (let col = -1; col <= cols; col++) {
-      const bx = col * cw + off + 3;
-      const by = r * rh + 3;
-      ctx.fillStyle = bricks[Math.floor(rng() * bricks.length)];
-      ctx.fillRect(bx, by, cw - 6, rh - 6);
-      ctx.fillStyle = 'rgba(0,0,0,0.14)';
-      ctx.fillRect(bx, by + rh - 11, cw - 6, 5);
-    }
-  }
-  for (let i = 0; i < 900; i++) {
-    ctx.fillStyle = rng() > 0.5 ? 'rgba(255,220,190,0.05)' : 'rgba(0,0,0,0.09)';
-    ctx.fillRect(rng() * s, rng() * s, 3, 2);
-  }
-
-  return finalizeTex(THREE, c, { repeatX, repeatY, tracker });
-}
-
-function makeSandstoneTexture(THREE, tracker, { repeatX = 4, repeatY = 2 } = {}) {
-  const s = 512;
-  const c = makeCanvas(s, s);
-  const ctx = c.getContext('2d');
-  const rng = createRng(607);
-
-  ctx.fillStyle = '#c89b6e';
-  ctx.fillRect(0, 0, s, s);
-
-  const bands = ['#b78455', '#d5ad82', '#a87448', '#cfa376', '#9e683d'];
-  let y = 0;
-  while (y < s) {
-    const h = 10 + rng() * 28;
-    ctx.fillStyle = bands[Math.floor(rng() * bands.length)];
-    ctx.globalAlpha = 0.65;
-    ctx.fillRect(0, y, s, h);
-    ctx.fillStyle = 'rgba(55, 32, 16, 0.25)';
-    ctx.fillRect(0, y + h - 2, s, 2);
-    y += h;
-  }
-  ctx.globalAlpha = 1;
-  for (let i = 0; i < 1200; i++) {
-    ctx.fillStyle = rng() > 0.5 ? 'rgba(255,240,220,0.06)' : 'rgba(40,20,8,0.08)';
-    ctx.fillRect(rng() * s, rng() * s, 4, 2);
-  }
-  return finalizeTex(THREE, c, { repeatX, repeatY, tracker });
-}
-
-function makeBasaltFloorTexture(THREE, tracker, { repeatX = 4, repeatY = 4 } = {}) {
-  const s = 512;
-  const c = makeCanvas(s, s);
-  const ctx = c.getContext('2d');
-  const rng = createRng(909);
-
-  ctx.fillStyle = '#111216';
-  ctx.fillRect(0, 0, s, s);
-
-  const tiles = 4;
-  const step = s / tiles;
-  for (let x = 0; x < tiles; x++) {
-    for (let y = 0; y < tiles; y++) {
-      ctx.fillStyle = rng() > 0.5 ? 'rgba(34,36,44,0.35)' : 'rgba(8,8,12,0.35)';
-      ctx.fillRect(x * step + 2, y * step + 2, step - 4, step - 4);
-    }
-  }
-  for (let i = 0; i < 1000; i++) {
-    ctx.fillStyle = rng() > 0.85 ? 'rgba(200,32,36,0.06)' : 'rgba(255,255,255,0.03)';
-    ctx.fillRect(rng() * s, rng() * s, 3, 2);
-  }
-  ctx.strokeStyle = '#1f2128';
-  ctx.lineWidth = 3;
-  for (let i = 0; i <= tiles; i++) {
-    const p = i * step;
-    ctx.beginPath();
-    ctx.moveTo(p, 0);
-    ctx.lineTo(p, s);
-    ctx.moveTo(0, p);
-    ctx.lineTo(s, p);
-    ctx.stroke();
-  }
-  return finalizeTex(THREE, c, { repeatX, repeatY, tracker });
-}
-
+/**
+ * Aspect-matched high-res Central Station Garage concrete deck texture (`1024x1440`)
+ * with crisp auto-fitted painted stencils, expansion joints, oil patina, and emerald chevrons.
+ */
 function makeGarageDeckTexture(THREE, tracker) {
   const w = 1024;
-  const h = 1024;
+  const h = 1440;
   const c = makeCanvas(w, h);
   const ctx = c.getContext('2d');
   const rng = createRng(411);
 
-  // Brushed architectural concrete deck
-  ctx.fillStyle = '#4f535a';
+  // Troweled architectural concrete deck base
+  ctx.fillStyle = '#535861';
   ctx.fillRect(0, 0, w, h);
 
-  for (let i = 0; i < 2800; i++) {
-    ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.065)';
+  // Macro concrete pour patches & subtle tire track wear down center drive lane
+  for (let i = 0; i < 42; i++) {
+    const px = rng() * w;
+    const py = rng() * h;
+    const pr = 60 + rng() * 140;
+    const g = ctx.createRadialGradient(px, py, 8, px, py, pr);
+    const dark = rng() > 0.45;
+    g.addColorStop(0, dark ? 'rgba(24,27,32,0.16)' : 'rgba(220,226,234,0.08)');
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(px - pr, py - pr, pr * 2, pr * 2);
+  }
+
+  // Dual tire polish tracks along drive lane
+  for (const tx of [w * 0.39, w * 0.61]) {
+    const tg = ctx.createLinearGradient(tx - 58, 0, tx + 58, 0);
+    tg.addColorStop(0, 'rgba(18,20,24,0)');
+    tg.addColorStop(0.5, 'rgba(18,20,24,0.22)');
+    tg.addColorStop(1, 'rgba(18,20,24,0)');
+    ctx.fillStyle = tg;
+    ctx.fillRect(tx - 58, 0, 116, h);
+  }
+
+  for (let i = 0; i < 3600; i++) {
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.038)' : 'rgba(0,0,0,0.068)';
     ctx.fillRect(rng() * w, rng() * h, 4, 2);
   }
 
-  // Expansion joint grid
-  ctx.strokeStyle = 'rgba(28,30,34,0.45)';
-  ctx.lineWidth = 3;
+  // Saw-cut concrete expansion joint grid
+  ctx.strokeStyle = 'rgba(22,25,30,0.52)';
+  ctx.lineWidth = 4;
   for (let i = 1; i < 4; i++) {
     ctx.beginPath();
     ctx.moveTo((w / 4) * i, 0);
     ctx.lineTo((w / 4) * i, h);
-    ctx.moveTo(0, (h / 4) * i);
-    ctx.lineTo(w, (h / 4) * i);
+    ctx.stroke();
+  }
+  for (let i = 1; i < 6; i++) {
+    ctx.beginPath();
+    ctx.moveTo(0, (h / 6) * i);
+    ctx.lineTo(w, (h / 6) * i);
     ctx.stroke();
   }
 
   // Crisp bright parking stall lines & entry lane striping
   ctx.fillStyle = '#e7edf2';
-  // Left/right drive lane border stripes
-  ctx.fillRect(92, 24, 14, h - 48);
-  ctx.fillRect(w - 106, 24, 14, h - 48);
+  ctx.fillRect(76, 28, 16, h - 56);
+  ctx.fillRect(w - 92, 28, 16, h - 56);
 
-  // Reserved stall boxes on rear-right & center-left
+  // Reserved stall boxes on rear-left & rear-right
   ctx.strokeStyle = '#1ee68a';
   ctx.lineWidth = 10;
-  ctx.strokeRect(130, 80, 290, 410);
-  ctx.strokeRect(w - 420, 80, 290, 410);
+  ctx.strokeRect(118, 96, 300, 480);
+  ctx.strokeRect(w - 418, 96, 300, 480);
 
   // Emerald chevrons guiding forward into the ramp
-  ctx.strokeStyle = 'rgba(30, 230, 138, 0.78)';
-  ctx.lineWidth = 16;
-  for (let cy = 620; cy <= 860; cy += 110) {
+  ctx.strokeStyle = 'rgba(30, 230, 138, 0.82)';
+  ctx.lineWidth = 18;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  for (let cy = 860; cy <= 1220; cy += 150) {
     ctx.beginPath();
-    ctx.moveTo(w * 0.5 - 88, cy + 44);
+    ctx.moveTo(w * 0.5 - 102, cy + 54);
     ctx.lineTo(w * 0.5, cy);
-    ctx.lineTo(w * 0.5 + 88, cy + 44);
+    ctx.lineTo(w * 0.5 + 102, cy + 54);
     ctx.stroke();
   }
 
-  // Painted floor text: BOOKED THU-SUN 4x24 HR
-  ctx.save();
-  ctx.translate(w * 0.5, 310);
-  ctx.font = '800 44px "Space Grotesk", sans-serif';
-  ctx.fillStyle = '#1ee68a';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('BOOKED: THU–SUN 4×24 HR', 0, -24);
-  ctx.font = '700 32px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#f2f6fa';
-  ctx.fillText('CENTRAL STATION · 8\'2" CLEAR', 0, 28);
-  ctx.restore();
+  // Stenciled reserved stall labels + central deck floor callout (auto-fitted, zero clip!)
+  drawFittedText(ctx, 'RESERVED · F-150', 268, 520, 250, 26, {
+    fontFamily: FONT_MONO,
+    weight: '800',
+    color: '#7dffbe',
+  });
+  drawFittedText(ctx, 'RESERVED · F-150', w - 268, 520, 250, 26, {
+    fontFamily: FONT_MONO,
+    weight: '800',
+    color: '#7dffbe',
+  });
 
-  return finalizeTex(THREE, c, { repeatX: 1, repeatY: 1, tracker });
+  drawFittedText(ctx, 'BOOKED: THU–SUN 4×24 HR', w * 0.5, 676, w * 0.80, 48, {
+    fontFamily: FONT_SANS,
+    weight: '900',
+    color: '#1ee68a',
+  });
+  drawFittedText(ctx, 'CENTRAL STATION · 8\'2" CLEAR', w * 0.5, 740, w * 0.78, 34, {
+    fontFamily: FONT_MONO,
+    weight: '800',
+    color: '#f2f6fa',
+  });
+
+  return finalizeTex(THREE, c, { repeatX: 1, repeatY: 1, srgb: true, tracker });
 }
 
 function makeHazardStripeTexture(THREE, tracker, {
@@ -561,62 +546,73 @@ function makeHazardStripeTexture(THREE, tracker, {
     ctx.closePath();
     ctx.fill();
   }
-  return finalizeTex(THREE, c, { repeatX, repeatY, tracker });
+  return finalizeTex(THREE, c, { repeatX, repeatY, srgb: true, tracker });
 }
 
+/**
+ * Zero-clip architectural sign texture wrapper routed 100% through `./sign-factory.js`
+ * (`createArchitecturalSignTexture`), matching mesh aspect ratios automatically when
+ * `meshWidth` & `meshHeight` are supplied so ZERO text ever clips or stretches.
+ */
 function makeSignTexture(THREE, tracker, {
-  width = 1024,
-  height = 384,
+  width = null,
+  height = null,
+  meshWidth = null,
+  meshHeight = null,
   bg = '#11161f',
   bg2 = null,
   border = '#e5a23e',
-  borderWidth = 10,
+  bezelColor = '#252c36',
+  bezel = true,
   topBarColor = null,
-  topBarH = 18,
   lines = [],
+  title = null,
+  subtitle = null,
+  footer = null,
+  badge = null,
   glow = false,
+  paddingX = 0.10,
+  paddingY = 0.11,
+  emissive = false,
+  sheen = true,
+  drawUnderlay = null,
+  drawOverlay = null,
 } = {}) {
-  const c = makeCanvas(width, height);
-  const ctx = c.getContext('2d');
+  const normalizedLines = Array.isArray(lines)
+    ? lines.map((ln) => {
+        if (typeof ln === 'string') return { text: ln };
+        return {
+          ...ln,
+          glow: glow || ln.glow ? (ln.glowColor || ln.color || '#ffffff') : null,
+        };
+      })
+    : [];
 
-  if (bg2) {
-    const grad = ctx.createLinearGradient(0, 0, width, height);
-    grad.addColorStop(0, bg);
-    grad.addColorStop(1, bg2);
-    ctx.fillStyle = grad;
-  } else {
-    ctx.fillStyle = bg;
-  }
-  ctx.fillRect(0, 0, width, height);
-
-  if (topBarColor) {
-    ctx.fillStyle = topBarColor;
-    ctx.fillRect(0, 0, width, topBarH);
-  }
-
-  if (border && borderWidth > 0) {
-    ctx.strokeStyle = border;
-    ctx.lineWidth = borderWidth;
-    ctx.strokeRect(borderWidth * 0.5, borderWidth * 0.5, width - borderWidth, height - borderWidth);
-  }
-
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  for (let i = 0; i < lines.length; i++) {
-    const ln = lines[i];
-    ctx.font = ln.font || '800 48px "Space Grotesk", sans-serif';
-    ctx.fillStyle = ln.color || '#ffffff';
-    if (glow || ln.glow) {
-      ctx.shadowColor = ln.glowColor || ln.color || '#ffffff';
-      ctx.shadowBlur = ln.glowBlur || 16;
-    } else {
-      ctx.shadowBlur = 0;
-    }
-    ctx.fillText(ln.text, width * (ln.x ?? 0.5), height * (ln.y ?? 0.5));
-  }
-  ctx.shadowBlur = 0;
-
-  return finalizeTex(THREE, c, { tracker });
+  const tex = createArchitecturalSignTexture(THREE, {
+    width,
+    height,
+    meshWidth,
+    meshHeight,
+    bgColor: bg,
+    bgColor2: bg2,
+    accentColor: border,
+    bezelColor,
+    bezel,
+    topBarColor,
+    title,
+    subtitle,
+    lines: normalizedLines,
+    footer,
+    badge,
+    paddingX,
+    paddingY,
+    emissive,
+    sheen,
+    drawUnderlay,
+    drawOverlay,
+  });
+  if (tracker && tex) tracker.push(tex);
+  return tex;
 }
 
 function makeBacklitBarTexture(THREE, tracker, { warm = true } = {}) {
@@ -639,40 +635,52 @@ function makeBacklitBarTexture(THREE, tracker, { warm = true } = {}) {
 
   for (let shelf = 0; shelf < 3; shelf++) {
     const sy = 96 + shelf * 102;
-    // Warm LED shelf backlight glow
     const glow = ctx.createLinearGradient(0, sy - 76, 0, sy);
     glow.addColorStop(0, 'rgba(255, 194, 108, 0.04)');
-    glow.addColorStop(1, warm ? 'rgba(255, 198, 114, 0.55)' : 'rgba(255, 166, 78, 0.48)');
+    glow.addColorStop(1, warm ? 'rgba(255, 204, 122, 0.68)' : 'rgba(255, 166, 78, 0.56)');
     ctx.fillStyle = glow;
     ctx.fillRect(16, sy - 76, w - 32, 76);
 
-    // Bottles on shelf
     for (let bx = 28; bx < w - 36; bx += 26) {
       const bh = 42 + rng() * 24;
       const bw = 14 + rng() * 6;
       ctx.fillStyle = bottlePalette[Math.floor(rng() * bottlePalette.length)];
       ctx.fillRect(bx, sy - bh, bw, bh);
-      // Bottle neck
       ctx.fillRect(bx + bw * 0.3, sy - bh - 14, bw * 0.4, 14);
-      // Label highlight
-      ctx.fillStyle = 'rgba(255,250,238,0.82)';
+      ctx.fillStyle = 'rgba(255,250,238,0.84)';
       ctx.fillRect(bx + 2, sy - bh * 0.62, bw - 4, bh * 0.28);
+      ctx.fillStyle = 'rgba(255,255,255,0.28)';
+      ctx.fillRect(bx + 2, sy - bh + 2, 3, bh - 4);
     }
 
-    // Walnut shelf bar
     ctx.fillStyle = '#331c10';
     ctx.fillRect(10, sy, w - 20, 12);
+    ctx.fillStyle = 'rgba(255, 214, 140, 0.35)';
+    ctx.fillRect(14, sy + 10, w - 28, 3);
   }
 
-  return finalizeTex(THREE, c, { tracker });
+  return finalizeTex(THREE, c, { srgb: true, tracker });
 }
 
 function makeDesertRugTexture(THREE, tracker) {
   const s = 512;
   const c = makeCanvas(s, s);
   const ctx = c.getContext('2d');
+  const rng = createRng(808);
   ctx.fillStyle = '#d9c5a7';
   ctx.fillRect(0, 0, s, s);
+
+  // Subtle woven textile crosshatch threads
+  for (let i = 0; i < s; i += 4) {
+    ctx.fillStyle = i % 8 === 0 ? 'rgba(110, 82, 54, 0.08)' : 'rgba(255, 248, 236, 0.07)';
+    ctx.fillRect(0, i, s, 2);
+    ctx.fillRect(i, 0, 2, s);
+  }
+  for (let i = 0; i < 600; i++) {
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(255,250,240,0.08)' : 'rgba(60,40,25,0.08)';
+    ctx.fillRect(rng() * s, rng() * s, 3, 2);
+  }
+
   ctx.strokeStyle = '#a94f32';
   ctx.lineWidth = 24;
   ctx.strokeRect(24, 24, s - 48, s - 48);
@@ -693,7 +701,7 @@ function makeDesertRugTexture(THREE, tracker) {
     ctx.closePath();
     ctx.stroke();
   }
-  return finalizeTex(THREE, c, { tracker });
+  return finalizeTex(THREE, c, { srgb: true, tracker });
 }
 
 function makePoolWaterTexture(THREE, tracker) {
@@ -713,292 +721,504 @@ function makePoolWaterTexture(THREE, tracker) {
     ctx.stroke();
   }
 
-  return finalizeTex(THREE, c, { repeatX: 2, repeatY: 2, tracker });
+  return finalizeTex(THREE, c, { repeatX: 2, repeatY: 2, srgb: true, tracker });
 }
 
-function makeValleyMetroMapTexture(THREE, tracker) {
-  const w = 1024;
-  const h = 640;
+/**
+ * Framed Desert Sunset Painting for Sonesta Select Camelback Fireplace Mantel:
+ * Real painted Camelback Mountain silhouette, Sonoran golden-hour sky, saguaro
+ * cacti, and a subtle brushed-brass lower gallery plaque (zero clipping!).
+ */
+function makeCamelbackSunsetArtTexture(THREE, tracker) {
+  const { width: w, height: h } = fitCanvasAspect(1.62, 0.82, { targetLong: 1280 });
   const c = makeCanvas(w, h);
   const ctx = c.getContext('2d');
 
-  ctx.fillStyle = '#0e1824';
+  // Layered Sonoran desert golden-hour sky gradient
+  const sky = ctx.createLinearGradient(0, 0, 0, h * 0.78);
+  sky.addColorStop(0, '#271a38');
+  sky.addColorStop(0.28, '#6e2e46');
+  sky.addColorStop(0.58, '#cc5a3b');
+  sky.addColorStop(0.84, '#f29e4c');
+  sky.addColorStop(1, '#ffd98e');
+  ctx.fillStyle = sky;
   ctx.fillRect(0, 0, w, h);
 
-  // Header
-  ctx.fillStyle = '#15273b';
-  ctx.fillRect(0, 0, w, 96);
+  // Glowing golden desert sun low behind Camelback ridge
+  const sunX = w * 0.64;
+  const sunY = h * 0.44;
+  const sunGlow = ctx.createRadialGradient(sunX, sunY, 16, sunX, sunY, w * 0.28);
+  sunGlow.addColorStop(0, 'rgba(255, 246, 206, 0.96)');
+  sunGlow.addColorStop(0.24, 'rgba(255, 198, 108, 0.72)');
+  sunGlow.addColorStop(1, 'rgba(255, 130, 56, 0)');
+  ctx.fillStyle = sunGlow;
+  ctx.fillRect(0, 0, w, h);
+
+  // Distant purple-rose desert ridge
+  ctx.fillStyle = '#5a2a3e';
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.66);
+  ctx.lineTo(w * 0.16, h * 0.56);
+  ctx.lineTo(w * 0.34, h * 0.61);
+  ctx.lineTo(w * 0.52, h * 0.51);
+  ctx.lineTo(w * 0.74, h * 0.58);
+  ctx.lineTo(w * 0.90, h * 0.52);
+  ctx.lineTo(w, h * 0.59);
+  ctx.lineTo(w, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Iconic Camelback Mountain silhouette (Praying Monk + hump + ridge)
+  ctx.fillStyle = '#331826';
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.78);
+  ctx.lineTo(w * 0.12, h * 0.69);
+  ctx.lineTo(w * 0.22, h * 0.56);
+  ctx.lineTo(w * 0.28, h * 0.52); // Camel head
+  ctx.lineTo(w * 0.36, h * 0.58);
+  ctx.lineTo(w * 0.48, h * 0.42); // Main hump peak
+  ctx.lineTo(w * 0.58, h * 0.44);
+  ctx.lineTo(w * 0.70, h * 0.60);
+  ctx.lineTo(w * 0.85, h * 0.66);
+  ctx.lineTo(w, h * 0.74);
+  ctx.lineTo(w, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  ctx.fill();
+
+  // Foreground desert bajada + saguaro silhouettes
+  ctx.fillStyle = '#1b0e16';
+  ctx.fillRect(0, h * 0.78, w, h * 0.22);
+  ctx.strokeStyle = '#1b0e16';
+  ctx.lineCap = 'round';
+  const drawCactus = (cx, baseY, ch, lw) => {
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.moveTo(cx, baseY);
+    ctx.lineTo(cx, baseY - ch);
+    ctx.moveTo(cx, baseY - ch * 0.52);
+    ctx.lineTo(cx - ch * 0.22, baseY - ch * 0.52);
+    ctx.lineTo(cx - ch * 0.22, baseY - ch * 0.80);
+    ctx.moveTo(cx, baseY - ch * 0.38);
+    ctx.lineTo(cx + ch * 0.20, baseY - ch * 0.38);
+    ctx.lineTo(cx + ch * 0.20, baseY - ch * 0.68);
+    ctx.stroke();
+  };
+  drawCactus(w * 0.14, h * 0.84, h * 0.34, 14);
+  drawCactus(w * 0.86, h * 0.84, h * 0.30, 12);
+  drawCactus(w * 0.78, h * 0.84, h * 0.18, 8);
+
+  // Subtle dark gallery mat & auto-fitted title plaque along bottom edge
+  ctx.fillStyle = 'rgba(18, 10, 14, 0.78)';
+  ctx.fillRect(0, h * 0.83, w, h * 0.17);
+  ctx.strokeStyle = '#d4a44a';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(7, 7, w - 14, h - 14);
+
+  drawFittedText(ctx, 'CAMELBACK MOUNTAIN · SONORAN GOLDEN HOUR', w * 0.5, h * 0.915, w * 0.82, 32, {
+    fontFamily: FONT_SANS,
+    weight: '800',
+    color: '#ffe5ba',
+    letterSpacing: 2,
+  });
+
+  return finalizeTex(THREE, c, { srgb: true, tracker });
+}
+
+/**
+ * 100% Zero-Clip Illuminated Valley Metro Light Rail & Walk Map for Central Station Lobby.
+ * Fixed right-edge label clipping (all callout pills auto-fit inside [safeLeft..safeRight]!).
+ */
+function makeValleyMetroMapTexture(THREE, tracker) {
+  const { width: w, height: h } = fitCanvasAspect(3.45, 2.08, { targetLong: 1536 });
+  const c = makeCanvas(w, h);
+  const ctx = c.getContext('2d');
+  const padX = Math.round(w * 0.06);
+
+  ctx.fillStyle = '#0c1622';
+  ctx.fillRect(0, 0, w, h);
+
+  // Header band with strict >= 8% horizontal padding
+  const hdrH = Math.round(h * 0.145);
+  ctx.fillStyle = '#14263b';
+  ctx.fillRect(0, 0, w, hdrH);
   ctx.fillStyle = '#1ee68a';
-  ctx.fillRect(0, 92, w, 6);
-  ctx.font = '800 38px "Space Grotesk", sans-serif';
-  ctx.fillStyle = '#ffffff';
-  ctx.textAlign = 'left';
-  ctx.textBaseline = 'middle';
-  ctx.fillText('CENTRAL STATION · VALLEY METRO & WALK MAP', 36, 48);
+  ctx.fillRect(0, hdrH - 6, w, 6);
+
+  drawFittedText(ctx, 'CENTRAL STATION · VALLEY METRO & WALK MAP', w * 0.5, hdrH * 0.48, w * 0.84, 48, {
+    fontFamily: FONT_SANS,
+    weight: '800',
+    color: '#ffffff',
+  });
 
   // Downtown Phoenix street grid lines
-  ctx.strokeStyle = 'rgba(150, 185, 220, 0.22)';
+  const gridTop = hdrH + 28;
+  const gridBot = h - Math.round(h * 0.115);
+  ctx.strokeStyle = 'rgba(150, 185, 220, 0.20)';
   ctx.lineWidth = 3;
-  for (let gx = 120; gx < w - 80; gx += 120) {
+  for (let gx = w * 0.10; gx <= w * 0.90; gx += w * 0.10) {
     ctx.beginPath();
-    ctx.moveTo(gx, 124);
-    ctx.lineTo(gx, h - 72);
+    ctx.moveTo(gx, gridTop);
+    ctx.lineTo(gx, gridBot);
     ctx.stroke();
   }
-  for (let gy = 160; gy < h - 60; gy += 95) {
+  for (let gy = gridTop + 34; gy < gridBot - 20; gy += (gridBot - gridTop) * 0.20) {
     ctx.beginPath();
-    ctx.moveTo(70, gy);
-    ctx.lineTo(w - 70, gy);
+    ctx.moveTo(w * 0.06, gy);
+    ctx.lineTo(w * 0.94, gy);
     ctx.stroke();
   }
 
   // Valley Metro Light Rail Line A (Blue) & Line B (Orange)
+  const railX = w * 0.21;
+  const railMidY = h * 0.54;
   ctx.strokeStyle = '#2596ff';
-  ctx.lineWidth = 10;
+  ctx.lineWidth = 12;
   ctx.beginPath();
-  ctx.moveTo(240, 130);
-  ctx.lineTo(240, 350);
-  ctx.lineTo(860, 350);
+  ctx.moveTo(railX, gridTop + 12);
+  ctx.lineTo(railX, railMidY);
+  ctx.lineTo(w * 0.88, railMidY);
   ctx.stroke();
 
   ctx.strokeStyle = '#ff8a3d';
-  ctx.lineWidth = 8;
+  ctx.lineWidth = 10;
   ctx.beginPath();
-  ctx.moveTo(254, 130);
-  ctx.lineTo(254, 540);
+  ctx.moveTo(railX + 16, gridTop + 12);
+  ctx.lineTo(railX + 16, gridBot - 16);
   ctx.stroke();
 
   // 6-Minute Walk Path: Central Station -> Polk -> 3rd St -> PCC North
+  const csX = railX + 8;
+  const csY = h * 0.34;
+  const pccX = w * 0.52;
+  const pccY = h * 0.49;
   ctx.strokeStyle = '#1ee68a';
-  ctx.lineWidth = 10;
-  ctx.setLineDash([18, 12]);
+  ctx.lineWidth = 11;
+  ctx.setLineDash([22, 14]);
   ctx.beginPath();
-  ctx.moveTo(248, 255);
-  ctx.lineTo(640, 255);
-  ctx.lineTo(640, 330);
+  ctx.moveTo(csX, csY);
+  ctx.lineTo(pccX, csY);
+  ctx.lineTo(pccX, pccY);
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Landmarks
+  // Landmarks with clean auto-fitted pill labels strictly inside safeRight!
   const pts = [
-    { x: 248, y: 255, col: '#1ee68a', label: 'YOU ARE HERE · CENTRAL STATION (8\'2" BOOKED)' },
-    { x: 640, y: 330, col: '#f5b041', label: 'PCC NORTH · AMERICAFEST (6-MIN WALK)' },
-    { x: 248, y: 445, col: '#ffe135', label: 'CORNISH PASTY (2 AM) & VALLEY BAR' },
-    { x: 640, y: 495, col: '#ff6e3a', label: 'MORTGAGE MATCHUP CENTER (SAT 4:30 PM)' },
+    { x: csX, y: csY, col: '#1ee68a', label: 'YOU ARE HERE · CENTRAL STATION (8\'2" BOOKED)', side: 'right' },
+    { x: pccX, y: pccY, col: '#f5b041', label: 'PCC NORTH · AMERICAFEST (6-MIN WALK)', side: 'right' },
+    { x: railX + 8, y: h * 0.68, col: '#ffe135', label: 'CORNISH PASTY (2 AM) & VALLEY BAR', side: 'right' },
+    { x: pccX, y: h * 0.79, col: '#ff6e3a', label: 'MORTGAGE MATCHUP CENTER (SAT 4:30 PM)', side: 'right' },
   ];
+  const safeRight = w - padX;
   for (let i = 0; i < pts.length; i++) {
     const p = pts[i];
     ctx.beginPath();
-    ctx.arc(p.x, p.y, 14, 0, Math.PI * 2);
+    ctx.arc(p.x, p.y, 17, 0, Math.PI * 2);
     ctx.fillStyle = p.col;
     ctx.fill();
-    ctx.strokeStyle = '#0e1824';
-    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#0c1622';
+    ctx.lineWidth = 5;
     ctx.stroke();
-    ctx.font = '700 22px "JetBrains Mono", monospace';
-    ctx.fillStyle = '#f2f7fc';
-    ctx.fillText(p.label, p.x + 24, p.y);
+
+    const pillX = p.x + 28;
+    const availW = Math.max(180, safeRight - pillX);
+    const pillH = 54;
+    drawRoundedRect(ctx, pillX, p.y - pillH * 0.5, availW, pillH, 12);
+    ctx.fillStyle = 'rgba(10, 20, 34, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = p.col;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    drawFittedText(ctx, p.label, pillX + 18, p.y, availW - 36, 26, {
+      fontFamily: FONT_MONO,
+      weight: '800',
+      color: '#f4f8fc',
+      align: 'left',
+      baseline: 'middle',
+    });
   }
 
-  ctx.font = '700 22px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#92b4d4';
-  ctx.fillText('N CENTRAL AVE  ·  W POLK ST  ·  N 3RD ST  ·  E WASHINGTON ST', 36, h - 32);
+  // Footer street bar
+  ctx.fillStyle = '#09111b';
+  ctx.fillRect(0, gridBot + 6, w, h - gridBot - 6);
+  drawFittedText(ctx, 'N CENTRAL AVE  ·  W POLK ST  ·  N 3RD ST  ·  E WASHINGTON ST', w * 0.5, (gridBot + h) * 0.52, w * 0.86, 28, {
+    fontFamily: FONT_MONO,
+    weight: '700',
+    color: '#92b4d4',
+  });
 
-  return finalizeTex(THREE, c, { tracker });
+  // Outer brushed frame border
+  ctx.strokeStyle = '#2c3d52';
+  ctx.lineWidth = 10;
+  ctx.strokeRect(5, 5, w - 10, h - 10);
+
+  return finalizeTex(THREE, c, { srgb: true, tracker });
 }
 
+/**
+ * High-Res Neon Desert Mural for Valley Bar Speakeasy (matched to 4.6x2.25 mesh, zero clip!).
+ */
 function makeNeonDesertMuralTexture(THREE, tracker) {
-  const w = 1024;
-  const h = 512;
+  const { width: w, height: h } = fitCanvasAspect(4.6, 2.25, { targetLong: 1536 });
   const c = makeCanvas(w, h);
   const ctx = c.getContext('2d');
 
   // Deep brick speakeasy backing
-  ctx.fillStyle = '#180d14';
+  ctx.fillStyle = '#140911';
   ctx.fillRect(0, 0, w, h);
 
+  // Subtle dark brick texture wash behind neon artwork
+  ctx.strokeStyle = 'rgba(72, 28, 46, 0.25)';
+  ctx.lineWidth = 2;
+  for (let y = 0; y < h; y += 36) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+    ctx.stroke();
+  }
+
   // Neon horizon sunset arch
-  const grad = ctx.createRadialGradient(w * 0.5, h * 0.66, 20, w * 0.5, h * 0.66, 280);
-  grad.addColorStop(0, 'rgba(255, 110, 56, 0.72)');
-  grad.addColorStop(0.5, 'rgba(224, 38, 128, 0.35)');
-  grad.addColorStop(1, 'rgba(24, 13, 20, 0)');
+  const grad = ctx.createRadialGradient(w * 0.5, h * 0.66, 24, w * 0.5, h * 0.66, w * 0.34);
+  grad.addColorStop(0, 'rgba(255, 110, 56, 0.80)');
+  grad.addColorStop(0.5, 'rgba(232, 42, 138, 0.42)');
+  grad.addColorStop(1, 'rgba(20, 9, 17, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
   // Glowing neon desert mountain silhouette
   ctx.strokeStyle = '#ff49b0';
   ctx.shadowColor = '#ff49b0';
-  ctx.shadowBlur = 18;
-  ctx.lineWidth = 7;
+  ctx.shadowBlur = 24;
+  ctx.lineWidth = 9;
   ctx.beginPath();
-  ctx.moveTo(40, 390);
-  ctx.lineTo(220, 260);
-  ctx.lineTo(380, 345);
-  ctx.lineTo(540, 210);
-  ctx.lineTo(740, 330);
-  ctx.lineTo(980, 250);
+  ctx.moveTo(w * 0.05, h * 0.76);
+  ctx.lineTo(w * 0.22, h * 0.50);
+  ctx.lineTo(w * 0.37, h * 0.67);
+  ctx.lineTo(w * 0.52, h * 0.41);
+  ctx.lineTo(w * 0.72, h * 0.64);
+  ctx.lineTo(w * 0.95, h * 0.49);
   ctx.stroke();
 
   // Glowing cyan saguaro silhouettes
   ctx.strokeStyle = '#2cf2ff';
   ctx.shadowColor = '#2cf2ff';
-  ctx.lineWidth = 9;
+  ctx.lineWidth = 11;
+  ctx.lineCap = 'round';
   const drawSaguaro = (x, baseY, hgt) => {
     ctx.beginPath();
     ctx.moveTo(x, baseY);
     ctx.lineTo(x, baseY - hgt);
     ctx.moveTo(x, baseY - hgt * 0.55);
-    ctx.lineTo(x - 32, baseY - hgt * 0.55);
-    ctx.lineTo(x - 32, baseY - hgt * 0.85);
+    ctx.lineTo(x - hgt * 0.22, baseY - hgt * 0.55);
+    ctx.lineTo(x - hgt * 0.22, baseY - hgt * 0.85);
     ctx.moveTo(x, baseY - hgt * 0.42);
-    ctx.lineTo(x + 30, baseY - hgt * 0.42);
-    ctx.lineTo(x + 30, baseY - hgt * 0.72);
+    ctx.lineTo(x + hgt * 0.20, baseY - hgt * 0.42);
+    ctx.lineTo(x + hgt * 0.20, baseY - hgt * 0.72);
     ctx.stroke();
   };
-  drawSaguaro(155, 445, 160);
-  drawSaguaro(855, 445, 175);
-
-  // Iconic YELLOW NEON title
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '900 78px "Space Grotesk", sans-serif';
-  ctx.fillStyle = '#ffe53b';
-  ctx.shadowColor = '#ffe53b';
-  ctx.shadowBlur = 24;
-  ctx.fillText('VALLEY BAR', w * 0.5, 118);
-
-  ctx.font = '700 30px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#ff6bc8';
-  ctx.shadowColor = '#ff6bc8';
-  ctx.shadowBlur = 14;
-  ctx.fillText('130 N CENTRAL · ROSE ROOM SPEAKEASY · LIVE MUSIC', w * 0.5, 456);
+  drawSaguaro(w * 0.14, h * 0.83, h * 0.33);
+  drawSaguaro(w * 0.86, h * 0.83, h * 0.35);
   ctx.shadowBlur = 0;
 
-  return finalizeTex(THREE, c, { tracker });
+  // Iconic YELLOW NEON title & magenta footer — strictly auto-fitted with >= 10% margins!
+  drawFittedText(ctx, 'VALLEY BAR', w * 0.5, h * 0.22, w * 0.78, 128, {
+    fontFamily: FONT_SANS,
+    weight: '900',
+    color: '#ffe94a',
+    shadowColor: '#ffe135',
+    shadowBlur: 30,
+  });
+  drawFittedText(ctx, '130 N CENTRAL · ROSE ROOM SPEAKEASY · LIVE MUSIC', w * 0.5, h * 0.90, w * 0.82, 38, {
+    fontFamily: FONT_MONO,
+    weight: '800',
+    color: '#ff78cf',
+    shadowColor: '#ff38aa',
+    shadowBlur: 18,
+  });
+
+  return finalizeTex(THREE, c, { srgb: true, tracker });
 }
 
+/**
+ * 100% Zero-Clip High-Res Apple Wallet Pass Texture for Fuentes Rally III Pedestal.
+ * Aspect matched to 0.76x1.04 mesh (`1024x1408`); every line auto-fitted inside >= 10% margins.
+ */
 function makeWalletPassTexture(THREE, tracker, { verified = false } = {}) {
-  const w = 512;
-  const h = 768;
+  const { width: w, height: h } = fitCanvasAspect(0.76, 1.04, { targetLong: 1408 });
   const c = makeCanvas(w, h);
   const ctx = c.getContext('2d');
+  const safeW = w * 0.80;
 
   // Obsidian matte wallet pass card
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  grad.addColorStop(0, '#0d0d11');
-  grad.addColorStop(0.55, '#190a0d');
-  grad.addColorStop(1, '#09090c');
+  grad.addColorStop(0, '#0d0d12');
+  grad.addColorStop(0.55, verified ? '#081f16' : '#1e090d');
+  grad.addColorStop(1, '#08080b');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Outer glowing border
+  // Outer glowing architectural border
   ctx.strokeStyle = verified ? '#1ee68a' : '#e0161c';
-  ctx.lineWidth = 12;
-  ctx.strokeRect(12, 12, w - 24, h - 24);
+  ctx.lineWidth = 20;
+  ctx.strokeRect(20, 20, w - 40, h - 40);
 
-  // Three crimson monolith bars (III)
-  ctx.fillStyle = verified ? '#1ee68a' : '#d8161c';
+  // Three crimson / emerald monolith bars (III)
+  ctx.fillStyle = verified ? '#1ee68a' : '#e0161c';
   ctx.shadowColor = verified ? '#1ee68a' : '#ff2e2e';
-  ctx.shadowBlur = 22;
-  ctx.fillRect(w * 0.5 - 86, 68, 34, 150);
-  ctx.fillRect(w * 0.5 - 17, 50, 34, 168);
-  ctx.fillRect(w * 0.5 + 52, 68, 34, 150);
+  ctx.shadowBlur = 32;
+  const barW = Math.round(w * 0.068);
+  const barGap = Math.round(w * 0.135);
+  const barTop = Math.round(h * 0.085);
+  const barH = Math.round(h * 0.195);
+  ctx.fillRect(w * 0.5 - barGap - barW * 0.5, barTop + 26, barW, barH - 26);
+  ctx.fillRect(w * 0.5 - barW * 0.5, barTop, barW, barH);
+  ctx.fillRect(w * 0.5 + barGap - barW * 0.5, barTop + 26, barW, barH - 26);
   ctx.shadowBlur = 0;
 
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '800 34px "Space Grotesk", sans-serif';
-  ctx.fillStyle = '#f7f5f2';
-  ctx.fillText('F U E N T E S   R A L L Y   I I I', w * 0.5, 266);
+  drawFittedText(ctx, 'FUENTES RALLY III', w * 0.5, h * 0.355, safeW, 64, {
+    fontFamily: FONT_SANS,
+    weight: '900',
+    color: '#f7f5f2',
+    letterSpacing: 7,
+  });
 
-  ctx.font = '700 24px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#ff9248';
-  ctx.fillText('SAT DEC 19 · 8:00–11:59 PM MST', w * 0.5, 316);
+  drawFittedText(ctx, 'SAT DEC 19 · 8:00–11:59 PM MST', w * 0.5, h * 0.422, safeW, 38, {
+    fontFamily: FONT_MONO,
+    weight: '800',
+    color: '#ff964f',
+  });
 
   // Live AddToWallet status pill
-  drawRoundedRect(ctx, 46, 368, w - 92, 96, 18);
+  const pillX = w * 0.09;
+  const pillW = w * 0.82;
+  const pillY = h * 0.48;
+  const pillH = h * 0.135;
+  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 26);
   ctx.fillStyle = verified ? 'rgba(30, 230, 138, 0.22)' : 'rgba(224, 22, 28, 0.24)';
   ctx.fill();
   ctx.strokeStyle = verified ? '#1ee68a' : '#ff4040';
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 6;
   ctx.stroke();
 
-  ctx.font = '800 26px "JetBrains Mono", monospace';
-  ctx.fillStyle = verified ? '#6effbc' : '#ffb599';
-  ctx.fillText(verified ? 'PUSH ALERT ARMED ✓' : 'LIVE APPLE WALLET PASS', w * 0.5, 400);
-  ctx.font = '700 20px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#f2f2f2';
-  ctx.fillText('VENUE DROPS 24–72H PRIOR', w * 0.5, 438);
+  drawFittedText(ctx, verified ? 'PUSH ALERT ARMED ✓' : 'LIVE APPLE WALLET PASS', w * 0.5, pillY + pillH * 0.36, pillW * 0.86, 44, {
+    fontFamily: FONT_MONO,
+    weight: '800',
+    color: verified ? '#6effbc' : '#ffb599',
+  });
+  drawFittedText(ctx, 'VENUE DROPS 24–72H PRIOR', w * 0.5, pillY + pillH * 0.72, pillW * 0.86, 34, {
+    fontFamily: FONT_MONO,
+    weight: '700',
+    color: '#f2f2f2',
+  });
 
   // Abstract glowing access emblem (NO real QR code!)
+  const emY = h * 0.755;
   ctx.strokeStyle = verified ? '#1ee68a' : '#e0161c';
-  ctx.lineWidth = 4;
-  for (let r = 34; r <= 96; r += 26) {
+  ctx.lineWidth = 7;
+  for (let r = w * 0.068; r <= w * 0.19; r += w * 0.052) {
     ctx.beginPath();
-    ctx.arc(w * 0.5, 580, r, 0, Math.PI * 2);
+    ctx.arc(w * 0.5, emY, r, 0, Math.PI * 2);
     ctx.stroke();
   }
-  ctx.font = '800 22px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText('PAID GA', w * 0.5, 580);
+  drawFittedText(ctx, 'PAID GA', w * 0.5, emY, w * 0.22, 36, {
+    fontFamily: FONT_MONO,
+    weight: '800',
+    color: '#ffffff',
+  });
 
-  ctx.font = '700 18px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#b4b8c2';
-  ctx.fillText('PHOTO ID REQUIRED · POCKETS ONLY', w * 0.5, 714);
+  drawFittedText(ctx, 'PHOTO ID REQUIRED · POCKETS ONLY', w * 0.5, h * 0.925, safeW, 32, {
+    fontFamily: FONT_MONO,
+    weight: '700',
+    color: '#b4b8c2',
+  });
 
-  return finalizeTex(THREE, c, { tracker });
+  return finalizeTex(THREE, c, { srgb: true, tracker });
 }
 
+/**
+ * 100% Zero-Clip High-Res ParkWhiz Garage Kiosk LCD Display (`1024x800`, matched to 0.46x0.36).
+ * Fixes L988 button pill overflow & L969 tight header via strict `drawFittedText` margins.
+ */
 function makeGarageKioskScreenTexture(THREE, tracker, { verified = false } = {}) {
-  const w = 512;
-  const h = 384;
+  const { width: w, height: h } = fitCanvasAspect(0.46, 0.36, { targetLong: 1024 });
   const c = makeCanvas(w, h);
   const ctx = c.getContext('2d');
+  const safeW = w * 0.80;
 
   ctx.fillStyle = verified ? '#08291b' : '#241808';
   ctx.fillRect(0, 0, w, h);
 
+  // Subtle LCD scanline depth
+  ctx.fillStyle = 'rgba(255,255,255,0.03)';
+  for (let y = 0; y < h; y += 8) {
+    ctx.fillRect(0, y, w, 2);
+  }
+
   ctx.strokeStyle = verified ? '#1ee68a' : '#ffb020';
-  ctx.lineWidth = 12;
-  ctx.strokeRect(8, 8, w - 16, h - 16);
+  ctx.lineWidth = 18;
+  ctx.strokeRect(14, 14, w - 28, h - 28);
 
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '800 32px "Space Grotesk", sans-serif';
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText('CENTRAL STATION · W POLK', w * 0.5, 62);
+  drawFittedText(ctx, 'CENTRAL STATION · W POLK', w * 0.5, h * 0.16, safeW, 56, {
+    fontFamily: FONT_SANS,
+    weight: '800',
+    color: '#ffffff',
+  });
 
-  ctx.font = '800 36px "JetBrains Mono", monospace';
-  ctx.fillStyle = verified ? '#1ee68a' : '#ffbe3d';
-  ctx.fillText(verified ? 'PASS VERIFIED ✓' : 'SCAN PARKWHIZ PASS', w * 0.5, 148);
+  drawFittedText(ctx, verified ? 'PASS VERIFIED ✓' : 'SCAN PARKWHIZ PASS', w * 0.5, h * 0.38, safeW, 64, {
+    fontFamily: FONT_MONO,
+    weight: '800',
+    color: verified ? '#1ee68a' : '#ffbe3d',
+  });
 
-  ctx.font = '700 25px "Space Grotesk", sans-serif';
-  ctx.fillStyle = '#eef5fa';
-  ctx.fillText(
+  drawFittedText(
+    ctx,
     verified ? 'WELCOME TO CENTRAL STATION!' : 'BOOKED THU–SUN (4×24 HR)',
     w * 0.5,
-    218
+    h * 0.565,
+    safeW,
+    44,
+    {
+      fontFamily: FONT_SANS,
+      weight: '700',
+      color: '#eef5fa',
+    }
   );
 
-  drawRoundedRect(ctx, 52, 268, w - 104, 72, 14);
+  // Action pill strictly padded so text NEVER overflows button edges!
+  const pillX = w * 0.09;
+  const pillW = w * 0.82;
+  const pillY = h * 0.69;
+  const pillH = h * 0.19;
+  drawRoundedRect(ctx, pillX, pillY, pillW, pillH, 24);
   ctx.fillStyle = verified ? '#1ee68a' : '#ffb020';
   ctx.fill();
-  ctx.font = '800 26px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#091410';
-  ctx.fillText(
+  drawFittedText(
+    ctx,
     verified ? 'GATE OPEN · PROCEED ✓' : '8\'2" CLEAR · TAP [E] TO SCAN',
     w * 0.5,
-    304
+    pillY + pillH * 0.52,
+    pillW * 0.86,
+    44,
+    {
+      fontFamily: FONT_MONO,
+      weight: '900',
+      color: '#091410',
+    }
   );
 
-  return finalizeTex(THREE, c, { tracker });
+  return finalizeTex(THREE, c, { srgb: true, tracker });
 }
 
+/**
+ * High-Res Zero-Clip AmericaFest 2026 Registration Backdrop (`1536x744`, matched to 6.2x3.0 mesh).
+ */
 function makeAmFestBackdropTexture(THREE, tracker) {
-  const w = 1024;
-  const h = 512;
+  const { width: w, height: h } = fitCanvasAspect(6.2, 3.0, { targetLong: 1536 });
   const c = makeCanvas(w, h);
   const ctx = c.getContext('2d');
+  const safeW = w * 0.80;
 
   // Patriotic deep navy -> royal blue gradient with crimson side flares
   const grad = ctx.createLinearGradient(0, 0, w, 0);
@@ -1009,49 +1229,56 @@ function makeAmFestBackdropTexture(THREE, tracker) {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle horizontal stripes
   ctx.fillStyle = 'rgba(255,255,255,0.06)';
-  for (let y = 30; y < h; y += 44) {
-    ctx.fillRect(0, y, w, 14);
+  for (let y = 42; y < h; y += 64) {
+    ctx.fillRect(0, y, w, 18);
   }
 
-  // Top crimson & white trim bands
   ctx.fillStyle = '#d61e2a';
-  ctx.fillRect(0, 0, w, 24);
+  ctx.fillRect(0, 0, w, 30);
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 24, w, 8);
+  ctx.fillRect(0, 30, w, 10);
   ctx.fillStyle = '#d61e2a';
-  ctx.fillRect(0, h - 24, w, 24);
+  ctx.fillRect(0, h - 30, w, 30);
 
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = '900 72px "Space Grotesk", sans-serif';
-  ctx.fillStyle = '#ffffff';
-  ctx.shadowColor = 'rgba(130, 195, 255, 0.7)';
-  ctx.shadowBlur = 18;
-  ctx.fillText('AMERICAFEST 2026', w * 0.5, 134);
+  drawFittedText(ctx, 'AMERICAFEST 2026', w * 0.5, h * 0.255, safeW, 112, {
+    fontFamily: FONT_SANS,
+    weight: '900',
+    color: '#ffffff',
+    shadowColor: 'rgba(130, 195, 255, 0.7)',
+    shadowBlur: 22,
+  });
 
-  ctx.shadowBlur = 0;
-  ctx.font = '800 32px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#ffd166';
-  ctx.fillText('REGISTRATION & BADGE PICKUP · NORTH BLDG', w * 0.5, 214);
+  drawFittedText(ctx, 'REGISTRATION & BADGE PICKUP · NORTH BLDG', w * 0.5, h * 0.42, safeW, 46, {
+    fontFamily: FONT_MONO,
+    weight: '800',
+    color: '#ffd166',
+  });
 
   // Crucial info bar
-  drawRoundedRect(ctx, 42, 268, w - 84, 152, 16);
-  ctx.fillStyle = 'rgba(8, 16, 34, 0.84)';
+  const boxX = w * 0.08;
+  const boxW = w * 0.84;
+  const boxY = h * 0.53;
+  const boxH = h * 0.30;
+  drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 22);
+  ctx.fillStyle = 'rgba(8, 16, 34, 0.86)';
   ctx.fill();
   ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 6;
   ctx.stroke();
 
-  ctx.font = '800 30px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#6cf0b3';
-  ctx.fillText('WED EARLY CHECK-IN 1–7 PM MST', w * 0.5, 314);
-  ctx.font = '800 28px "JetBrains Mono", monospace';
-  ctx.fillStyle = '#ff7b7b';
-  ctx.fillText('REG CLOSED SUN · $200 LOST BADGE FEE', w * 0.5, 374);
+  drawFittedText(ctx, 'WED EARLY CHECK-IN 1–7 PM MST', w * 0.5, boxY + boxH * 0.32, boxW * 0.88, 44, {
+    fontFamily: FONT_MONO,
+    weight: '800',
+    color: '#6cf0b3',
+  });
+  drawFittedText(ctx, 'REG CLOSED SUN · $200 LOST BADGE FEE', w * 0.5, boxY + boxH * 0.70, boxW * 0.88, 42, {
+    fontFamily: FONT_MONO,
+    weight: '800',
+    color: '#ff7b7b',
+  });
 
-  return finalizeTex(THREE, c, { tracker });
+  return finalizeTex(THREE, c, { srgb: true, tracker });
 }
 
 // -----------------------------------------------------------------------------
@@ -1147,229 +1374,491 @@ function addLocalCollider(colliders, anchor, minLX, maxLX, minLZ, maxLZ, venueId
 }
 
 // -----------------------------------------------------------------------------
-// 4. SHARED FURNITURE, ARCHITECTURAL SHELL & AUTOMATIC DOOR FACTORIES
+// 4. SHARED PBR MATERIAL LIBRARY, FURNITURE, ARCHITECTURAL SHELL & DOOR FACTORIES
 // -----------------------------------------------------------------------------
 function createSharedKit(THREE) {
   const disposables = [];
   const track = (item) => {
-    disposables.push(item);
+    if (item) disposables.push(item);
     return item;
   };
+
+  // Shared photorealistic procedural PBR library (do NOT dispose pbrLib globally — shared across modules!)
+  const pbr = createPBRMaterialLibrary(THREE);
 
   const geo = {
     box: track(new THREE.BoxGeometry(1, 1, 1)),
     plane: track(new THREE.PlaneGeometry(1, 1)),
-    cyl: track(new THREE.CylinderGeometry(0.5, 0.5, 1, 12)),
+    cyl: track(new THREE.CylinderGeometry(0.5, 0.5, 1, 16)),
     cyl8: track(new THREE.CylinderGeometry(0.5, 0.5, 1, 8)),
-    sphere: track(new THREE.SphereGeometry(0.5, 12, 8)),
-    cone: track(new THREE.ConeGeometry(0.5, 1, 14, 1, true)),
-    ring: track(new THREE.TorusGeometry(0.5, 0.04, 8, 24)),
+    sphere: track(new THREE.SphereGeometry(0.5, 16, 12)),
+    cone: track(new THREE.ConeGeometry(0.5, 1, 16, 1, true)),
+    ring: track(new THREE.TorusGeometry(0.5, 0.04, 10, 28)),
   };
 
+  const travPBR = makeTileFloorPBR(THREE, disposables, {
+    base: '#e1d1b8',
+    grout: '#9c8970',
+    tiles: 4,
+    veinColor: 'rgba(130, 102, 72, 0.17)',
+    seed: 105,
+    repeatX: 4,
+    repeatY: 3,
+    tileRoughGray: 86,
+    groutRoughGray: 224,
+    normalStrength: 2.3,
+  });
+
+  const hiePBR = makeTileFloorPBR(THREE, disposables, {
+    base: '#dadce0',
+    grout: '#9fa4ae',
+    tiles: 4,
+    veinColor: 'rgba(90, 105, 125, 0.11)',
+    seed: 119,
+    repeatX: 4,
+    repeatY: 3,
+    tileRoughGray: 72,
+    groutRoughGray: 218,
+    normalStrength: 1.9,
+  });
+
+  const terraPBR = makeTerrazzoPBR(THREE, disposables, { repeatX: 5, repeatY: 4, seed: 311 });
+  const velvetNormal = makeVelvetPleatNormal(THREE, disposables);
+  const leatherNorm = pbr?.textures?.darkGraphiteDash?.normalMap || null;
+  const leatherRough = pbr?.textures?.darkGraphiteDash?.roughnessMap || null;
+  const basaltNorm = pbr?.textures?.darkBasalt?.normalMap || null;
+  const garageNorm = pbr?.textures?.concreteGarage?.normalMap || null;
+  const garageRough = pbr?.textures?.concreteGarage?.roughnessMap || null;
+  const garageAO = pbr?.textures?.concreteGarage?.aoMap || null;
+
   const mat = {
-    darkBronze: track(new THREE.MeshStandardMaterial({ color: 0x382820, roughness: 0.36, metalness: 0.72 })),
-    brushedSteel: track(new THREE.MeshStandardMaterial({ color: 0xb7c0c8, roughness: 0.28, metalness: 0.82 })),
-    chrome: track(new THREE.MeshStandardMaterial({ color: 0xd9e1e8, roughness: 0.18, metalness: 0.92 })),
-    brass: track(new THREE.MeshStandardMaterial({ color: 0xd4a44a, roughness: 0.28, metalness: 0.85 })),
-    copper: track(new THREE.MeshStandardMaterial({ color: 0xb87333, roughness: 0.32, metalness: 0.78 })),
-    gunmetal: track(new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.38, metalness: 0.72 })),
-    quartzWhite: track(new THREE.MeshStandardMaterial({ color: 0xf0ede6, roughness: 0.22, metalness: 0.05 })),
-    graniteDark: track(new THREE.MeshStandardMaterial({ color: 0x2f333a, roughness: 0.28, metalness: 0.14 })),
-    walnut: track(new THREE.MeshStandardMaterial({
-      map: makeWoodTexture(THREE, disposables, { base: '#57351f', grain: '#311a0c', highlight: '#7a4f31', seed: 211 }),
-      roughness: 0.52,
-      metalness: 0.06,
-    })),
-    lightOak: track(new THREE.MeshStandardMaterial({
-      map: makeWoodTexture(THREE, disposables, { base: '#c9a476', grain: '#9e784b', highlight: '#dfc29a', seed: 223 }),
-      roughness: 0.55,
-      metalness: 0.04,
-    })),
-    darkPubWood: track(new THREE.MeshStandardMaterial({
-      map: makeWoodTexture(THREE, disposables, { base: '#3d2214', grain: '#221008', highlight: '#5a3621', seed: 239 }),
-      roughness: 0.58,
-      metalness: 0.05,
-    })),
-    leatherCamel: track(new THREE.MeshStandardMaterial({ color: 0x9c6239, roughness: 0.64, metalness: 0.04 })),
-    leatherRed: track(new THREE.MeshStandardMaterial({ color: 0x7c1f22, roughness: 0.62, metalness: 0.05 })),
-    leatherCharcoal: track(new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.66, metalness: 0.05 })),
-    formulaBlue: track(new THREE.MeshStandardMaterial({ color: 0x005daa, roughness: 0.42, metalness: 0.12 })),
-    formulaBlueBright: track(new THREE.MeshStandardMaterial({
-      color: 0x1b88f0,
-      emissive: 0x0c4c8c,
-      emissiveIntensity: 0.55,
-      roughness: 0.35,
-      metalness: 0.15,
-    })),
-    creamStucco: track(new THREE.MeshStandardMaterial({ color: 0xe6dac5, roughness: 0.86, metalness: 0.02 })),
-    crispWhiteWall: track(new THREE.MeshStandardMaterial({ color: 0xf2f2ef, roughness: 0.78, metalness: 0.03 })),
-    concreteGray: track(new THREE.MeshStandardMaterial({ color: 0x676b73, roughness: 0.84, metalness: 0.06 })),
-    obsidianWall: track(new THREE.MeshStandardMaterial({ color: 0x111216, roughness: 0.36, metalness: 0.35 })),
-    glassClear: track(new THREE.MeshPhysicalMaterial({
-      color: 0xcbe8f5,
-      roughness: 0.08,
-      metalness: 0.08,
-      transmission: 0.62,
-      transparent: true,
-      opacity: 0.38,
-      depthWrite: false,
-    })),
-    glassDark: track(new THREE.MeshPhysicalMaterial({
-      color: 0x1b1014,
-      roughness: 0.12,
-      metalness: 0.18,
-      transparent: true,
-      opacity: 0.56,
-      depthWrite: false,
-    })),
-    warmLed: track(new THREE.MeshStandardMaterial({
-      color: 0xfff0d4,
-      emissive: 0xffd28c,
-      emissiveIntensity: 1.55,
-      roughness: 0.2,
-    })),
-    coolLed: track(new THREE.MeshStandardMaterial({
-      color: 0xf2f8ff,
-      emissive: 0xd2e8ff,
-      emissiveIntensity: 1.45,
-      roughness: 0.2,
-    })),
-    edisonBulb: track(new THREE.MeshStandardMaterial({
-      color: 0xffd999,
-      emissive: 0xffa638,
-      emissiveIntensity: 2.2,
-      roughness: 0.15,
-    })),
-    crimsonLed: track(new THREE.MeshStandardMaterial({
-      color: 0xff282e,
-      emissive: 0xe0151a,
-      emissiveIntensity: 2.1,
-      roughness: 0.2,
-    })),
-    amberLed: track(new THREE.MeshStandardMaterial({
-      color: 0xffca64,
-      emissive: 0xff9224,
-      emissiveIntensity: 1.9,
-      roughness: 0.2,
-    })),
-    emeraldLed: track(new THREE.MeshStandardMaterial({
-      color: 0x3ef5a3,
-      emissive: 0x14d67c,
-      emissiveIntensity: 2.0,
-      roughness: 0.2,
-    })),
-    feltGreen: track(new THREE.MeshStandardMaterial({ color: 0x17633b, roughness: 0.92, metalness: 0.0 })),
-    velvetRed: track(new THREE.MeshStandardMaterial({ color: 0x7d111a, roughness: 0.88, metalness: 0.04 })),
-    screenGlow: track(new THREE.MeshStandardMaterial({
-      color: 0x16293d,
-      emissive: 0x2a699e,
-      emissiveIntensity: 0.85,
-      roughness: 0.22,
-    })),
-    travertineFloor: track(new THREE.MeshStandardMaterial({
-      map: makeTileFloorTexture(THREE, disposables, {
-        base: '#dfd0b8',
-        grout: '#a49176',
-        tiles: 4,
-        veinColor: 'rgba(130, 102, 72, 0.16)',
-        seed: 105,
-        repeatX: 4,
-        repeatY: 3,
-      }),
+    // Real Sobel normal/roughness/AO architectural metals from pbr-materials.js
+    darkBronze: pbr.createTiledVariant('brushedSteel', 1, 1, {
+      color: 0x453125,
+      roughness: 0.34,
+      metalness: 0.80,
+      envMapIntensity: 1.15,
+    }),
+    brushedSteel: pbr.createTiledVariant('brushedSteel', 2, 2, {
+      color: 0xcbd4dc,
+      roughness: 0.25,
+      metalness: 0.90,
+      envMapIntensity: 1.25,
+    }),
+    chrome: pbr.createTiledVariant('brushedSteel', 1, 1, {
+      color: 0xf2f7fc,
+      roughness: 0.14,
+      metalness: 0.96,
+      envMapIntensity: 1.45,
+    }),
+    brass: pbr.createTiledVariant('brushedCopper', 1, 1, {
+      color: 0xe6be68,
+      roughness: 0.25,
+      metalness: 0.88,
+      envMapIntensity: 1.3,
+    }),
+    copper: pbr.createTiledVariant('brushedCopper', 2, 2, {
+      roughness: 0.28,
+      metalness: 0.88,
+      envMapIntensity: 1.3,
+    }),
+    gunmetal: pbr.createTiledVariant('brushedSteel', 2, 2, {
+      color: 0x3b404c,
       roughness: 0.36,
+      metalness: 0.78,
+      envMapIntensity: 1.1,
+    }),
+
+    // Honed physical quartz & granite countertops catching practical & area light highlights
+    quartzWhite: track(new THREE.MeshPhysicalMaterial({
+      color: 0xf3f0e8,
+      roughness: 0.18,
       metalness: 0.04,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.14,
+      normalMap: basaltNorm,
+      normalScale: new THREE.Vector2(0.16, 0.16),
+      envMapIntensity: 1.2,
     })),
-    hieFloor: track(new THREE.MeshStandardMaterial({
-      map: makeTileFloorTexture(THREE, disposables, {
-        base: '#d8d9dd',
-        grout: '#a6aab2',
-        tiles: 4,
-        veinColor: 'rgba(90, 105, 125, 0.10)',
-        seed: 119,
-        repeatX: 4,
-        repeatY: 3,
-      }),
-      roughness: 0.32,
+    graniteDark: track(new THREE.MeshPhysicalMaterial({
+      color: 0x2d323a,
+      roughness: 0.22,
+      metalness: 0.12,
+      clearcoat: 0.55,
+      clearcoatRoughness: 0.15,
+      normalMap: basaltNorm,
+      normalScale: new THREE.Vector2(0.32, 0.32),
+      envMapIntensity: 1.35,
+    })),
+
+    // Real Sobel normal/roughness/AO timber finishes from pbr-materials.js
+    walnut: pbr.createTiledVariant('woodTimber', 2, 2, {
+      color: 0x7c5135,
+      roughness: 0.44,
+      metalness: 0.05,
+      normalScale: [1.05, 1.05],
+    }),
+    lightOak: pbr.createTiledVariant('woodTimber', 2, 2, {
+      color: 0xeed2aa,
+      roughness: 0.48,
+      metalness: 0.04,
+      normalScale: [0.85, 0.85],
+    }),
+    darkPubWood: pbr.createTiledVariant('woodTimber', 2, 2, {
+      color: 0x52301e,
+      roughness: 0.48,
       metalness: 0.06,
-    })),
-    terrazzoFloor: track(new THREE.MeshStandardMaterial({
-      map: makeTerrazzoTexture(THREE, disposables, { repeatX: 5, repeatY: 4, seed: 311 }),
-      roughness: 0.26,
-      metalness: 0.08,
-    })),
-    pubWoodFloor: track(new THREE.MeshStandardMaterial({
-      map: makeWoodTexture(THREE, disposables, {
-        base: '#4e2e1b',
-        grain: '#2b160a',
-        highlight: '#6c4429',
-        planks: 8,
-        repeatX: 3,
-        repeatY: 3,
-        seed: 267,
-      }),
+      normalScale: [1.2, 1.2],
+    }),
+
+    // Pebbled leather & upholstery with real micro-grain normal/roughness maps
+    leatherCamel: track(new THREE.MeshStandardMaterial({
+      color: 0xa4663c,
       roughness: 0.62,
       metalness: 0.04,
+      normalMap: leatherNorm,
+      roughnessMap: leatherRough,
+      normalScale: new THREE.Vector2(0.65, 0.65),
     })),
-    brickWall: track(new THREE.MeshStandardMaterial({
-      map: makeBrickTexture(THREE, disposables, { repeatX: 4, repeatY: 2, seed: 511 }),
-      roughness: 0.86,
-      metalness: 0.03,
+    leatherRed: track(new THREE.MeshStandardMaterial({
+      color: 0x842024,
+      roughness: 0.58,
+      metalness: 0.05,
+      normalMap: leatherNorm,
+      roughnessMap: leatherRough,
+      normalScale: new THREE.Vector2(0.7, 0.7),
     })),
-    darkBrickWall: track(new THREE.MeshStandardMaterial({
-      map: makeBrickTexture(THREE, disposables, {
-        mortar: '#221c1a',
-        bricks: ['#52241e', '#411b17', '#612d24', '#371714'],
-        repeatX: 4,
-        repeatY: 2,
-        seed: 577,
-      }),
+    leatherCharcoal: track(new THREE.MeshStandardMaterial({
+      color: 0x2e323a,
+      roughness: 0.60,
+      metalness: 0.06,
+      normalMap: leatherNorm,
+      roughnessMap: leatherRough,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+    })),
+    pillowCream: track(new THREE.MeshPhysicalMaterial({
+      color: 0xe9ddc8,
       roughness: 0.88,
-      metalness: 0.04,
+      sheen: 0.45,
+      sheenRoughness: 0.7,
+      sheenColor: new THREE.Color(0xfff5e4),
     })),
-    sandstoneWall: track(new THREE.MeshStandardMaterial({
-      map: makeSandstoneTexture(THREE, disposables, { repeatX: 4, repeatY: 2 }),
+    pillowTerracotta: track(new THREE.MeshPhysicalMaterial({
+      color: 0xb45536,
+      roughness: 0.86,
+      sheen: 0.55,
+      sheenRoughness: 0.65,
+      sheenColor: new THREE.Color(0xe07e58),
+    })),
+
+    // Brand architectural finishes
+    formulaBlue: pbr.createTiledVariant('stuccoStudioCity', 2, 2, {
+      color: 0x0a63b4,
+      roughness: 0.42,
+      metalness: 0.10,
+      normalScale: [0.35, 0.35],
+    }),
+    formulaBlueBright: track(new THREE.MeshStandardMaterial({
+      color: 0x2692ff,
+      emissive: 0x1068d4,
+      emissiveIntensity: 1.55,
+      roughness: 0.25,
+      metalness: 0.15,
+    })),
+
+    // Real Sobel normal/roughness/AO architectural walls
+    creamStucco: pbr.createTiledVariant('stuccoDesert', 4, 2, {
+      color: 0xf4ead8,
+      roughness: 0.84,
+      normalScale: [0.95, 0.95],
+    }),
+    crispWhiteWall: pbr.createTiledVariant('stuccoStudioCity', 4, 2, {
+      color: 0xf6f7f9,
+      roughness: 0.76,
+      normalScale: [0.65, 0.65],
+    }),
+    concreteGray: pbr.createTiledVariant('concreteGarage', 3, 2, {
+      color: 0x9aa0a8,
       roughness: 0.82,
       metalness: 0.05,
-    })),
-    basaltFloor: track(new THREE.MeshStandardMaterial({
-      map: makeBasaltFloorTexture(THREE, disposables, { repeatX: 5, repeatY: 4 }),
+      normalScale: [1.25, 1.25],
+    }),
+    splitFaceBlock: pbr.createTiledVariant('splitFaceBlock', 3, 2, {
+      color: 0xd4c6b2,
+      roughness: 0.86,
+      normalScale: [1.25, 1.25],
+    }),
+    obsidianWall: pbr.createTiledVariant('darkBasalt', 4, 2, {
+      color: 0x2a2e38,
+      roughness: 0.34,
+      metalness: 0.32,
+      normalScale: [1.25, 1.25],
+    }),
+
+    // Physical clearcoat architectural glass from pbr-materials.js
+    glassClear: pbr.get('clearcoatGlass', {
+      color: 0xd6eef8,
+      opacity: 0.34,
+      roughness: 0.06,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.03,
+      envMapIntensity: 1.65,
+    }),
+    glassDark: pbr.get('clearcoatGlass', {
+      color: 0x241218,
+      opacity: 0.56,
+      roughness: 0.09,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      envMapIntensity: 1.4,
+    }),
+
+    // Bloom-ready practical & neon emissive materials
+    warmLed: track(new THREE.MeshStandardMaterial({
+      color: 0xfff2dc,
+      emissive: 0xffd088,
+      emissiveIntensity: 1.75,
       roughness: 0.18,
-      metalness: 0.44,
     })),
-    garageDeck: track(new THREE.MeshStandardMaterial({
-      map: makeGarageDeckTexture(THREE, disposables),
+    coolLed: track(new THREE.MeshStandardMaterial({
+      color: 0xf4f9ff,
+      emissive: 0xcce6ff,
+      emissiveIntensity: 1.85,
+      roughness: 0.18,
+    })),
+    edisonBulb: track(new THREE.MeshStandardMaterial({
+      color: 0xffe2a8,
+      emissive: 0xff9f2e,
+      emissiveIntensity: 2.45,
+      roughness: 0.12,
+    })),
+    neonPink: track(new THREE.MeshStandardMaterial({
+      color: 0xff70cc,
+      emissive: 0xff28a4,
+      emissiveIntensity: 2.45,
+      roughness: 0.12,
+    })),
+    neonYellow: track(new THREE.MeshStandardMaterial({
+      color: 0xfff37a,
+      emissive: 0xffde1a,
+      emissiveIntensity: 2.35,
+      roughness: 0.12,
+    })),
+    neonCyan: track(new THREE.MeshStandardMaterial({
+      color: 0x7ef8ff,
+      emissive: 0x1eeaff,
+      emissiveIntensity: 2.15,
+      roughness: 0.14,
+    })),
+    crimsonLed: track(new THREE.MeshStandardMaterial({
+      color: 0xff3238,
+      emissive: 0xe6141a,
+      emissiveIntensity: 2.35,
+      roughness: 0.16,
+    })),
+    amberLed: track(new THREE.MeshStandardMaterial({
+      color: 0xffcf6e,
+      emissive: 0xff9220,
+      emissiveIntensity: 2.15,
+      roughness: 0.18,
+    })),
+    emeraldLed: track(new THREE.MeshStandardMaterial({
+      color: 0x46ffaa,
+      emissive: 0x14dc7e,
+      emissiveIntensity: 2.15,
+      roughness: 0.18,
+    })),
+    sprinklerRed: track(new THREE.MeshStandardMaterial({
+      color: 0xb62324,
+      roughness: 0.34,
+      metalness: 0.65,
+    })),
+
+    // Velvet & Felt with physical fabric sheen
+    feltGreen: track(new THREE.MeshPhysicalMaterial({
+      color: 0x16683e,
+      roughness: 0.92,
+      metalness: 0.0,
+      sheen: 0.55,
+      sheenRoughness: 0.72,
+      sheenColor: new THREE.Color(0x34a866),
+    })),
+    velvetRed: track(new THREE.MeshPhysicalMaterial({
+      color: 0x7e111c,
+      roughness: 0.88,
+      metalness: 0.02,
+      sheen: 0.9,
+      sheenRoughness: 0.52,
+      sheenColor: new THREE.Color(0xe03a4e),
+      normalMap: velvetNormal,
+      normalScale: new THREE.Vector2(1.4, 0.3),
+    })),
+    screenGlow: track(new THREE.MeshStandardMaterial({
+      color: 0x182e46,
+      emissive: 0x2c76b6,
+      emissiveIntensity: 0.95,
+      roughness: 0.18,
+    })),
+
+    // Real Sobel normal + roughness + clearcoat floors
+    travertineFloor: track(new THREE.MeshPhysicalMaterial({
+      map: travPBR.map,
+      normalMap: travPBR.normalMap,
+      roughnessMap: travPBR.roughnessMap,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      roughness: 0.38,
+      metalness: 0.04,
+      clearcoat: 0.24,
+      clearcoatRoughness: 0.28,
+      envMapIntensity: 1.1,
+    })),
+    hieFloor: track(new THREE.MeshPhysicalMaterial({
+      map: hiePBR.map,
+      normalMap: hiePBR.normalMap,
+      roughnessMap: hiePBR.roughnessMap,
+      normalScale: new THREE.Vector2(0.85, 0.85),
+      roughness: 0.34,
+      metalness: 0.06,
+      clearcoat: 0.32,
+      clearcoatRoughness: 0.22,
+      envMapIntensity: 1.15,
+    })),
+    terrazzoFloor: track(new THREE.MeshPhysicalMaterial({
+      map: terraPBR.map,
+      normalMap: terraPBR.normalMap,
+      roughnessMap: terraPBR.roughnessMap,
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughness: 0.26,
+      metalness: 0.08,
+      clearcoat: 0.48,
+      clearcoatRoughness: 0.16,
+      envMapIntensity: 1.28,
+    })),
+    pubWoodFloor: pbr.createTiledVariant('woodTimber', 3.5, 3.5, {
+      color: 0x764c33,
+      roughness: 0.50,
+      metalness: 0.05,
+      normalScale: [1.15, 1.15],
+    }),
+    brickWall: pbr.createTiledVariant('redBrickMasonry', 4, 2, {
+      roughness: 0.82,
+      metalness: 0.03,
+      normalScale: [1.45, 1.45],
+    }),
+    darkBrickWall: pbr.createTiledVariant('redBrickMasonry', 4, 2, {
+      color: 0x8f5d54,
+      roughness: 0.72,
+      metalness: 0.06,
+      normalScale: [1.65, 1.65],
+      envMapIntensity: 1.15,
+    }),
+    sandstoneWall: pbr.createTiledVariant('sandstoneStriated', 4, 2, {
       roughness: 0.78,
       metalness: 0.05,
+      normalScale: [1.35, 1.35],
+    }),
+    basaltFloor: pbr.createTiledVariant('darkBasalt', 5, 4, {
+      color: 0x3b3e4a,
+      roughness: 0.20,
+      metalness: 0.36,
+      clearcoat: 0.58,
+      clearcoatRoughness: 0.15,
+      normalScale: [0.9, 0.9],
+      envMapIntensity: 1.4,
+    }),
+    garageDeck: track(new THREE.MeshPhysicalMaterial({
+      map: makeGarageDeckTexture(THREE, disposables),
+      normalMap: garageNorm,
+      roughnessMap: garageRough,
+      aoMap: garageAO,
+      aoMapIntensity: 0.65,
+      normalScale: new THREE.Vector2(1.15, 1.15),
+      roughness: 0.66,
+      metalness: 0.08,
+      clearcoat: 0.18,
+      clearcoatRoughness: 0.42,
+      envMapIntensity: 1.15,
     })),
     redWhiteStripe: track(new THREE.MeshStandardMaterial({
       map: makeHazardStripeTexture(THREE, disposables, { colorA: '#da1b26', colorB: '#fafaf8', repeatX: 5 }),
-      roughness: 0.34,
-      metalness: 0.22,
+      roughness: 0.30,
+      metalness: 0.26,
     })),
     yellowBlackStripe: track(new THREE.MeshStandardMaterial({
       map: makeHazardStripeTexture(THREE, disposables, { colorA: '#f2b705', colorB: '#1c1d21', repeatX: 3 }),
-      roughness: 0.46,
-      metalness: 0.14,
+      roughness: 0.44,
+      metalness: 0.16,
     })),
-    desertRug: track(new THREE.MeshStandardMaterial({
+    desertRug: track(new THREE.MeshPhysicalMaterial({
       map: makeDesertRugTexture(THREE, disposables),
       roughness: 0.92,
       metalness: 0.0,
+      sheen: 0.35,
+      sheenRoughness: 0.85,
+      sheenColor: new THREE.Color(0xf2e1c6),
     })),
     backlitBarWarm: track(new THREE.MeshStandardMaterial({
       map: makeBacklitBarTexture(THREE, disposables, { warm: true }),
       emissive: 0xffb35c,
-      emissiveIntensity: 0.48,
-      roughness: 0.42,
+      emissiveIntensity: 0.56,
+      roughness: 0.36,
     })),
     backlitBarMoody: track(new THREE.MeshStandardMaterial({
       map: makeBacklitBarTexture(THREE, disposables, { warm: false }),
       emissive: 0xff8c3b,
-      emissiveIntensity: 0.42,
-      roughness: 0.46,
+      emissiveIntensity: 0.50,
+      roughness: 0.40,
     })),
-    greenPlant: track(new THREE.MeshStandardMaterial({ color: 0x3b7a4a, roughness: 0.74, metalness: 0.02 })),
-    terracottaPot: track(new THREE.MeshStandardMaterial({ color: 0xb65536, roughness: 0.78, metalness: 0.02 })),
+    greenPlant: track(new THREE.MeshStandardMaterial({ color: 0x3b7a4a, roughness: 0.68, metalness: 0.02 })),
+    terracottaPot: pbr.createTiledVariant('stuccoDesert', 1, 1, {
+      color: 0xc86442,
+      roughness: 0.78,
+      metalness: 0.02,
+      normalScale: [0.6, 0.6],
+    }),
+    // Translucent tinted glass materials for 3D bar liquor bottles
+    bottleAmber: track(new THREE.MeshPhysicalMaterial({
+      color: 0xd98324,
+      roughness: 0.10,
+      metalness: 0.05,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.86,
+    })),
+    bottleEmerald: track(new THREE.MeshPhysicalMaterial({
+      color: 0x267e4a,
+      roughness: 0.10,
+      metalness: 0.05,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.86,
+    })),
+    bottleRuby: track(new THREE.MeshPhysicalMaterial({
+      color: 0xa22026,
+      roughness: 0.12,
+      metalness: 0.06,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.86,
+    })),
+    bottleClear: track(new THREE.MeshPhysicalMaterial({
+      color: 0xdfe9f2,
+      roughness: 0.08,
+      metalness: 0.08,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.78,
+    })),
+    cinnamonRoll: track(new THREE.MeshStandardMaterial({
+      color: 0xd99242,
+      emissive: 0x5c2d08,
+      emissiveIntensity: 0.35,
+      roughness: 0.52,
+    })),
+    icingWhite: track(new THREE.MeshStandardMaterial({
+      color: 0xfff8ec,
+      roughness: 0.25,
+    })),
   };
 
   function box(parent, w, h, d, material, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) {
@@ -1390,6 +1879,56 @@ function createSharedKit(THREE) {
     return m;
   }
 
+  /**
+   * Registers a proximity-gated LTC `THREE.RectAreaLight` inside a venue interior.
+   * Starts hidden (`visible = false`); `update()` enables ONLY the closest <= 6
+   * visible area lights across all 7 interiors so WebGL2 PBR shaders stay 60 FPS!
+   */
+  function addAreaLight(parent, anchor, ctx, {
+    venueId,
+    color = 0xffe4bc,
+    intensity = 3.2,
+    dayIntensity = null,
+    nightIntensity = null,
+    width = 3.0,
+    height = 1.2,
+    x = 0,
+    y = 3.2,
+    z = 0,
+    rx = -Math.PI * 0.5, // local -Z rotated -90° around X shines straight DOWN (-Y)
+    ry = 0,
+    rz = 0,
+    activateRadius = null,
+    flicker = false,
+    flickerPhase = 0,
+  }) {
+    if (typeof THREE.RectAreaLight !== 'function') return null;
+    const light = new THREE.RectAreaLight(color, intensity, width, height);
+    light.position.set(x, y, z);
+    light.rotation.set(rx, ry, rz);
+    light.visible = false;
+    parent.add(light);
+
+    const wp = localToWorldXZ(anchor, x, z);
+    const radius = Number.isFinite(activateRadius)
+      ? activateRadius
+      : Math.max(anchor.width, anchor.depth) * 1.25 + 16;
+
+    const entry = {
+      light,
+      venueId,
+      worldX: wp.x,
+      worldZ: wp.z,
+      activateRadius: radius,
+      day: dayIntensity !== null ? dayIntensity : intensity * 0.85,
+      night: nightIntensity !== null ? nightIntensity : intensity * 1.22,
+      flicker: Boolean(flicker),
+      flickerPhase,
+    };
+    ctx.areaLights.push(entry);
+    return entry;
+  }
+
   function makeSignMesh(parent, w, h, tex, {
     x = 0,
     y = 0,
@@ -1404,8 +1943,8 @@ function createSharedKit(THREE) {
       emissive: 0xffffff,
       emissiveMap: tex,
       emissiveIntensity,
-      roughness: 0.34,
-      metalness: 0.06,
+      roughness: 0.30,
+      metalness: 0.08,
       side: doubleSided ? THREE.DoubleSide : THREE.FrontSide,
     }));
     const mesh = new THREE.Mesh(geo.plane, mMat);
@@ -1416,26 +1955,105 @@ function createSharedKit(THREE) {
     return mesh;
   }
 
+  // Crisp glowing illuminated EXIT plaque mounted cleanly above interior doorway lintels
+  const exitGreenTex = makeSignTexture(THREE, disposables, {
+    meshWidth: 0.72,
+    meshHeight: 0.24,
+    bg: '#081a12',
+    border: '#1ee68a',
+    bezelColor: '#1f262e',
+    glow: true,
+    paddingX: 0.14,
+    paddingY: 0.14,
+    lines: [{ text: 'EXIT', color: '#4cffad', weight: '900', letterSpacing: 6, glow: true }],
+  });
+  const exitRedTex = makeSignTexture(THREE, disposables, {
+    meshWidth: 0.72,
+    meshHeight: 0.24,
+    bg: '#1c090c',
+    border: '#ff3b44',
+    bezelColor: '#22262e',
+    glow: true,
+    paddingX: 0.14,
+    paddingY: 0.14,
+    lines: [{ text: 'EXIT', color: '#ff525a', weight: '900', letterSpacing: 6, glow: true }],
+  });
+
+  function addExitPlaque(parent, { x = 0, y = 2.98, z = 0, ry = Math.PI, red = false } = {}) {
+    const g = new THREE.Group();
+    g.position.set(x, y, z);
+    g.rotation.y = ry;
+    box(g, 0.78, 0.30, 0.08, mat.gunmetal, 0, 0, 0);
+    makeSignMesh(g, 0.72, 0.24, red ? exitRedTex : exitGreenTex, {
+      x: 0,
+      y: 0,
+      z: 0.055,
+      emissiveIntensity: 1.45,
+    });
+    parent.add(g);
+    return g;
+  }
+
+  // Sculpted 3D backlit spirits bottles lined cleanly along a bar display shelf
+  function add3DBottleRow(parent, {
+    count = 8,
+    span = 2.4,
+    x = 0,
+    y = 1.45,
+    z = 0,
+    alongZ = false,
+    seed = 77,
+  }) {
+    const rng = createRng(seed);
+    const mats = [mat.bottleAmber, mat.bottleEmerald, mat.bottleRuby, mat.bottleClear];
+    for (let i = 0; i < count; i++) {
+      const t = count > 1 ? (i / (count - 1) - 0.5) * span : 0;
+      const bx = alongZ ? x : x + t;
+      const bz = alongZ ? z + t : z;
+      const bh = 0.20 + rng() * 0.11;
+      const br = 0.036 + rng() * 0.012;
+      const bMat = mats[Math.floor(rng() * mats.length)];
+      cyl(parent, br, bh, bMat, bx, y + bh * 0.5, bz);
+      cyl(parent, br * 0.42, 0.09, bMat, bx, y + bh + 0.045, bz);
+      cyl(parent, br * 0.46, 0.025, mat.brass, bx, y + bh + 0.095, bz);
+    }
+  }
+
   function addBarstool(parent, x, z, seatMat, frameMat = mat.darkBronze) {
-    cyl(parent, 0.22, 0.04, frameMat, x, 0.06, z);
-    cyl(parent, 0.032, 0.72, frameMat, x, 0.42, z);
-    cyl(parent, 0.16, 0.025, mat.brass, x, 0.28, z); // footrest ring
-    cyl(parent, 0.21, 0.09, seatMat, x, 0.80, z);
-    box(parent, 0.38, 0.22, 0.06, seatMat, x, 0.94, z + 0.17);
+    // Weighted pedestal base + brass floor ring + tapered column + footrest + contoured seat & curved back
+    cyl(parent, 0.23, 0.03, frameMat, x, 0.055, z);
+    cyl(parent, 0.19, 0.025, mat.brass, x, 0.08, z);
+    cyl(parent, 0.034, 0.70, frameMat, x, 0.43, z);
+    const ring = new THREE.Mesh(geo.ring, mat.brass);
+    ring.scale.set(0.36, 0.36, 0.36);
+    ring.position.set(x, 0.29, z);
+    ring.rotation.x = Math.PI * 0.5;
+    parent.add(ring);
+    cyl(parent, 0.215, 0.085, seatMat, x, 0.80, z);
+    cyl(parent, 0.225, 0.022, frameMat, x, 0.75, z);
+    box(parent, 0.38, 0.22, 0.065, seatMat, x, 0.94, z + 0.175, -0.10, 0, 0);
+    box(parent, 0.04, 0.18, 0.03, frameMat, x - 0.12, 0.84, z + 0.18);
+    box(parent, 0.04, 0.18, 0.03, frameMat, x + 0.12, 0.84, z + 0.18);
   }
 
   function addLoungeChair(parent, x, z, ry, fabricMat, woodMat = mat.walnut) {
     const g = new THREE.Group();
     g.position.set(x, 0.04, z);
     g.rotation.y = ry;
-    box(g, 0.86, 0.18, 0.82, fabricMat, 0, 0.36, 0);
-    box(g, 0.86, 0.48, 0.16, fabricMat, 0, 0.66, -0.34);
-    box(g, 0.12, 0.32, 0.78, fabricMat, -0.38, 0.52, -0.02);
-    box(g, 0.12, 0.32, 0.78, fabricMat, 0.38, 0.52, -0.02);
-    // 4 short legs
+    // Wooden plinth frame + tufted cushion + angled ergonomic backrest + rounded arms + brass ferrules
+    box(g, 0.84, 0.08, 0.80, woodMat, 0, 0.25, 0);
+    box(g, 0.76, 0.15, 0.76, fabricMat, 0, 0.365, 0.02);
+    box(g, 0.76, 0.46, 0.15, fabricMat, 0, 0.65, -0.32, -0.14, 0, 0);
+    box(g, 0.11, 0.28, 0.78, fabricMat, -0.39, 0.50, -0.02);
+    box(g, 0.11, 0.28, 0.78, fabricMat, 0.39, 0.50, -0.02);
+    box(g, 0.13, 0.045, 0.80, woodMat, -0.39, 0.65, -0.02);
+    box(g, 0.13, 0.045, 0.80, woodMat, 0.39, 0.65, -0.02);
+    // Accent lumbar pillow
+    box(g, 0.42, 0.24, 0.10, mat.pillowCream, 0, 0.56, -0.20, -0.22, 0.08, 0);
     const legOff = [[-0.34, -0.32], [0.34, -0.32], [-0.34, 0.32], [0.34, 0.32]];
     for (let i = 0; i < legOff.length; i++) {
-      cyl(g, 0.03, 0.26, woodMat, legOff[i][0], 0.13, legOff[i][1]);
+      cyl(g, 0.028, 0.22, woodMat, legOff[i][0], 0.13, legOff[i][1]);
+      cyl(g, 0.029, 0.04, mat.brass, legOff[i][0], 0.02, legOff[i][1]);
     }
     parent.add(g);
     return g;
@@ -1445,11 +2063,28 @@ function createSharedKit(THREE) {
     const g = new THREE.Group();
     g.position.set(x, 0.04, z);
     g.rotation.y = ry;
-    box(g, length, 0.22, 0.88, fabricMat, 0, 0.36, 0);
-    box(g, length, 0.52, 0.18, fabricMat, 0, 0.68, -0.36);
-    box(g, 0.16, 0.36, 0.86, fabricMat, -length * 0.5 + 0.08, 0.54, 0);
-    box(g, 0.16, 0.36, 0.86, fabricMat, length * 0.5 - 0.08, 0.54, 0);
-    box(g, length - 0.14, 0.10, 0.72, woodMat, 0, 0.18, 0);
+    // Wooden plinth base + 4 tapered legs w/ brass tips
+    box(g, length - 0.10, 0.10, 0.76, woodMat, 0, 0.21, 0);
+    const lx = length * 0.5 - 0.16;
+    for (const [ox, oz] of [[-lx, -0.30], [lx, -0.30], [-lx, 0.30], [lx, 0.30]]) {
+      cyl(g, 0.032, 0.16, woodMat, ox, 0.09, oz);
+      cyl(g, 0.033, 0.035, mat.brass, ox, 0.018, oz);
+    }
+    // Split multi-cushion seat & backrest with realistic shadow seams
+    const cushions = length >= 2.0 ? 3 : 2;
+    const innerW = length - 0.34;
+    const cw = innerW / cushions;
+    for (let i = 0; i < cushions; i++) {
+      const cx = -innerW * 0.5 + cw * (i + 0.5);
+      box(g, cw - 0.03, 0.18, 0.80, fabricMat, cx, 0.36, 0.04);
+      box(g, cw - 0.03, 0.46, 0.17, fabricMat, cx, 0.67, -0.33, -0.10, 0, 0);
+    }
+    // Sculpted armrests
+    box(g, 0.16, 0.38, 0.86, fabricMat, -length * 0.5 + 0.08, 0.46, 0);
+    box(g, 0.16, 0.38, 0.86, fabricMat, length * 0.5 - 0.08, 0.46, 0);
+    // Decorative Southwest throw pillows
+    box(g, 0.36, 0.32, 0.11, mat.pillowTerracotta, -innerW * 0.36, 0.60, -0.16, -0.18, 0.25, 0.08);
+    box(g, 0.34, 0.30, 0.11, mat.pillowCream, innerW * 0.36, 0.59, -0.16, -0.18, -0.25, -0.08);
     parent.add(g);
     return g;
   }
@@ -1458,10 +2093,18 @@ function createSharedKit(THREE) {
     const g = new THREE.Group();
     g.position.set(x, 0.04, z);
     g.scale.setScalar(scale);
-    cyl(g, 0.24, 0.44, mat.terracottaPot, 0, 0.22, 0);
-    for (let i = 0; i < 6; i++) {
-      const ang = (i / 6) * Math.PI * 2;
-      box(g, 0.09, 0.52, 0.03, mat.greenPlant, Math.sin(ang) * 0.12, 0.62, Math.cos(ang) * 0.12, 0.45, ang, 0);
+    // Tiered architectural terracotta planter with rim collar & dark soil bed
+    cyl(g, 0.23, 0.42, mat.terracottaPot, 0, 0.21, 0);
+    cyl(g, 0.26, 0.06, mat.terracottaPot, 0, 0.43, 0);
+    cyl(g, 0.22, 0.02, mat.graniteDark, 0, 0.45, 0);
+    // Two-ring 12-frond botanical desert agave rosette
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2;
+      box(g, 0.085, 0.54, 0.026, mat.greenPlant, Math.sin(ang) * 0.14, 0.60, Math.cos(ang) * 0.14, 0.55, ang, 0);
+    }
+    for (let i = 0; i < 5; i++) {
+      const ang = (i / 5) * Math.PI * 2 + 0.35;
+      box(g, 0.07, 0.44, 0.024, mat.greenPlant, Math.sin(ang) * 0.06, 0.66, Math.cos(ang) * 0.06, 0.24, ang, 0);
     }
     parent.add(g);
     return g;
@@ -1471,10 +2114,13 @@ function createSharedKit(THREE) {
     const g = new THREE.Group();
     g.position.set(x, y, z);
     g.rotation.y = ry;
-    box(g, 0.16, 0.02, 0.14, mat.gunmetal, 0, 0.01, 0);
-    box(g, 0.04, 0.18, 0.04, mat.gunmetal, 0, 0.10, 0);
-    box(g, 0.48, 0.30, 0.04, mat.gunmetal, 0, 0.28, 0);
-    box(g, 0.44, 0.26, 0.01, mat.screenGlow, 0, 0.28, 0.025);
+    box(g, 0.18, 0.018, 0.15, mat.gunmetal, 0, 0.009, 0);
+    box(g, 0.04, 0.18, 0.035, mat.brushedSteel, 0, 0.10, -0.02, -0.14, 0, 0);
+    box(g, 0.50, 0.31, 0.032, mat.gunmetal, 0, 0.28, 0);
+    box(g, 0.46, 0.27, 0.008, mat.screenGlow, 0, 0.28, 0.020);
+    // Sleek keyboard & mouse pad on counter in front of screen
+    box(g, 0.34, 0.014, 0.12, mat.gunmetal, -0.02, 0.008, 0.16);
+    box(g, 0.07, 0.016, 0.10, mat.gunmetal, 0.21, 0.008, 0.16);
     parent.add(g);
     return g;
   }
@@ -1499,33 +2145,43 @@ function createSharedKit(THREE) {
     const panelW = doorWidth * 0.5;
     const slideTravel = panelW * 0.88;
 
-    // Overhead transom frame & jambs
-    box(g, doorWidth + 0.36, 0.16, 0.24, frameMat, 0, doorHeight + 0.08, 0);
-    box(g, 0.14, doorHeight, 0.24, frameMat, -panelW - 0.10, doorHeight * 0.5, 0);
-    box(g, 0.14, doorHeight, 0.24, frameMat, panelW + 0.10, doorHeight * 0.5, 0);
+    // Brushed aluminum floor threshold track strip (flush at y = 0.006)
+    box(g, doorWidth + 0.36, 0.012, 0.24, mat.brushedSteel, 0, 0.006, 0);
+
+    // Overhead transom header housing, beveled cornice & vertical jambs
+    box(g, doorWidth + 0.40, 0.20, 0.26, frameMat, 0, doorHeight + 0.10, 0);
+    box(g, doorWidth + 0.46, 0.045, 0.30, mat.brushedSteel, 0, doorHeight + 0.21, 0);
+    box(g, 0.15, doorHeight, 0.26, frameMat, -panelW - 0.105, doorHeight * 0.5, 0);
+    box(g, 0.15, doorHeight, 0.26, frameMat, panelW + 0.105, doorHeight * 0.5, 0);
 
     // Overhead motion sensor pod + live LED indicator
-    box(g, 0.42, 0.09, 0.14, mat.gunmetal, 0, doorHeight + 0.20, 0.13);
+    box(g, 0.44, 0.095, 0.15, mat.gunmetal, 0, doorHeight + 0.22, 0.14);
     const sensorLedMat = track(new THREE.MeshStandardMaterial({
       color: sensorColor,
       emissive: sensorColor,
-      emissiveIntensity: 0.7,
+      emissiveIntensity: 0.9,
       roughness: 0.2,
     }));
-    box(g, 0.18, 0.035, 0.04, sensorLedMat, 0, doorHeight + 0.20, 0.20);
+    box(g, 0.18, 0.035, 0.04, sensorLedMat, 0, doorHeight + 0.22, 0.22);
 
     const makeLeaf = (sign) => {
       const leaf = new THREE.Group();
       leaf.position.set(sign * (panelW * 0.5), 0, 0);
-      // Glass pane
-      box(leaf, panelW - 0.10, doorHeight - 0.18, 0.04, glassMat, 0, doorHeight * 0.5, 0);
-      // Aluminum perimeter stile & rails
-      box(leaf, panelW, 0.10, 0.07, frameMat, 0, 0.05, 0);
-      box(leaf, panelW, 0.09, 0.07, frameMat, 0, doorHeight - 0.045, 0);
-      box(leaf, 0.07, doorHeight, 0.07, frameMat, -panelW * 0.5 + 0.035, doorHeight * 0.5, 0);
-      box(leaf, 0.07, doorHeight, 0.07, frameMat, panelW * 0.5 - 0.035, doorHeight * 0.5, 0);
-      // Mid-height architectural safety stripe
-      box(leaf, panelW - 0.12, 0.05, 0.06, mat.brushedSteel, 0, 1.15, 0);
+      // Clearcoat physical glass pane
+      box(leaf, panelW - 0.10, doorHeight - 0.18, 0.036, glassMat, 0, doorHeight * 0.5, 0);
+      // Extruded perimeter stile & rails
+      box(leaf, panelW, 0.11, 0.072, frameMat, 0, 0.055, 0);
+      box(leaf, panelW, 0.095, 0.072, frameMat, 0, doorHeight - 0.048, 0);
+      box(leaf, 0.075, doorHeight, 0.072, frameMat, -panelW * 0.5 + 0.038, doorHeight * 0.5, 0);
+      box(leaf, 0.075, doorHeight, 0.072, frameMat, panelW * 0.5 - 0.038, doorHeight * 0.5, 0);
+      // Mid-height brushed steel architectural safety rail
+      box(leaf, panelW - 0.12, 0.055, 0.062, mat.brushedSteel, 0, 1.15, 0);
+      // Vertical architectural stainless push/pull handles on inner meeting edge
+      const handleX = -sign * (panelW * 0.5 - 0.16);
+      cyl(leaf, 0.014, 0.58, mat.chrome, handleX, 1.15, 0.065);
+      cyl(leaf, 0.014, 0.58, mat.chrome, handleX, 1.15, -0.065);
+      box(leaf, 0.025, 0.025, 0.12, mat.chrome, handleX, 1.40, 0);
+      box(leaf, 0.025, 0.025, 0.12, mat.chrome, handleX, 0.90, 0);
       g.add(leaf);
       return leaf;
     };
@@ -1549,9 +2205,11 @@ function createSharedKit(THREE) {
   }
 
   /**
-   * Builds a clean, non-Z-fighting architectural room shell (floor, ceiling, side walls,
-   * front wall with guaranteed >= 2.6m open doorway, rear wall solid or with courtyard doorway)
-   * AND emits solid wall-only colliders leaving every doorway wide open!
+   * Builds a rich, non-Z-fighting architectural room shell (PBR floor, ceiling with
+   * framed recessed troffer housings, baseboards, crown molding, wall pilasters,
+   * side walls, front wall with guaranteed >= 2.65m open doorway & threshold casing,
+   * rear/west walls solid or with wide open courtyard doorway) AND emits solid
+   * wall-only colliders leaving every doorway 100% unobstructed!
    */
   function buildRoomShell(parent, anchor, colliders, {
     venueId,
@@ -1573,6 +2231,8 @@ function createSharedKit(THREE) {
     addLeftWall = true,
     addRightWall = true,
     addCeiling = true,
+    addCrown = true,
+    addPilasters = true,
     wallThickness = 0.22,
   }) {
     const hw = width * 0.5;
@@ -1583,7 +2243,7 @@ function createSharedKit(THREE) {
     // Floor slab (top sits at y = 0.04 to eliminate Z-fighting with exterior ground y = 0)
     box(parent, width, 0.04, depth, floorMat, 0, 0.02, 0);
 
-    // Ceiling + recessed LED light bars (inset strictly inside cavity ceilingY!)
+    // Ceiling + recessed framed architectural troffer fixtures (inset strictly inside cavity!)
     if (addCeiling) {
       box(parent, width, 0.10, depth, ceilingMat, 0, height - 0.05, 0);
       const rows = depth >= 13 ? 3 : 2;
@@ -1592,13 +2252,15 @@ function createSharedKit(THREE) {
         const lz = -hd + (depth / (rows + 1)) * (r + 1);
         for (let c = 0; c < cols; c++) {
           const lx = -hw + (width / (cols + 1)) * (c + 1);
-          box(parent, 1.55, 0.05, 0.34, ledMat, lx, height - 0.13, lz);
+          // Dark metal outer troffer bezel housing + glowing recessed diffuser
+          box(parent, 1.72, 0.055, 0.46, trimMat, lx, height - 0.115, lz);
+          box(parent, 1.54, 0.032, 0.32, ledMat, lx, height - 0.145, lz);
         }
       }
     }
 
     // Interior warm/cool accent point light (1 clean light per venue keeps FPS high!)
-    const ptLight = new THREE.PointLight(lightColor, lightIntensity, Math.max(width, depth) * 1.45, 1.6);
+    const ptLight = new THREE.PointLight(lightColor, lightIntensity, Math.max(width, depth) * 1.45, 1.55);
     ptLight.position.set(0, height - 0.65, 0);
     parent.add(ptLight);
 
@@ -1610,32 +2272,61 @@ function createSharedKit(THREE) {
         const segCenter = wdw * 0.5 + sideSegD * 0.5;
         box(parent, t, height, sideSegD, wallMat, -hw + t * 0.5, height * 0.5, -segCenter);
         box(parent, t, height, sideSegD, wallMat, -hw + t * 0.5, height * 0.5, segCenter);
+        // Baseboards & crown molding strictly outside west doorway!
+        box(parent, 0.055, 0.15, sideSegD - 0.08, trimMat, -hw + t + 0.028, 0.115, -segCenter);
+        box(parent, 0.055, 0.15, sideSegD - 0.08, trimMat, -hw + t + 0.028, 0.115, segCenter);
+        if (addCrown) {
+          box(parent, 0.075, 0.12, depth - 0.2, trimMat, -hw + t + 0.038, height - 0.15, 0);
+        }
         const lintelH = Math.max(0.45, height - 2.78);
         box(parent, t, lintelH, wdw + 0.1, wallMat, -hw + t * 0.5, height - lintelH * 0.5, 0);
         addLocalCollider(colliders, anchor, -hw - 0.04, -hw + t + 0.04, -hd, -wdw * 0.5 - 0.12, venueId, `${venueId} West North Wall`);
         addLocalCollider(colliders, anchor, -hw - 0.04, -hw + t + 0.04, wdw * 0.5 + 0.12, hd, venueId, `${venueId} West South Wall`);
       } else {
         box(parent, t, height, depth, wallMat, -hw + t * 0.5, height * 0.5, 0);
-        box(parent, 0.06, 0.16, depth - 0.3, trimMat, -hw + t + 0.03, 0.12, 0);
+        box(parent, 0.06, 0.16, depth - 0.24, trimMat, -hw + t + 0.03, 0.12, 0);
+        if (addCrown) {
+          box(parent, 0.08, 0.13, depth - 0.24, trimMat, -hw + t + 0.04, height - 0.155, 0);
+        }
+        if (addPilasters && depth >= 7.5) {
+          box(parent, 0.07, height - 0.34, 0.16, trimMat, -hw + t + 0.035, height * 0.5, -hd + 0.95);
+          box(parent, 0.07, height - 0.34, 0.16, trimMat, -hw + t + 0.035, height * 0.5, hd - 0.95);
+        }
         addLocalCollider(colliders, anchor, -hw - 0.04, -hw + t + 0.04, -hd, hd, venueId, `${venueId} Left Wall`);
       }
     }
+
     if (addRightWall) {
       box(parent, t, height, depth, wallMat, hw - t * 0.5, height * 0.5, 0);
-      box(parent, 0.06, 0.16, depth - 0.3, trimMat, hw - t - 0.03, 0.12, 0);
+      box(parent, 0.06, 0.16, depth - 0.24, trimMat, hw - t - 0.03, 0.12, 0);
+      if (addCrown) {
+        box(parent, 0.08, 0.13, depth - 0.24, trimMat, hw - t - 0.04, height - 0.155, 0);
+      }
+      if (addPilasters && depth >= 7.5) {
+        box(parent, 0.07, height - 0.34, 0.16, trimMat, hw - t - 0.035, height * 0.5, -hd + 0.95);
+        box(parent, 0.07, height - 0.34, 0.16, trimMat, hw - t - 0.035, height * 0.5, hd - 0.95);
+      }
       addLocalCollider(colliders, anchor, hw - t - 0.04, hw + 0.04, -hd, hd, venueId, `${venueId} Right Wall`);
     }
 
-    // Front wall (+Z) with wide open doorway >= 2.65m!
+    // Front wall (+Z) with wide open doorway >= 2.65m + baseboards, crown & recessed door casing!
     if (addFrontWall) {
       const sideSegW = Math.max(0.4, (width - dw) * 0.5);
       const segCenter = dw * 0.5 + sideSegW * 0.5;
-      // Left & right piers
       box(parent, sideSegW, height, t, wallMat, -segCenter, height * 0.5, hd - t * 0.5);
       box(parent, sideSegW, height, t, wallMat, segCenter, height * 0.5, hd - t * 0.5);
-      // Transom lintel above doorway (y = 2.75..height)
+      // Interior baseboards flanking entry piers (stopping strictly short of doorway!)
+      if (sideSegW > 0.45) {
+        box(parent, sideSegW - 0.14, 0.15, 0.055, trimMat, -segCenter, 0.115, hd - t - 0.028);
+        box(parent, sideSegW - 0.14, 0.15, 0.055, trimMat, segCenter, 0.115, hd - t - 0.028);
+      }
+      if (addCrown) {
+        box(parent, width - 0.24, 0.12, 0.075, trimMat, 0, height - 0.15, hd - t - 0.038);
+      }
+      // Transom lintel above doorway (y = 2.75..height) + recessed doorway casing reveal
       const lintelH = Math.max(0.45, height - 2.78);
       box(parent, dw + 0.1, lintelH, t, wallMat, 0, height - lintelH * 0.5, hd - t * 0.5);
+      box(parent, dw + 0.28, 0.10, 0.07, trimMat, 0, 2.77, hd - t - 0.035);
 
       // Colliders strictly outside doorway opening (extra 0.12m clearance on jambs!)
       if (sideSegW > 0.3) {
@@ -1662,7 +2353,7 @@ function createSharedKit(THREE) {
       }
     }
 
-    // Rear wall (-Z): either solid or with open courtyard doorway
+    // Rear wall (-Z): either solid or with open courtyard doorway + baseboards & crown molding!
     if (addRearWall) {
       if (rearDoorWidth >= 2.6) {
         const rdw = Math.min(rearDoorWidth, width - 2.0);
@@ -1670,6 +2361,11 @@ function createSharedKit(THREE) {
         const segCenter = rdw * 0.5 + sideSegW * 0.5;
         box(parent, sideSegW, height, t, wallMat, -segCenter, height * 0.5, -hd + t * 0.5);
         box(parent, sideSegW, height, t, wallMat, segCenter, height * 0.5, -hd + t * 0.5);
+        box(parent, sideSegW - 0.14, 0.15, 0.055, trimMat, -segCenter, 0.115, -hd + t + 0.028);
+        box(parent, sideSegW - 0.14, 0.15, 0.055, trimMat, segCenter, 0.115, -hd + t + 0.028);
+        if (addCrown) {
+          box(parent, width - 0.24, 0.12, 0.075, trimMat, 0, height - 0.15, -hd + t + 0.038);
+        }
         const lintelH = Math.max(0.45, height - 2.78);
         box(parent, rdw + 0.1, lintelH, t, wallMat, 0, height - lintelH * 0.5, -hd + t * 0.5);
 
@@ -1695,6 +2391,10 @@ function createSharedKit(THREE) {
         );
       } else {
         box(parent, width, height, t, wallMat, 0, height * 0.5, -hd + t * 0.5);
+        box(parent, width - 0.24, 0.16, 0.06, trimMat, 0, 0.12, -hd + t + 0.03);
+        if (addCrown) {
+          box(parent, width - 0.24, 0.13, 0.08, trimMat, 0, height - 0.155, -hd + t + 0.04);
+        }
         addLocalCollider(
           colliders,
           anchor,
@@ -1712,13 +2412,17 @@ function createSharedKit(THREE) {
   }
 
   return {
+    pbr,
     geo,
     mat,
     disposables,
     track,
     box,
     cyl,
+    addAreaLight,
     makeSignMesh,
+    addExitPlaque,
+    add3DBottleRow,
     addBarstool,
     addLoungeChair,
     addSofa,
@@ -1772,12 +2476,35 @@ function buildSonestaInterior(THREE, kit, ctx) {
     ceilingMat: kit.mat.creamStucco,
     trimMat: kit.mat.walnut,
     ledMat: kit.mat.warmLed,
-    lightColor: 0xffe2ba,
-    lightIntensity: 2.1,
+    lightColor: 0xffe0b5,
+    lightIntensity: 2.0,
   });
-  ctx.lights.push({ light: ptLight, day: 1.5, night: 2.8 });
+  ctx.lights.push({ light: ptLight, day: 1.45, night: 2.65 });
 
-  // Automatic Sliding Glass Entry Doors (+Z Front Porte-Cochère)
+  // Coffered walnut architectural ceiling beams & recessed warm soffit accents
+  for (let bz = -hd + 1.85; bz <= hd - 1.6; bz += 2.3) {
+    kit.box(g, W - 0.52, 0.16, 0.20, kit.mat.walnut, 0, H - 0.18, bz);
+  }
+  for (let bx = -hw + 2.6; bx <= hw - 2.4; bx += 3.6) {
+    kit.box(g, 0.18, 0.14, D - 0.52, kit.mat.walnut, bx, H - 0.18, 0);
+  }
+
+  // Signature LTC RectAreaLight #1: Warm coffered-ceiling lobby & Commons Bar wash
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'sonesta',
+    color: 0xffdeb0,
+    intensity: 3.0,
+    dayIntensity: 2.5,
+    nightIntensity: 3.6,
+    width: 5.2,
+    height: 2.4,
+    x: 1.8,
+    y: H - 0.30,
+    z: 0.2,
+    rx: -Math.PI * 0.5,
+  });
+
+  // Automatic Sliding Glass Entry Doors (+Z Front Porte-Cochère) + Interior EXIT Plaque
   kit.addAutomaticSlidingDoors(g, anchor, ctx.slidingDoors, {
     zLocal: hd - 0.14,
     doorWidth: dw,
@@ -1787,6 +2514,7 @@ function buildSonestaInterior(THREE, kit, ctx) {
     venueId: 'sonesta',
     triggerRadius: 3.85,
   });
+  kit.addExitPlaque(g, { x: 0, y: 3.04, z: hd - 0.28, ry: Math.PI, red: false });
 
   // Automatic Sliding Glass Courtyard Doors (-X West opening straight onto venues-3d.js turquoise Pool Courtyard!)
   if (useWestCourtyard) {
@@ -1802,13 +2530,14 @@ function buildSonestaInterior(THREE, kit, ctx) {
       triggerRadius: 3.85,
     });
     const poolSignTex = makeSignTexture(THREE, kit.disposables, {
-      width: 640,
-      height: 160,
-      bg: '#1c3b42',
+      meshWidth: 2.8,
+      meshHeight: 0.68,
+      bg: '#16353c',
+      bg2: '#1f4952',
       border: '#1cc5c9',
-      borderWidth: 8,
+      bezelColor: '#2c221c',
       lines: [
-        { text: '← COURTYARD POOL · HOT TUB · FIRE PIT', y: 0.52, font: '800 28px "JetBrains Mono", monospace', color: '#7bf5f7' },
+        { text: '← COURTYARD POOL · HOT TUB · FIRE PIT', fontFamily: FONT_MONO, weight: '800', color: '#86f8fa' },
       ],
     });
     kit.makeSignMesh(g, 2.8, 0.68, poolSignTex, {
@@ -1816,7 +2545,7 @@ function buildSonestaInterior(THREE, kit, ctx) {
       y: 3.22,
       z: 0.0,
       ry: Math.PI * 0.5,
-      emissiveIntensity: 0.58,
+      emissiveIntensity: 0.62,
     });
   } else if (anchor.hasRearCourtyardDoor) {
     kit.addAutomaticSlidingDoors(g, anchor, ctx.slidingDoors, {
@@ -1837,43 +2566,48 @@ function buildSonestaInterior(THREE, kit, ctx) {
   const deskD = 0.96;
 
   kit.box(g, deskLen, 1.06, deskD, kit.mat.walnut, deskX, 0.57, deskZ);
-  kit.box(g, deskLen + 0.16, 0.08, deskD + 0.16, kit.mat.quartzWhite, deskX, 1.12, deskZ);
-  // Front fluted dark-bronze slats (+Z facing lobby entrance)
-  for (let i = -3; i <= 3; i++) {
-    kit.box(g, 0.10, 0.96, 0.05, kit.mat.darkBronze, deskX + i * (deskLen * 0.13), 0.56, deskZ + deskD * 0.5 + 0.03);
+  kit.box(g, deskLen + 0.18, 0.08, deskD + 0.18, kit.mat.quartzWhite, deskX, 1.12, deskZ);
+  // Recessed bronze toe-kick & warm LED floor accent strip
+  kit.box(g, deskLen - 0.12, 0.09, 0.06, kit.mat.darkBronze, deskX, 0.085, deskZ + deskD * 0.5 + 0.01);
+  kit.box(g, deskLen - 0.24, 0.035, 0.04, kit.mat.warmLed, deskX, 0.15, deskZ + deskD * 0.5 + 0.025);
+  // Front fluted dark-bronze architectural slats (+Z facing lobby entrance)
+  for (let i = -4; i <= 4; i++) {
+    kit.box(g, 0.08, 0.88, 0.055, kit.mat.darkBronze, deskX + i * (deskLen * 0.105), 0.62, deskZ + deskD * 0.5 + 0.032);
   }
-  // Reception monitor, brass bell & RFID keycard encoder
-  kit.addMonitorSetup(g, deskX - 0.85, 1.16, deskZ - 0.12, 0);
-  kit.cyl(g, 0.08, 0.06, kit.mat.brass, deskX + 0.35, 1.19, deskZ + 0.24);
-  kit.box(g, 0.30, 0.09, 0.24, kit.mat.gunmetal, deskX + 1.05, 1.20, deskZ + 0.18);
+  // Dual reception monitors, brass bell, brochure stand & RFID keycard encoder
+  kit.addMonitorSetup(g, deskX - 1.05, 1.16, deskZ - 0.12, 0);
+  kit.addMonitorSetup(g, deskX + 0.05, 1.16, deskZ - 0.12, 0);
+  kit.cyl(g, 0.08, 0.06, kit.mat.brass, deskX + 0.65, 1.19, deskZ + 0.26);
+  kit.box(g, 0.30, 0.09, 0.24, kit.mat.gunmetal, deskX + 1.18, 1.20, deskZ + 0.18);
   const encoderLedMat = kit.track(new THREE.MeshStandardMaterial({
     color: 0x1cc5c9,
     emissive: 0x1cc5c9,
-    emissiveIntensity: 1.4,
+    emissiveIntensity: 1.55,
     roughness: 0.2,
   }));
-  kit.box(g, 0.12, 0.03, 0.14, encoderLedMat, deskX + 1.05, 1.255, deskZ + 0.18);
+  kit.box(g, 0.12, 0.03, 0.14, encoderLedMat, deskX + 1.18, 1.255, deskZ + 0.18);
   ctx.actionHooks.sonestaKeycardMat = encoderLedMat;
 
-  // Backlit Sonesta Select feature sign behind reception desk on Rear -Z Wall (>= 0.05m proud!)
+  // Backlit Sonesta Select feature wall backing + zero-clip sign on Rear -Z Wall (>= 0.05m proud!)
+  kit.box(g, 4.35, 1.48, 0.08, kit.mat.walnut, deskX, 2.45, -hd + 0.25);
   const sonestaSignTex = makeSignTexture(THREE, kit.disposables, {
-    width: 1024,
-    height: 320,
+    meshWidth: 4.1,
+    meshHeight: 1.28,
     bg: '#34231b',
     bg2: '#4d3326',
     border: '#1cc5c9',
-    borderWidth: 10,
+    bezelColor: '#3a271c',
     lines: [
-      { text: 'SONESTA SELECT', y: 0.36, font: '800 70px "Space Grotesk", sans-serif', color: '#faf4ea' },
-      { text: 'PHOENIX CAMELBACK · BILTMORE', y: 0.64, font: '700 32px "JetBrains Mono", monospace', color: '#4ee6e9' },
-      { text: '$509–$552 (5 NIGHTS) · FREE OPEN F-150 LOT', y: 0.84, font: '700 24px "JetBrains Mono", monospace', color: '#f5cb86' },
+      { text: 'SONESTA SELECT', fontFamily: FONT_SANS, weight: '900', color: '#faf4ea' },
+      { text: 'PHOENIX CAMELBACK · BILTMORE', fontFamily: FONT_MONO, weight: '800', color: '#58f0f3' },
+      { text: '$509–$552 (5 NIGHTS) · FREE OPEN F-150 LOT', fontFamily: FONT_MONO, weight: '700', color: '#f5cb86' },
     ],
   });
   kit.makeSignMesh(g, 4.1, 1.28, sonestaSignTex, {
     x: deskX,
     y: 2.45,
-    z: -hd + 0.31,
-    emissiveIntensity: 0.55,
+    z: -hd + 0.34,
+    emissiveIntensity: 0.58,
   });
 
   // --- ZONE B: The Commons Lounge Bar (East Wing +X) ---
@@ -1882,86 +2616,125 @@ function buildSonestaInterior(THREE, kit, ctx) {
   const barL = Math.min(4.2, D * 0.44);
 
   kit.box(g, 0.88, 1.08, barL, kit.mat.walnut, barX, 0.58, barZ);
-  kit.box(g, 1.06, 0.08, barL + 0.14, kit.mat.quartzWhite, barX - 0.06, 1.15, barZ);
-  // Brass draft beer tower on bar
-  kit.cyl(g, 0.055, 0.42, kit.mat.brass, barX + 0.12, 1.38, barZ - 0.55);
-  kit.box(g, 0.22, 0.08, 0.28, kit.mat.brass, barX + 0.06, 1.56, barZ - 0.55);
-  // Backlit bottle display cabinet flush against east wall
-  kit.box(g, 0.34, 2.30, barL - 0.3, kit.mat.walnut, hw - 0.42, 1.92, barZ);
-  kit.box(g, 0.04, 2.04, barL - 0.55, kit.mat.backlitBarWarm, hw - 0.61, 1.94, barZ);
-  // 4 swivel leather barstools facing bar
+  kit.box(g, 1.08, 0.08, barL + 0.16, kit.mat.quartzWhite, barX - 0.06, 1.15, barZ);
+  // Brass footrail along front of Commons Bar
+  kit.cyl(g, 0.022, barL - 0.3, kit.mat.brass, barX - 0.52, 0.21, barZ, Math.PI * 0.5, 0, 0);
+  // Detailed 3-tap brass draft beer tower + stainless drip tray
+  kit.box(g, 0.22, 0.025, 0.46, kit.mat.brushedSteel, barX - 0.10, 1.20, barZ - 0.55);
+  kit.cyl(g, 0.052, 0.42, kit.mat.brass, barX + 0.10, 1.39, barZ - 0.55);
+  kit.box(g, 0.14, 0.08, 0.36, kit.mat.brass, barX + 0.04, 1.58, barZ - 0.55);
+  for (let t = -1; t <= 1; t++) {
+    kit.cyl(g, 0.018, 0.16, kit.mat.darkBronze, barX - 0.05, 1.66, barZ - 0.55 + t * 0.11, 0, 0, 0.24);
+  }
+  // Backlit bottle display cabinet + sculpted 3D glass bottles along shelves flush against east wall
+  kit.box(g, 0.34, 2.34, barL - 0.26, kit.mat.walnut, hw - 0.42, 1.92, barZ);
+  kit.box(g, 0.04, 2.04, barL - 0.52, kit.mat.backlitBarWarm, hw - 0.61, 1.94, barZ);
+  kit.box(g, 0.20, 0.04, barL - 0.50, kit.mat.walnut, hw - 0.68, 1.48, barZ);
+  kit.box(g, 0.20, 0.04, barL - 0.50, kit.mat.walnut, hw - 0.68, 2.08, barZ);
+  kit.add3DBottleRow(g, { count: 9, span: barL - 0.85, x: hw - 0.69, y: 1.50, z: barZ, alongZ: true, seed: 101 });
+  kit.add3DBottleRow(g, { count: 8, span: barL - 0.90, x: hw - 0.69, y: 2.10, z: barZ, alongZ: true, seed: 109 });
+  // 4 upgraded swivel leather barstools facing bar
   for (let i = 0; i < 4; i++) {
     const sz = barZ - barL * 0.36 + i * (barL * 0.24);
     kit.addBarstool(g, barX - 0.88, sz, kit.mat.leatherCamel, kit.mat.darkBronze);
   }
-  // 3 warm frosted globe pendant lamps hanging above Commons Bar
+  // 3 warm frosted globe pendant lamps with brass collars hanging above Commons Bar
   for (let i = -1; i <= 1; i++) {
     const pz = barZ + i * 1.15;
-    kit.cyl(g, 0.015, H - 2.65, kit.mat.darkBronze, barX - 0.15, (H + 2.65) * 0.5, pz);
+    kit.cyl(g, 0.014, H - 2.72, kit.mat.darkBronze, barX - 0.15, (H + 2.72) * 0.5, pz);
+    kit.cyl(g, 0.065, 0.09, kit.mat.brass, barX - 0.15, 2.76, pz);
     const globe = new THREE.Mesh(kit.geo.sphere, kit.mat.warmLed);
     globe.scale.setScalar(0.26);
-    globe.position.set(barX - 0.15, 2.62, pz);
+    globe.position.set(barX - 0.15, 2.60, pz);
     g.add(globe);
   }
-  // Commons Bar header sign
+  // Commons Bar zero-clip header sign
   const commonsTex = makeSignTexture(THREE, kit.disposables, {
-    width: 768,
-    height: 192,
+    meshWidth: 3.1,
+    meshHeight: 0.76,
     bg: '#2b1b12',
+    bg2: '#3f271a',
     border: '#d4a44a',
-    borderWidth: 8,
+    bezelColor: '#2c1e15',
     lines: [
-      { text: 'THE COMMONS · BAR & BISTRO', y: 0.42, font: '800 44px "Space Grotesk", sans-serif', color: '#f9e7c8' },
-      { text: 'SOUTHWEST COCKTAILS · CRAFT BEER · COFFEE', y: 0.76, font: '700 22px "JetBrains Mono", monospace', color: '#e5a957' },
+      { text: 'THE COMMONS · BAR & BISTRO', fontFamily: FONT_SANS, weight: '800', color: '#f9e7c8' },
+      { text: 'SOUTHWEST COCKTAILS · CRAFT BEER · COFFEE', fontFamily: FONT_MONO, weight: '700', color: '#e5a957' },
     ],
   });
   kit.makeSignMesh(g, 3.1, 0.76, commonsTex, {
     x: hw - 0.30,
-    y: 3.42,
+    y: 3.44,
     z: barZ,
     ry: -Math.PI * 0.5,
-    emissiveIntensity: 0.5,
+    emissiveIntensity: 0.54,
   });
 
-  // --- ZONE C: Desert-Modern Lobby Lounge Seating & Glowing Fireplace (Rear-Left -Z, Clear of West Doors!) ---
+  // --- ZONE C: Desert-Modern Lobby Lounge Seating & Flickering Stone Fireplace (Rear-Left -Z, Clear of West Doors!) ---
   const fpX = -hw + 2.95;
   const fpZ = -hd + 0.60;
-  kit.box(g, 2.05, H - 0.16, 0.68, kit.mat.sandstoneWall, fpX, H * 0.5, fpZ);
-  kit.box(g, 2.24, 0.12, 0.82, kit.mat.walnut, fpX, 1.56, fpZ + 0.04);
-  kit.box(g, 1.42, 0.70, 0.14, kit.mat.obsidianWall, fpX, 0.88, fpZ + 0.32);
+  // Striated Grand Canyon sandstone chimney breast + raised hearth bench + walnut mantel
+  kit.box(g, 2.10, H - 0.16, 0.68, kit.mat.sandstoneWall, fpX, H * 0.5, fpZ);
+  kit.box(g, 2.42, 0.28, 1.06, kit.mat.splitFaceBlock, fpX, 0.18, fpZ + 0.16);
+  kit.box(g, 2.48, 0.06, 1.12, kit.mat.quartzWhite, fpX, 0.34, fpZ + 0.16);
+  kit.box(g, 2.30, 0.14, 0.86, kit.mat.walnut, fpX, 1.58, fpZ + 0.05);
+  // Decorative desert ceramic vases perched on walnut mantel
+  kit.cyl(g, 0.09, 0.28, kit.mat.terracottaPot, fpX - 0.86, 1.79, fpZ + 0.24);
+  kit.cyl(g, 0.07, 0.20, kit.mat.pillowCream, fpX + 0.86, 1.75, fpZ + 0.24);
+  // Dark basalt recessed firebox + bronze hearth surround trim + charred logs
+  kit.box(g, 1.54, 0.82, 0.08, kit.mat.darkBronze, fpX, 0.94, fpZ + 0.33);
+  kit.box(g, 1.38, 0.68, 0.14, kit.mat.obsidianWall, fpX, 0.92, fpZ + 0.34);
+  kit.cyl(g, 0.06, 0.86, kit.mat.darkPubWood, fpX, 0.66, fpZ + 0.40, 0, 0.14, Math.PI * 0.5);
+  kit.cyl(g, 0.055, 0.72, kit.mat.darkPubWood, fpX - 0.08, 0.72, fpZ + 0.41, 0.12, -0.18, Math.PI * 0.46);
   const flameMat = kit.track(new THREE.MeshStandardMaterial({
-    color: 0xff9f38,
-    emissive: 0xff5a14,
-    emissiveIntensity: 2.3,
-    roughness: 0.2,
+    color: 0xffa63d,
+    emissive: 0xff5a12,
+    emissiveIntensity: 2.55,
+    roughness: 0.18,
   }));
-  const flameMesh = kit.box(g, 1.15, 0.32, 0.12, flameMat, fpX, 0.76, fpZ + 0.40);
-  ctx.animatedFlames.push({ mesh: flameMesh, mat: flameMat, baseY: 0.76, phase: 0.4 });
+  const flameMesh = kit.box(g, 1.12, 0.32, 0.12, flameMat, fpX, 0.80, fpZ + 0.41);
+  ctx.animatedFlames.push({ mesh: flameMesh, mat: flameMat, baseY: 0.80, phase: 0.4 });
+  const flameSub = kit.box(g, 0.56, 0.26, 0.10, kit.mat.edisonBulb, fpX + 0.18, 0.84, fpZ + 0.42);
+  ctx.animatedFlames.push({ mesh: flameSub, mat: flameMat, baseY: 0.84, phase: 1.9 });
 
-  // Framed Camelback Mountain desert sunset artwork above fireplace mantel (0.05m proud!)
-  const camelbackArtTex = makeSignTexture(THREE, kit.disposables, {
-    width: 768,
-    height: 384,
-    bg: '#3f201e',
-    bg2: '#d97a42',
-    border: '#d4a44a',
-    borderWidth: 14,
-    lines: [
-      { text: 'CAMELBACK MOUNTAIN · BILTMORE', y: 0.32, font: '800 34px "Space Grotesk", sans-serif', color: '#ffecd0' },
-      { text: 'SONORAN DESERT GOLDEN HOUR', y: 0.68, font: '700 22px "JetBrains Mono", monospace', color: '#ffd088' },
-    ],
+  // Warm flickering stone fireplace PointLight + LTC RectAreaLight hearth wash!
+  const hearthPt = new THREE.PointLight(0xff7c26, 2.2, 7.8, 1.7);
+  hearthPt.position.set(fpX, 0.96, fpZ + 0.78);
+  g.add(hearthPt);
+  ctx.hearthLights.push({ light: hearthPt, base: 2.1, phase: 0.3 });
+
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'sonesta',
+    color: 0xff842e,
+    intensity: 5.2,
+    dayIntensity: 4.0,
+    nightIntensity: 6.4,
+    width: 1.45,
+    height: 0.72,
+    x: fpX,
+    y: 0.94,
+    z: fpZ + 0.50,
+    rx: 0,
+    ry: Math.PI, // shine toward +Z across the travertine lobby & camel leather lounge!
+    flicker: true,
+    flickerPhase: 0.7,
   });
+
+  // Real Painted Camelback Mountain Desert Sunset Artwork in 3D Brass Shadowbox Frame above mantel!
+  kit.box(g, 1.74, 0.94, 0.08, kit.mat.brass, fpX, 2.38, fpZ + 0.35);
+  const camelbackArtTex = makeCamelbackSunsetArtTexture(THREE, kit.disposables);
   kit.makeSignMesh(g, 1.62, 0.82, camelbackArtTex, {
     x: fpX,
-    y: 2.36,
-    z: fpZ + 0.39,
-    emissiveIntensity: 0.38,
+    y: 2.38,
+    z: fpZ + 0.41,
+    emissiveIntensity: 0.32,
   });
 
-  // Woven desert rug + coffee table + camel-leather sofa & armchair tucked neatly clear of both doorways!
-  kit.box(g, 3.2, 0.02, 2.3, kit.mat.desertRug, -1.65, 0.08, 1.95);
-  kit.box(g, 1.25, 0.08, 0.72, kit.mat.quartzWhite, -1.65, 0.44, 1.95);
+  // Woven desert rug + marble coffee table (with books & votive candle) + upholstered camel-leather sofa & chair!
+  kit.box(g, 3.2, 0.02, 2.3, kit.mat.desertRug, -1.65, 0.06, 1.95);
+  kit.box(g, 1.28, 0.07, 0.74, kit.mat.quartzWhite, -1.65, 0.44, 1.95);
   kit.box(g, 1.06, 0.34, 0.54, kit.mat.walnut, -1.65, 0.24, 1.95);
+  kit.box(g, 0.32, 0.035, 0.24, kit.mat.pillowTerracotta, -1.90, 0.495, 1.92, 0, 0.18, 0);
+  kit.cyl(g, 0.045, 0.11, kit.mat.edisonBulb, -1.42, 0.53, 1.98);
   kit.addSofa(g, -1.65, 3.05, Math.PI, kit.mat.leatherCamel, 2.0, kit.mat.walnut);
   kit.addLoungeChair(g, -3.55, 2.35, Math.PI * 0.65, kit.mat.leatherCamel, kit.mat.walnut);
 
@@ -1985,12 +2758,9 @@ function buildSonestaInterior(THREE, kit, ctx) {
   ).visible = false;
 
   // --- ZONE D: Walkable Courtyard Pool Threshold & Interactable ---
-  // When courtyardDoorWest is true, venues-3d.js builds the sunlit travertine poolDeck + turquoise pool & hot tub
-  // directly outside the -X sliding glass doors (4.5m open poolside apron, unobstructed sightline!).
   let poolInteractLX = -hw - 3.2;
   let poolInteractLZ = 0.5;
   if (useWestCourtyard) {
-    // Invisible raycast target centered on the open travertine poolside apron directly outside the West glass doors
     const poolBeacon = kit.box(g, 2.2, 0.9, 2.4, kit.mat.travertineFloor, poolInteractLX, 0.5, poolInteractLZ);
     poolBeacon.visible = false;
     tagInteractive(ctx, poolBeacon, 'sonesta_pool_courtyard', 'sonesta_pool_courtyard', '🏊 Sonesta Pool Courtyard');
@@ -2098,11 +2868,44 @@ function buildHIEInterior(THREE, kit, ctx) {
     trimMat: kit.mat.formulaBlue,
     ledMat: kit.mat.coolLed,
     lightColor: 0xeaf4ff,
-    lightIntensity: 2.2,
+    lightIntensity: 2.1,
   });
-  ctx.lights.push({ light: ptLight, day: 1.7, night: 2.9 });
+  ctx.lights.push({ light: ptLight, day: 1.65, night: 2.8 });
 
-  // Automatic Glass Entry Doors
+  // Modern Formula Blue & light-oak suspended acoustic ceiling baffles
+  for (let i = -2; i <= 2; i++) {
+    kit.box(g, 0.10, 0.22, D - 1.6, i % 2 === 0 ? kit.mat.lightOak : kit.mat.formulaBlue, i * 2.8, H - 0.22, 0);
+  }
+
+  // Signature LTC RectAreaLights: crisp lobby wash + warm Express Start breakfast bar wash
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'hie',
+    color: 0xeaf5ff,
+    intensity: 3.1,
+    dayIntensity: 2.6,
+    nightIntensity: 3.7,
+    width: 5.4,
+    height: 2.2,
+    x: -3.2,
+    y: H - 0.34,
+    z: 0.4,
+    rx: -Math.PI * 0.5,
+  });
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'hie',
+    color: 0xffe4b8,
+    intensity: 3.4,
+    dayIntensity: 2.9,
+    nightIntensity: 3.9,
+    width: 6.4,
+    height: 1.2,
+    x: 1.65,
+    y: H - 0.45,
+    z: -hd + 1.45,
+    rx: -Math.PI * 0.5,
+  });
+
+  // Automatic Glass Entry Doors + Interior EXIT Plaque
   kit.addAutomaticSlidingDoors(g, anchor, ctx.slidingDoors, {
     zLocal: hd - 0.14,
     doorWidth: dw,
@@ -2112,41 +2915,42 @@ function buildHIEInterior(THREE, kit, ctx) {
     venueId: 'hie',
     triggerRadius: 3.85,
   });
+  kit.addExitPlaque(g, { x: 0, y: 3.04, z: hd - 0.28, ry: Math.PI, red: false });
 
   // --- ZONE A: Curved Cobalt-Blue IHG Front Desk (Left Wing -X) ---
   const deskX = -hw + 2.35;
   const deskZ = -0.4;
-  // Curved Formula Blue desk pod (cylinder centerpiece + twin side wings)
   kit.cyl(g, 0.95, 1.04, kit.mat.formulaBlue, deskX, 0.56, deskZ);
-  kit.cyl(g, 1.02, 0.08, kit.mat.quartzWhite, deskX, 1.10, deskZ);
+  kit.cyl(g, 1.04, 0.08, kit.mat.quartzWhite, deskX, 1.10, deskZ);
   kit.box(g, 0.85, 1.04, 3.4, kit.mat.formulaBlue, deskX - 0.35, 0.56, deskZ);
-  kit.box(g, 0.96, 0.08, 3.55, kit.mat.quartzWhite, deskX - 0.35, 1.10, deskZ);
-  // Glowing blue LED toe-kick strip
+  kit.box(g, 0.98, 0.08, 3.58, kit.mat.quartzWhite, deskX - 0.35, 1.10, deskZ);
+  // Brushed steel horizontal reveal & glowing blue LED toe-kick strip
+  kit.box(g, 0.05, 0.05, 3.48, kit.mat.brushedSteel, deskX + 0.10, 0.62, deskZ);
   kit.box(g, 0.08, 0.09, 3.45, kit.mat.formulaBlueBright, deskX + 0.14, 0.11, deskZ);
   kit.addMonitorSetup(g, deskX - 0.18, 1.14, deskZ - 0.65, Math.PI * 0.5);
   kit.addMonitorSetup(g, deskX - 0.18, 1.14, deskZ + 0.65, Math.PI * 0.5);
 
-  // Formula Blue vertical accent wall behind desk
+  // Formula Blue vertical accent wall behind desk + zero-clip sign
   kit.box(g, 0.08, H - 0.25, 4.8, kit.mat.formulaBlue, -hw + 0.30, H * 0.5, deskZ);
   const hieDeskTex = makeSignTexture(THREE, kit.disposables, {
-    width: 1024,
-    height: 320,
+    meshWidth: 4.1,
+    meshHeight: 1.28,
     bg: '#004687',
     bg2: '#0068c2',
     border: '#59b5ff',
-    borderWidth: 10,
+    bezelColor: '#1a2f4d',
     lines: [
-      { text: 'HOLIDAY INN EXPRESS', y: 0.34, font: '800 66px "Space Grotesk", sans-serif', color: '#ffffff' },
-      { text: 'PHOENIX AIRPORT NORTH · 800 N 44TH ST', y: 0.63, font: '700 28px "JetBrains Mono", monospace', color: '#9ed5ff' },
-      { text: '$669 (5 NIGHTS) · FREE HOT BREAKFAST & FREE LOT', y: 0.84, font: '700 24px "JetBrains Mono", monospace', color: '#ffdf78' },
+      { text: 'HOLIDAY INN EXPRESS', fontFamily: FONT_SANS, weight: '900', color: '#ffffff' },
+      { text: 'PHOENIX AIRPORT NORTH · 800 N 44TH ST', fontFamily: FONT_MONO, weight: '700', color: '#a8dcff' },
+      { text: '$669 (5 NIGHTS) · FREE HOT BREAKFAST & FREE LOT', fontFamily: FONT_MONO, weight: '800', color: '#ffdf78' },
     ],
   });
   kit.makeSignMesh(g, 4.1, 1.28, hieDeskTex, {
-    x: -hw + 0.38,
+    x: -hw + 0.39,
     y: 2.52,
     z: deskZ,
     ry: Math.PI * 0.5,
-    emissiveIntensity: 0.55,
+    emissiveIntensity: 0.58,
   });
 
   // --- ZONE B: Walk-In Express Start Hot Breakfast Bar (Rear & Right Wing) ---
@@ -2154,23 +2958,34 @@ function buildHIEInterior(THREE, kit, ctx) {
   const bfastW = Math.min(8.6, W * 0.58);
   const bfastX = 1.65;
 
-  // Granite buffet counter + light oak cabinet front
+  // Granite buffet counter + light oak paneled front + brushed-steel kickplate
   kit.box(g, bfastW, 0.96, 1.05, kit.mat.lightOak, bfastX, 0.52, bfastZ);
-  kit.box(g, bfastW + 0.12, 0.09, 1.18, kit.mat.graniteDark, bfastX, 1.03, bfastZ);
+  kit.box(g, bfastW + 0.14, 0.09, 1.20, kit.mat.graniteDark, bfastX, 1.03, bfastZ);
+  kit.box(g, bfastW - 0.08, 0.10, 0.04, kit.mat.brushedSteel, bfastX, 0.09, bfastZ + 0.54);
+  // Glass buffet sneeze-guard canopy on chrome support posts
+  kit.box(g, bfastW - 0.5, 0.035, 0.58, kit.mat.glassClear, bfastX, 1.78, bfastZ + 0.14, 0.16, 0, 0);
+  for (let p = -1; p <= 1; p++) {
+    kit.cyl(g, 0.018, 0.74, kit.mat.chrome, bfastX + p * (bfastW * 0.42), 1.42, bfastZ + 0.34);
+  }
 
-  // 1) Cinnamon-Roll Illuminated Glass Warmer Case (Left of counter)
+  // 1) Cinnamon-Roll Illuminated Glass Warmer Case (Left of counter) with sculpted golden rolls!
   const warmX = bfastX - bfastW * 0.34;
   kit.box(g, 1.25, 0.14, 0.74, kit.mat.brushedSteel, warmX, 1.14, bfastZ);
   kit.box(g, 1.16, 0.58, 0.66, kit.mat.glassClear, warmX, 1.50, bfastZ);
-  // Golden warm glowing cinnamon roll trays inside!
   const rollGlowMat = kit.track(new THREE.MeshStandardMaterial({
     color: 0xffc66e,
     emissive: 0xff9b2e,
-    emissiveIntensity: 1.35,
-    roughness: 0.35,
+    emissiveIntensity: 1.45,
+    roughness: 0.32,
   }));
-  kit.box(g, 0.96, 0.12, 0.48, rollGlowMat, warmX, 1.32, bfastZ);
-  kit.box(g, 0.96, 0.12, 0.48, rollGlowMat, warmX, 1.58, bfastZ);
+  kit.box(g, 0.96, 0.05, 0.48, rollGlowMat, warmX, 1.26, bfastZ);
+  kit.box(g, 0.96, 0.05, 0.48, rollGlowMat, warmX, 1.52, bfastZ);
+  for (let r = -2; r <= 2; r++) {
+    kit.cyl(g, 0.075, 0.065, kit.mat.cinnamonRoll, warmX + r * 0.17, 1.32, bfastZ);
+    kit.cyl(g, 0.062, 0.016, kit.mat.icingWhite, warmX + r * 0.17, 1.36, bfastZ);
+    kit.cyl(g, 0.075, 0.065, kit.mat.cinnamonRoll, warmX + r * 0.17, 1.58, bfastZ);
+    kit.cyl(g, 0.062, 0.016, kit.mat.icingWhite, warmX + r * 0.17, 1.62, bfastZ);
+  }
   ctx.actionHooks.hieWarmerMat = rollGlowMat;
 
   // 2) Signature 1-Touch Automatic Pancake Machine (Center of counter!)
@@ -2180,78 +2995,80 @@ function buildHIEInterior(THREE, kit, ctx) {
   const panBtnMat = kit.track(new THREE.MeshStandardMaterial({
     color: 0x1ee68a,
     emissive: 0x1ee68a,
-    emissiveIntensity: 1.5,
+    emissiveIntensity: 1.65,
     roughness: 0.2,
   }));
   kit.cyl(g, 0.07, 0.04, panBtnMat, panX + 0.24, 1.48, bfastZ + 0.36, Math.PI * 0.5, 0, 0);
   ctx.actionHooks.hiePancakeMat = panBtnMat;
-  // Stack of white plates beside pancake machine
   kit.cyl(g, 0.16, 0.22, kit.mat.quartzWhite, panX + 0.72, 1.18, bfastZ + 0.10);
 
-  // 3) Twin Brushed Stainless Coffee Urns (Right of counter)
+  // 3) Twin Brushed Stainless Coffee Urns (Right of counter) + drip grates
   const urnX = bfastX + bfastW * 0.33;
   kit.cyl(g, 0.20, 0.62, kit.mat.chrome, urnX - 0.32, 1.38, bfastZ - 0.05);
   kit.cyl(g, 0.20, 0.62, kit.mat.chrome, urnX + 0.32, 1.38, bfastZ - 0.05);
+  kit.cyl(g, 0.21, 0.04, kit.mat.gunmetal, urnX - 0.32, 1.70, bfastZ - 0.05);
+  kit.cyl(g, 0.21, 0.04, kit.mat.gunmetal, urnX + 0.32, 1.70, bfastZ - 0.05);
   kit.box(g, 0.06, 0.12, 0.14, kit.mat.gunmetal, urnX - 0.32, 1.24, bfastZ + 0.18);
   kit.box(g, 0.06, 0.12, 0.14, kit.mat.gunmetal, urnX + 0.32, 1.24, bfastZ + 0.18);
 
-  // Express Start Header Sign above breakfast bar (0.06m clear of rear wall!)
+  // Express Start Zero-Clip Header Sign above breakfast bar (0.06m clear of rear wall!)
   const bfastSignTex = makeSignTexture(THREE, kit.disposables, {
-    width: 1024,
-    height: 256,
+    meshWidth: 5.4,
+    meshHeight: 1.26,
     bg: '#005daa',
     bg2: '#127ce0',
     border: '#ffd35c',
-    borderWidth: 8,
+    bezelColor: '#1a2f4d',
     lines: [
-      { text: 'EXPRESS START · FREE HOT BREAKFAST BAR', y: 0.38, font: '800 44px "Space Grotesk", sans-serif', color: '#ffffff' },
-      { text: 'HOT CINNAMON ROLLS · 1-TOUCH PANCAKES · FRESH COFFEE', y: 0.74, font: '700 24px "JetBrains Mono", monospace', color: '#ffe58f' },
+      { text: 'EXPRESS START · FREE HOT BREAKFAST BAR', fontFamily: FONT_SANS, weight: '900', color: '#ffffff' },
+      { text: 'HOT CINNAMON ROLLS · 1-TOUCH PANCAKES · FRESH COFFEE', fontFamily: FONT_MONO, weight: '700', color: '#ffe58f' },
     ],
   });
   kit.makeSignMesh(g, 5.4, 1.26, bfastSignTex, {
     x: bfastX,
     y: 2.75,
     z: -hd + 0.32,
-    emissiveIntensity: 0.56,
+    emissiveIntensity: 0.58,
   });
 
   // Sleek Dining Tables & Formula Blue Booths (Right Wing)
   for (let i = 0; i < 2; i++) {
     const tz = -0.5 + i * 2.55;
     const tx = hw - 2.25;
-    // Light-oak dining table
     kit.box(g, 1.45, 0.07, 0.92, kit.mat.lightOak, tx, 0.78, tz);
     kit.cyl(g, 0.07, 0.72, kit.mat.brushedSteel, tx, 0.40, tz);
     kit.box(g, 0.65, 0.04, 0.65, kit.mat.brushedSteel, tx, 0.06, tz);
-    // Blue upholstered booth benches flanking table
+    // Tabletop syrup & napkin caddy
+    kit.box(g, 0.16, 0.12, 0.10, kit.mat.brushedSteel, tx + 0.48, 0.87, tz);
     kit.box(g, 1.42, 0.46, 0.52, kit.mat.formulaBlue, tx, 0.27, tz - 0.82);
-    kit.box(g, 1.42, 0.52, 0.14, kit.mat.formulaBlue, tx, 0.74, tz - 1.02);
+    kit.box(g, 1.42, 0.54, 0.14, kit.mat.formulaBlue, tx, 0.74, tz - 1.02);
     kit.box(g, 1.42, 0.46, 0.52, kit.mat.formulaBlue, tx, 0.27, tz + 0.82);
-    kit.box(g, 1.42, 0.52, 0.14, kit.mat.formulaBlue, tx, 0.74, tz + 1.02);
+    kit.box(g, 1.42, 0.54, 0.14, kit.mat.formulaBlue, tx, 0.74, tz + 1.02);
   }
 
-  // Formula Blue Acoustic Slat Accent Wall on Right Wall + Weather TV + Lounge Chairs + Cereal Dispensers
+  // Formula Blue Acoustic Slat Accent Wall on Right Wall + Cereal Dispensers + Weather TV
   for (let s = 0; s < 6; s++) {
     kit.box(g, 0.07, 2.8, 0.18, kit.mat.formulaBlue, hw - 0.30, 1.85, -2.0 + s * 0.95);
   }
-  // Dual clear cereal hoppers on Express Start counter
   kit.cyl(g, 0.14, 0.48, kit.mat.glassClear, warmX + 1.15, 1.34, bfastZ - 0.12);
+  kit.cyl(g, 0.11, 0.30, kit.mat.cinnamonRoll, warmX + 1.15, 1.26, bfastZ - 0.12);
   kit.cyl(g, 0.14, 0.48, kit.mat.glassClear, warmX + 1.52, 1.34, bfastZ - 0.12);
+  kit.cyl(g, 0.11, 0.26, kit.mat.pillowCream, warmX + 1.52, 1.24, bfastZ - 0.12);
   kit.cyl(g, 0.15, 0.06, kit.mat.chrome, warmX + 1.15, 1.60, bfastZ - 0.12);
   kit.cyl(g, 0.15, 0.06, kit.mat.chrome, warmX + 1.52, 1.60, bfastZ - 0.12);
 
-  // Wall-mounted Phoenix Weather & Breakfast Hours TV on right accent wall
+  // Wall-mounted Zero-Clip Phoenix Weather & Breakfast Hours TV on right accent wall
   const hieTvTex = makeSignTexture(THREE, kit.disposables, {
-    width: 640,
-    height: 360,
+    meshWidth: 1.88,
+    meshHeight: 1.06,
     bg: '#0c1f3a',
     bg2: '#143c6e',
     border: '#3fa9ff',
-    borderWidth: 8,
+    bezelColor: '#14171f',
     lines: [
-      { text: 'PHOENIX, AZ · 72°F SUNNY', y: 0.30, font: '800 38px "Space Grotesk", sans-serif', color: '#ffe57a' },
-      { text: 'FREE HOT BREAKFAST · 6:00–9:30 AM', y: 0.58, font: '700 24px "JetBrains Mono", monospace', color: '#ffffff' },
-      { text: 'SKYTRAIN 44TH ST · 0.7 MI · FREE LOT', y: 0.82, font: '700 20px "JetBrains Mono", monospace', color: '#8ad4ff' },
+      { text: 'PHOENIX, AZ · 72°F SUNNY', fontFamily: FONT_SANS, weight: '800', color: '#ffe57a' },
+      { text: 'FREE HOT BREAKFAST · 6:00–9:30 AM', fontFamily: FONT_MONO, weight: '700', color: '#ffffff' },
+      { text: 'SKYTRAIN 44TH ST · 0.7 MI · FREE LOT', fontFamily: FONT_MONO, weight: '700', color: '#8ad4ff' },
     ],
   });
   kit.box(g, 0.10, 1.18, 2.02, kit.mat.obsidianWall, hw - 0.36, 2.15, 0.8);
@@ -2260,13 +3077,13 @@ function buildHIEInterior(THREE, kit, ctx) {
     y: 2.15,
     z: 0.8,
     ry: -Math.PI * 0.5,
-    emissiveIntensity: 0.62,
+    emissiveIntensity: 0.65,
   });
 
   kit.addLoungeChair(g, -1.65, 2.55, Math.PI * 0.78, kit.mat.formulaBlue, kit.mat.lightOak);
   kit.addLoungeChair(g, 1.65, 2.55, -Math.PI * 0.78, kit.mat.leatherCharcoal, kit.mat.lightOak);
-  // Light-oak center communal charging table
   kit.box(g, 1.5, 0.07, 0.78, kit.mat.lightOak, 0, 0.48, 2.45);
+  kit.box(g, 0.42, 0.02, 0.14, kit.mat.brushedSteel, 0, 0.525, 2.45);
   kit.box(g, 1.25, 0.38, 0.56, kit.mat.brushedSteel, 0, 0.24, 2.45);
 
   tagInteractive(
@@ -2356,9 +3173,48 @@ function buildPCCInterior(THREE, kit, ctx) {
     trimMat: kit.mat.copper,
     ledMat: kit.mat.warmLed,
     lightColor: 0xfff0d4,
-    lightIntensity: 2.5,
+    lightIntensity: 2.3,
   });
-  ctx.lights.push({ light: ptLight, day: 1.9, night: 3.1 });
+  ctx.lights.push({ light: ptLight, day: 1.8, night: 2.95 });
+
+  // Architectural Overhead Skylight Truss Grid framing glowing sunlit skylight wells
+  const skyPanelW = W * 0.62;
+  const skyPanelD = D * 0.44;
+  kit.box(g, skyPanelW, 0.06, skyPanelD, kit.mat.coolLed, 0, H - 0.14, 0.2);
+  for (let gx = -2; gx <= 2; gx++) {
+    kit.box(g, 0.14, 0.24, skyPanelD + 0.3, kit.mat.copper, gx * (skyPanelW * 0.24), H - 0.22, 0.2);
+  }
+  for (let gz = -1; gz <= 1; gz++) {
+    kit.box(g, skyPanelW + 0.3, 0.24, 0.14, kit.mat.copper, 0, H - 0.22, 0.2 + gz * (skyPanelD * 0.46));
+  }
+
+  // Signature LTC RectAreaLights: Grand Overhead Skylight Wash + Main Hall/Registration Wash
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'pcc',
+    color: 0xfff4e0,
+    intensity: 3.8,
+    dayIntensity: 4.2,
+    nightIntensity: 2.8,
+    width: 10.6,
+    height: 4.4,
+    x: 0,
+    y: H - 0.38,
+    z: 0.2,
+    rx: -Math.PI * 0.5,
+  });
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'pcc',
+    color: 0xdcecff,
+    intensity: 2.9,
+    dayIntensity: 2.4,
+    nightIntensity: 3.6,
+    width: 7.4,
+    height: 2.0,
+    x: 2.4,
+    y: H - 0.9,
+    z: -hd + 2.8,
+    rx: -Math.PI * 0.5,
+  });
 
   // Open Glass Atrium Automatic Sliding Doors off N 3rd St + Flanking Clear Glass Sidelights
   kit.addAutomaticSlidingDoors(g, anchor, ctx.slidingDoors, {
@@ -2370,6 +3226,7 @@ function buildPCCInterior(THREE, kit, ctx) {
     venueId: 'pcc',
     triggerRadius: 4.1,
   });
+  kit.addExitPlaque(g, { x: 0, y: 3.55, z: hd - 0.28, ry: Math.PI, red: false });
   const sideGlassW = Math.max(0.2, (shellDoorW - slidingDoorW) * 0.5 - 0.14);
   if (sideGlassW > 0.3) {
     const sgX = slidingDoorW * 0.5 + 0.14 + sideGlassW * 0.5;
@@ -2377,7 +3234,7 @@ function buildPCCInterior(THREE, kit, ctx) {
     kit.box(g, sideGlassW, 3.1, 0.06, kit.mat.glassClear, sgX, 1.59, hd - 0.14);
   }
 
-  // Grand Canyon Striated Sandstone Columns + Gleaming Arizona Copper Bands & Suspended Ceiling Kites
+  // Grand Canyon Striated Sandstone Pillars with Beveled Copper Plinths, Bands & Capitals + Acoustic Wave Kites
   const colPositions = [
     [-hw + 1.8, hd - 3.0],
     [hw - 1.8, hd - 3.0],
@@ -2386,22 +3243,25 @@ function buildPCCInterior(THREE, kit, ctx) {
   ];
   for (let i = 0; i < colPositions.length; i++) {
     const [cx, cz] = colPositions[i];
-    kit.box(g, 0.85, H - 0.15, 0.85, kit.mat.sandstoneWall, cx, H * 0.5, cz);
-    kit.box(g, 0.96, 0.34, 0.96, kit.mat.copper, cx, 2.4, cz);
-    kit.box(g, 0.96, 0.24, 0.96, kit.mat.copper, cx, H - 0.9, cz);
+    kit.box(g, 0.86, H - 0.15, 0.86, kit.mat.sandstoneWall, cx, H * 0.5, cz);
+    // Copper plinth base, architectural mid-band & flared capital
+    kit.box(g, 1.04, 0.42, 1.04, kit.mat.copper, cx, 0.25, cz);
+    kit.box(g, 0.98, 0.34, 0.98, kit.mat.copper, cx, 2.4, cz);
+    kit.box(g, 1.08, 0.28, 1.08, kit.mat.copper, cx, H - 0.65, cz);
   }
-  // Copper acoustic wave kites suspended from ceiling
   for (let k = -1; k <= 1; k++) {
-    kit.box(g, W * 0.50, 0.08, 1.45, kit.mat.copper, 0, H - 0.58, k * 3.1, 0.12 * (k % 2 === 0 ? 1 : -1), 0, 0);
+    const kz = k * 3.1;
+    kit.box(g, W * 0.50, 0.08, 1.45, kit.mat.copper, 0, H - 0.62, kz, 0.12 * (k % 2 === 0 ? 1 : -1), 0, 0);
+    kit.cyl(g, 0.015, 0.56, kit.mat.brushedSteel, -W * 0.20, H - 0.34, kz);
+    kit.cyl(g, 0.015, 0.56, kit.mat.brushedSteel, W * 0.20, H - 0.34, kz);
   }
 
   // --- ZONE A: Clear-Bag Security Screening Lanes (Front-Center Concourse) ---
   const secZ = hd - 3.7;
-  // Twin walkable stainless magnetometer portals leaving >= 2.8m clear center walk!
   const magMatLed = kit.track(new THREE.MeshStandardMaterial({
     color: 0x1ee68a,
     emissive: 0x14d67c,
-    emissiveIntensity: 1.5,
+    emissiveIntensity: 1.75,
     roughness: 0.2,
   }));
   ctx.actionHooks.pccMagLedMat = magMatLed;
@@ -2410,6 +3270,8 @@ function buildPCCInterior(THREE, kit, ctx) {
     // Non-overlapping upright columns (y = 0.04..2.30) + cleanly overhanging top cap (y = 2.318..2.578) — ZERO coplanar Z-fighting!
     kit.box(g, 0.22, 2.26, 0.72, kit.mat.brushedSteel, px - 0.72, 1.17, secZ);
     kit.box(g, 0.22, 2.26, 0.72, kit.mat.brushedSteel, px + 0.72, 1.17, secZ);
+    kit.box(g, 0.04, 1.85, 0.04, magMatLed, px - 0.72, 1.18, secZ + 0.375);
+    kit.box(g, 0.04, 1.85, 0.04, magMatLed, px + 0.72, 1.18, secZ + 0.375);
     kit.box(g, 1.74, 0.26, 0.78, kit.mat.gunmetal, px, 2.448, secZ);
     kit.box(g, 1.12, 0.07, 0.06, magMatLed, px, 2.448, secZ + 0.43);
   };
@@ -2419,6 +3281,7 @@ function buildPCCInterior(THREE, kit, ctx) {
   // Flanking X-Ray screening conveyor tunnel (left of left portal)
   const xrayX = -4.65;
   kit.box(g, 1.10, 0.84, 2.8, kit.mat.gunmetal, xrayX, 0.46, secZ);
+  kit.box(g, 0.96, 0.04, 2.84, kit.mat.brushedSteel, xrayX, 0.89, secZ);
   kit.box(g, 1.18, 1.02, 1.28, kit.mat.brushedSteel, xrayX, 1.38, secZ);
   kit.box(g, 0.92, 0.88, 0.06, kit.mat.obsidianWall, xrayX, 1.34, secZ + 0.68);
   kit.addMonitorSetup(g, xrayX + 0.72, 0.92, secZ - 0.35, Math.PI * 0.25);
@@ -2432,40 +3295,42 @@ function buildPCCInterior(THREE, kit, ctx) {
   ];
   for (let i = 0; i < stanchionPts.length; i++) {
     const [sx, sz] = stanchionPts[i];
-    kit.cyl(g, 0.16, 0.04, kit.mat.chrome, sx, 0.06, sz);
-    kit.cyl(g, 0.035, 0.96, kit.mat.chrome, sx, 0.54, sz);
+    kit.cyl(g, 0.17, 0.045, kit.mat.chrome, sx, 0.062, sz);
+    kit.cyl(g, 0.036, 0.96, kit.mat.chrome, sx, 0.54, sz);
+    kit.cyl(g, 0.05, 0.06, kit.mat.gunmetal, sx, 1.01, sz);
   }
   kit.box(g, 0.04, 0.06, 1.1, kit.mat.formulaBlue, -3.75, 0.92, secZ + 1.3);
   kit.box(g, 0.04, 0.06, 1.1, kit.mat.formulaBlue, 3.75, 0.92, secZ + 1.3);
 
-  // Crisp Standing Sign: CLEAR BAGS ONLY <= 12"x6"x12" · NO BACKPACKS · NO BAG CHECK
+  // Zero-Clip Standing Sign: CLEAR BAGS ONLY <= 12"x6"x12" · NO BACKPACKS · NO BAG CHECK
   const clearBagX = 4.65;
   const clearBagZ = secZ + 0.75;
   kit.box(g, 1.56, 0.08, 0.62, kit.mat.gunmetal, clearBagX, 0.08, clearBagZ);
   kit.box(g, 1.48, 2.02, 0.14, kit.mat.gunmetal, clearBagX, 1.12, clearBagZ);
   const clearBagTex = makeSignTexture(THREE, kit.disposables, {
-    width: 768,
-    height: 1024,
+    meshWidth: 1.34,
+    meshHeight: 1.84,
     bg: '#0c1a30',
     bg2: '#15294a',
     border: '#ff424c',
-    borderWidth: 16,
+    bezelColor: '#232a36',
     topBarColor: '#d91e28',
-    topBarH: 38,
+    paddingX: 0.10,
+    paddingY: 0.10,
     lines: [
-      { text: 'SECURITY SCREENING', y: 0.14, font: '800 44px "JetBrains Mono", monospace', color: '#ffd166' },
-      { text: 'CLEAR BAGS ONLY', y: 0.30, font: '900 66px "Space Grotesk", sans-serif', color: '#ffffff' },
-      { text: '≤ 12" × 6" × 12"', y: 0.44, font: '900 72px "JetBrains Mono", monospace', color: '#58f0b8' },
-      { text: 'NO BACKPACKS', y: 0.62, font: '900 58px "Space Grotesk", sans-serif', color: '#ff646e' },
-      { text: 'NO BAG CHECK', y: 0.74, font: '900 54px "Space Grotesk", sans-serif', color: '#ff646e' },
-      { text: 'AMERICAFEST · PCC NORTH', y: 0.89, font: '700 28px "JetBrains Mono", monospace', color: '#b4d0f5' },
+      { text: 'SECURITY SCREENING', fontFamily: FONT_MONO, weight: '800', color: '#ffd166' },
+      { text: 'CLEAR BAGS ONLY', fontFamily: FONT_SANS, weight: '900', color: '#ffffff' },
+      { text: '≤ 12" × 6" × 12"', fontFamily: FONT_MONO, weight: '900', color: '#58f0b8' },
+      { text: 'NO BACKPACKS', fontFamily: FONT_SANS, weight: '900', color: '#ff646e' },
+      { text: 'NO BAG CHECK', fontFamily: FONT_SANS, weight: '900', color: '#ff646e' },
+      { text: 'AMERICAFEST · PCC NORTH', fontFamily: FONT_MONO, weight: '700', color: '#b4d0f5' },
     ],
   });
   kit.makeSignMesh(g, 1.34, 1.84, clearBagTex, {
     x: clearBagX,
     y: 1.14,
-    z: clearBagZ + 0.115, // >= 0.045m proud of frame!
-    emissiveIntensity: 0.56,
+    z: clearBagZ + 0.115,
+    emissiveIntensity: 0.58,
   });
 
   // --- ZONE B: AmericaFest 2026 Registration & Badge Pickup Counter (Right Wing +X) ---
@@ -2475,56 +3340,54 @@ function buildPCCInterior(THREE, kit, ctx) {
   kit.box(g, 1.05, 1.06, regLen, kit.mat.formulaBlue, regX, 0.57, regZ);
   kit.box(g, 1.18, 0.08, regLen + 0.14, kit.mat.quartzWhite, regX, 1.12, regZ);
   kit.box(g, 0.08, 0.14, regLen - 0.1, kit.mat.crimsonLed, regX - 0.56, 0.88, regZ);
-  // Check-in terminals + badge printer cubes
+  kit.box(g, 0.06, 0.10, regLen - 0.12, kit.mat.brushedSteel, regX - 0.54, 0.09, regZ);
   kit.addMonitorSetup(g, regX + 0.12, 1.16, regZ - 1.6, -Math.PI * 0.5);
   kit.addMonitorSetup(g, regX + 0.12, 1.16, regZ + 0.0, -Math.PI * 0.5);
   kit.addMonitorSetup(g, regX + 0.12, 1.16, regZ + 1.6, -Math.PI * 0.5);
 
-  // Glowing Red/White/Blue AmericaFest Backdrop on Right Wall
+  // Glowing Red/White/Blue Zero-Clip AmericaFest Backdrop on Right Wall
   const amfestTex = makeAmFestBackdropTexture(THREE, kit.disposables);
   kit.makeSignMesh(g, 6.2, 3.0, amfestTex, {
     x: hw - 0.32,
     y: 2.95,
     z: regZ,
     ry: -Math.PI * 0.5,
-    emissiveIntensity: 0.62,
+    emissiveIntensity: 0.65,
   });
 
   // --- ZONE C: Illuminated Main Stage Hall Entry Portals (Rear Wall -Z) ---
   const portalZ = -hd + 0.55;
-  // Grand header marquee spanning twin hall entry portals
   kit.box(g, 10.6, 1.65, 0.42, kit.mat.gunmetal, 0, 4.45, portalZ);
+  // Zero-clip aspect-matched header marquee (fixes 1.51x stretch!)
   const hallTex = makeSignTexture(THREE, kit.disposables, {
-    width: 1024,
-    height: 220,
+    meshWidth: 10.1,
+    meshHeight: 1.44,
     bg: '#0c1830',
     bg2: '#1a2d54',
     border: '#d61e2a',
-    borderWidth: 10,
+    bezelColor: '#1f2532',
     lines: [
-      { text: 'AMERICAFEST 2026 · NORTH BLDG LOWER LEVEL', y: 0.38, font: '900 38px "Space Grotesk", sans-serif', color: '#ffffff' },
-      { text: 'MAIN STAGE HALL ENTRY · DEC 17–20 · DOORS OPEN', y: 0.74, font: '700 24px "JetBrains Mono", monospace', color: '#6ff2c2' },
+      { text: 'AMERICAFEST 2026 · NORTH BLDG LOWER LEVEL', fontFamily: FONT_SANS, weight: '900', color: '#ffffff' },
+      { text: 'MAIN STAGE HALL ENTRY · DEC 17–20 · DOORS OPEN', fontFamily: FONT_MONO, weight: '800', color: '#6ff2c2' },
     ],
   });
   kit.makeSignMesh(g, 10.1, 1.44, hallTex, {
     x: 0,
     y: 4.45,
     z: portalZ + 0.26,
-    emissiveIntensity: 0.68,
+    emissiveIntensity: 0.72,
   });
 
-  // Twin illuminated copper/steel hall portal arches + skylight ceiling ribs
+  // Twin illuminated copper/steel hall portal arches
   const portalXs = [-2.75, 2.75];
   for (let i = 0; i < portalXs.length; i++) {
     const px = portalXs[i];
     kit.box(g, 0.34, 3.55, 0.55, kit.mat.copper, px - 1.65, 1.82, portalZ);
     kit.box(g, 0.34, 3.55, 0.55, kit.mat.copper, px + 1.65, 1.82, portalZ);
     kit.box(g, 3.64, 0.28, 0.58, kit.mat.copper, px, 3.55, portalZ);
-    // Warm recessed stage glow behind each portal
     const portalGlow = kit.box(g, 2.95, 3.35, 0.08, i === 0 ? kit.mat.formulaBlueBright : kit.mat.crimsonLed, px, 1.72, portalZ - 0.18);
     tagInteractive(ctx, portalGlow, 'pcc_main_hall', 'pcc_main_hall', '🎤 AmericaFest Main Stage Hall');
   }
-  // Badge lanyard organizer rack on Registration counter
   kit.box(g, 0.24, 0.42, 0.85, kit.mat.gunmetal, regX - 0.28, 1.35, regZ + 2.45);
   kit.box(g, 0.06, 0.28, 0.74, kit.mat.crimsonLed, regX - 0.42, 1.36, regZ + 2.45);
 
@@ -2543,10 +3406,12 @@ function buildPCCInterior(THREE, kit, ctx) {
     '🎟️ AmericaFest Badge Check-In'
   ).visible = false;
 
-  // Diagonal architectural escalator feature along Left Wall (-X)
+  // Diagonal architectural glass escalator feature along Left Wall (-X) with rubber handrail caps
   kit.box(g, 1.85, 0.24, 6.2, kit.mat.brushedSteel, -hw + 1.85, 1.65, -1.2, -0.36, 0, 0);
   kit.box(g, 0.12, 0.92, 6.2, kit.mat.glassClear, -hw + 0.96, 2.18, -1.2, -0.36, 0, 0);
   kit.box(g, 0.12, 0.92, 6.2, kit.mat.glassClear, -hw + 2.74, 2.18, -1.2, -0.36, 0, 0);
+  kit.box(g, 0.14, 0.07, 6.22, kit.mat.obsidianWall, -hw + 0.96, 2.66, -1.2, -0.36, 0, 0);
+  kit.box(g, 0.14, 0.07, 6.22, kit.mat.obsidianWall, -hw + 2.74, 2.66, -1.2, -0.36, 0, 0);
 
   const regInteract = (id, kind, label, prompt, action, lx, ly, lz, radius = 3.6) => {
     const wp = localToWorldXZ(anchor, lx, lz);
@@ -2618,9 +3483,6 @@ function buildCentralStationInterior(THREE, kit, ctx) {
   const hw = W * 0.5;
   const hd = D * 0.5;
 
-  // Split footprint cleanly:
-  //   Left / Center (-hw .. +2.25): Walkable & Drivable W Polk St Garage Entry Deck (~10.0m wide!)
-  //   Right Wing (+2.25 .. +hw): Adjacent Walk-In Glass Lobby of The Maeve / Central Station (~5.45m wide!)
   const splitX = Math.min(2.25, hw * 0.30);
   const deckW = splitX - (-hw);
   const deckCenterX = (-hw + splitX) * 0.5;
@@ -2628,141 +3490,172 @@ function buildCentralStationInterior(THREE, kit, ctx) {
   const lobbyCenterX = (splitX + hw) * 0.5;
 
   // --- ZONE A: Walkable & Drivable W Polk St Ramp Entry Deck ---
-  // Painted brushed concrete deck floor (y = 0.04, ZERO Z-fighting!)
+  // Normal-mapped brushed concrete deck floor (y = 0.04, ZERO Z-fighting!)
   kit.box(g, deckW, 0.04, D, kit.mat.garageDeck, deckCenterX, 0.02, 0);
-  // Concrete ceiling slab over ramp bay + cool LED strip fixtures
+  // Concrete ceiling slab + structural concrete T-beams + exposed red fire-sprinkler main pipe + caged fluorescent tubes
   kit.box(g, deckW, 0.16, D, kit.mat.concreteGray, deckCenterX, H, 0);
-  for (let lz = -hd + 2.8; lz <= hd - 2.6; lz += 4.2) {
-    kit.box(g, 3.6, 0.08, 0.28, kit.mat.coolLed, deckCenterX, H - 0.12, lz);
+  for (let bz = -hd + 1.8; bz <= hd - 1.5; bz += 3.6) {
+    kit.box(g, deckW - 0.3, 0.24, 0.34, kit.mat.concreteGray, deckCenterX, H - 0.16, bz);
   }
-  const deckLight = new THREE.PointLight(0xeef6ff, 2.2, 22, 1.5);
+  // Exposed red overhead fire-sprinkler main pipe running along garage ceiling
+  kit.cyl(g, 0.045, D - 0.8, kit.mat.sprinklerRed, deckCenterX - 2.35, H - 0.32, 0, Math.PI * 0.5, 0, 0);
+  kit.cyl(g, 0.032, D - 0.8, kit.mat.sprinklerRed, deckCenterX + 2.35, H - 0.32, 0, Math.PI * 0.5, 0, 0);
+
+  for (let lz = -hd + 2.8; lz <= hd - 2.6; lz += 4.2) {
+    kit.box(g, 3.85, 0.09, 0.36, kit.mat.gunmetal, deckCenterX, H - 0.13, lz);
+    kit.box(g, 3.65, 0.05, 0.24, kit.mat.coolLed, deckCenterX, H - 0.18, lz);
+  }
+  const deckLight = new THREE.PointLight(0xeef6ff, 2.0, 22, 1.5);
   deckLight.position.set(deckCenterX, H - 0.65, 0.8);
   g.add(deckLight);
-  ctx.lights.push({ light: deckLight, day: 1.6, night: 2.9 });
+  ctx.lights.push({ light: deckLight, day: 1.5, night: 2.75 });
+
+  // Signature LTC RectAreaLight #1: Cool Garage Fluorescent Strip reflecting off weathered concrete deck!
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'garage',
+    color: 0xdff2ff,
+    intensity: 4.4,
+    dayIntensity: 3.8,
+    nightIntensity: 5.0,
+    width: 6.4,
+    height: 1.15,
+    x: deckCenterX,
+    y: H - 0.30,
+    z: 0.4,
+    rx: -Math.PI * 0.5,
+  });
 
   // Outer Left Concrete Wall & Rear Ramp Wall (Front +Z stays 100% WIDE OPEN for F-150 & walking!)
   kit.box(g, 0.28, H, D, kit.mat.concreteGray, -hw + 0.14, H * 0.5, 0);
+  // Reflective safety curb strip along base of west wall
+  kit.box(g, 0.16, 0.16, D - 0.4, kit.mat.yellowBlackStripe, -hw + 0.34, 0.12, 0);
   addLocalCollider(ctx.colliders, anchor, -hw - 0.05, -hw + 0.32, -hd, hd, 'garage', 'Garage West Wall');
 
   kit.box(g, deckW, H, 0.28, kit.mat.concreteGray, deckCenterX, H * 0.5, -hd + 0.14);
   addLocalCollider(ctx.colliders, anchor, -hw, splitX, -hd - 0.05, -hd + 0.32, 'garage', 'Garage Rear Wall');
 
-  // Structural concrete columns with yellow/black safety bumper bases along side edges (leaving >= 8m center lane!)
+  // Precast concrete parking wheel stops cleanly set inside the two rear reserved stalls (clear of drive aisle!)
+  for (const wsX of [deckCenterX - 2.35, deckCenterX + 2.35]) {
+    kit.box(g, 1.85, 0.14, 0.22, kit.mat.concreteGray, wsX, 0.11, -hd + 1.55);
+    kit.box(g, 1.80, 0.03, 0.14, kit.mat.yellowBlackStripe, wsX, 0.185, -hd + 1.55);
+  }
+
+  // Structural concrete columns with beveled corbels & yellow/black safety bumper bases along side edges (leaving >= 8m center lane!)
   const colXs = [-hw + 0.85, splitX - 0.72];
   const colZs = [hd - 1.4, -0.5, -hd + 2.4];
   for (let ix = 0; ix < colXs.length; ix++) {
     for (let iz = 0; iz < colZs.length; iz++) {
       kit.box(g, 0.62, H - 0.15, 0.62, kit.mat.concreteGray, colXs[ix], H * 0.5, colZs[iz]);
+      kit.box(g, 0.80, 0.22, 0.80, kit.mat.concreteGray, colXs[ix], H - 0.26, colZs[iz]);
       kit.box(g, 0.68, 1.15, 0.68, kit.mat.yellowBlackStripe, colXs[ix], 0.62, colZs[iz]);
     }
   }
 
-  // Bright Overhead 8'2" CLEARANCE Hanging Steel Bar (hanging cleanly at y = 2.88m so F-150 clears easily!)
+  // Bright Overhead 8'2" CLEARANCE Hanging Steel Bar (hanging cleanly at y = 2.98m so F-150 clears easily!)
   const barZ = hd - 1.35;
   const barSpan = Math.min(8.2, deckW - 2.4);
   const barY = 2.98;
-  // Twin steel suspension chains
   kit.cyl(g, 0.025, H - barY, kit.mat.brushedSteel, deckCenterX - barSpan * 0.42, (H + barY) * 0.5, barZ);
   kit.cyl(g, 0.025, H - barY, kit.mat.brushedSteel, deckCenterX + barSpan * 0.42, (H + barY) * 0.5, barZ);
-  // Illuminated green clearance beam
-  kit.box(g, barSpan, 0.44, 0.26, kit.mat.gunmetal, deckCenterX, barY, barZ);
-  kit.box(g, barSpan + 0.08, 0.08, 0.30, kit.mat.emeraldLed, deckCenterX, barY - 0.22, barZ);
+  kit.box(g, barSpan, 0.46, 0.26, kit.mat.gunmetal, deckCenterX, barY, barZ);
+  kit.box(g, barSpan + 0.08, 0.08, 0.30, kit.mat.emeraldLed, deckCenterX, barY - 0.23, barZ);
+  // Hazard stripe end caps flanking the aspect-matched 5.4m x 0.40m clearance sign plate (ZERO stretch, ZERO clip!)
+  const clearPlateW = Math.min(5.6, barSpan - 0.6);
+  const endCapW = Math.max(0.2, (barSpan - clearPlateW) * 0.5);
+  kit.box(g, endCapW, 0.40, 0.28, kit.mat.yellowBlackStripe, deckCenterX - clearPlateW * 0.5 - endCapW * 0.5, barY, barZ);
+  kit.box(g, endCapW, 0.40, 0.28, kit.mat.yellowBlackStripe, deckCenterX + clearPlateW * 0.5 + endCapW * 0.5, barY, barZ);
+
   const clearTex = makeSignTexture(THREE, kit.disposables, {
-    width: 1024,
+    width: 2048,
     height: 160,
     bg: '#083b24',
     bg2: '#0d5937',
     border: '#1ee68a',
-    borderWidth: 10,
+    bezelColor: '#182420',
+    paddingX: 0.08,
+    paddingY: 0.10,
     lines: [
-      { text: '8\'2" CLEARANCE — F-150 CLEARS BY 1\'10"', y: 0.52, font: '900 44px "Space Grotesk", sans-serif', color: '#ffffff' },
+      { text: '8\'2" CLEARANCE — F-150 CLEARS BY 1\'10"', fontFamily: FONT_SANS, weight: '900', color: '#ffffff' },
     ],
   });
-  kit.makeSignMesh(g, barSpan - 0.25, 0.38, clearTex, {
+  kit.makeSignMesh(g, clearPlateW, 0.42, clearTex, {
     x: deckCenterX,
     y: barY,
     z: barZ + 0.175,
-    emissiveIntensity: 0.72,
+    emissiveIntensity: 0.78,
   });
-  kit.makeSignMesh(g, barSpan - 0.25, 0.38, clearTex, {
+  kit.makeSignMesh(g, clearPlateW, 0.42, clearTex, {
     x: deckCenterX,
     y: barY,
     z: barZ - 0.175,
     ry: Math.PI,
-    emissiveIntensity: 0.62,
+    emissiveIntensity: 0.65,
   });
 
   // --- ANIMATED 3D RED/WHITE STRIPED ENTRY GATE ARM + PARKWHIZ QR SCANNER KIOSK ---
-  // Positioned 3.45m deeper behind the hanging 8'2" clearance beam so lifted arm NEVER clips bar or ceiling!
   const gateZ = hd - 4.8;
   const kioskX = deckCenterX - barSpan * 0.42;
 
-  // Motorized Gate Operator Pedestal
   kit.box(g, 0.52, 1.12, 0.52, kit.mat.gunmetal, kioskX, 0.60, gateZ);
-  kit.box(g, 0.56, 0.12, 0.56, kit.mat.brushedSteel, kioskX, 1.18, gateZ);
+  kit.box(g, 0.58, 0.12, 0.58, kit.mat.brushedSteel, kioskX, 1.18, gateZ);
   kit.box(g, 0.54, 0.24, 0.54, kit.mat.yellowBlackStripe, kioskX, 0.16, gateZ);
 
-  // Hinged 3D Red/White Striped Barrier Arm Pivot (pivots cleanly from 0° -> +68° around local Z; tip max Y = 3.81m << 4.16m ceiling!)
+  // Hinged 3D Red/White Striped Barrier Arm Pivot (pivots cleanly from 0° -> +68° around local Z; tip max Y << ceiling!)
   const armLen = Math.min(3.05, Math.max(2.65, (H - 1.35) / Math.sin((68 * Math.PI) / 180)));
   const gatePivot = new THREE.Group();
   gatePivot.name = 'CentralStationGateArmPivot';
   gatePivot.position.set(kioskX + 0.24, 0.96, gateZ);
   g.add(gatePivot);
 
-  // Metal pivot clamp hub
   kit.cyl(gatePivot, 0.11, 0.24, kit.mat.brushedSteel, 0, 0, 0, Math.PI * 0.5, 0, 0);
-  // Striped aluminum boom extending along +X across the entry lane
   kit.box(gatePivot, armLen, 0.13, 0.06, kit.mat.redWhiteStripe, armLen * 0.5, 0, 0);
-  // Under-arm glowing LED strip (switches Amber -> Emerald Green when verified!)
   const gateArmLedMat = kit.track(new THREE.MeshStandardMaterial({
     color: 0xffb020,
     emissive: 0xff9a12,
-    emissiveIntensity: 1.75,
-    roughness: 0.2,
+    emissiveIntensity: 1.95,
+    roughness: 0.18,
   }));
   kit.box(gatePivot, armLen - 0.25, 0.035, 0.075, gateArmLedMat, armLen * 0.5, -0.075, 0);
 
   // ParkWhiz QR Scanner Kiosk mounted just ahead of the gate pedestal (+Z driver window side)
   const scanZ = gateZ + 1.05;
   kit.box(g, 0.54, 1.46, 0.46, kit.mat.gunmetal, kioskX, 0.77, scanZ);
-  kit.box(g, 0.48, 0.26, 0.12, kit.mat.obsidianWall, kioskX, 0.88, scanZ + 0.22); // optical QR reader recess
-  // Subtle scanning laser slit inside optical window
+  kit.box(g, 0.58, 0.08, 0.54, kit.mat.brushedSteel, kioskX, 1.50, scanZ + 0.04); // weather hood
+  kit.box(g, 0.48, 0.26, 0.12, kit.mat.obsidianWall, kioskX, 0.88, scanZ + 0.22);
   const qrLaserMat = kit.track(new THREE.MeshStandardMaterial({
     color: 0xffb020,
     emissive: 0xffa014,
-    emissiveIntensity: 1.9,
+    emissiveIntensity: 2.05,
     roughness: 0.15,
   }));
   kit.box(g, 0.34, 0.03, 0.04, qrLaserMat, kioskX, 0.88, scanZ + 0.29);
 
-  // Top Beacon Status LED Dome (Amber -> Bright Emerald Green!)
   const kioskLedMat = kit.track(new THREE.MeshStandardMaterial({
     color: 0xffb020,
     emissive: 0xff9e18,
-    emissiveIntensity: 2.0,
-    roughness: 0.18,
+    emissiveIntensity: 2.15,
+    roughness: 0.16,
   }));
   const beaconMesh = new THREE.Mesh(kit.geo.sphere, kioskLedMat);
   beaconMesh.scale.set(0.22, 0.20, 0.22);
-  beaconMesh.position.set(kioskX, 1.58, scanZ);
+  beaconMesh.position.set(kioskX, 1.62, scanZ);
   g.add(beaconMesh);
 
-  // Live Swappable Kiosk LCD Display (Amber 'SCAN PARKWHIZ PASS' -> Emerald 'PASS VERIFIED ✓')
+  // Live Swappable 1024x800 Zero-Clip Kiosk LCD Display
   const kioskTexPending = makeGarageKioskScreenTexture(THREE, kit.disposables, { verified: false });
   const kioskTexVerified = makeGarageKioskScreenTexture(THREE, kit.disposables, { verified: true });
   const kioskScreenMat = kit.track(new THREE.MeshStandardMaterial({
     map: kioskTexPending,
     emissive: 0xffffff,
     emissiveMap: kioskTexPending,
-    emissiveIntensity: 0.78,
-    roughness: 0.24,
+    emissiveIntensity: 0.82,
+    roughness: 0.22,
   }));
   const kioskScreen = new THREE.Mesh(kit.geo.plane, kioskScreenMat);
   kioskScreen.scale.set(0.46, 0.36, 1);
-  kioskScreen.position.set(kioskX, 1.24, scanZ + 0.275); // >= 0.045m proud of kiosk face!
+  kioskScreen.position.set(kioskX, 1.24, scanZ + 0.275);
   g.add(kioskScreen);
 
-  // Wire animated gate arm controller (max +68° guarantees >= 0.35m clearance below ceiling slab & zero overlap with 8'2" bar!)
   ctx.garageGate = {
     pivot: gatePivot,
     angle: 0,
@@ -2779,37 +3672,53 @@ function buildCentralStationInterior(THREE, kit, ctx) {
     texVerified: kioskTexVerified,
   };
 
-  // Rear Ramp Deck Wall Signage: BOOKED THU-SUN 4x24 HR
+  // Zero-Clip Rear Ramp Deck Wall Signage: BOOKED THU-SUN 4x24 HR
   const rearRampTex = makeSignTexture(THREE, kit.disposables, {
-    width: 1024,
-    height: 256,
+    meshWidth: 7.8,
+    meshHeight: 1.85,
     bg: '#10241b',
+    bg2: '#163427',
     border: '#1ee68a',
-    borderWidth: 10,
+    bezelColor: '#1f262c',
     lines: [
-      { text: 'CENTRAL STATION GARAGE · 300 N CENTRAL AVE', y: 0.34, font: '800 38px "Space Grotesk", sans-serif', color: '#ffffff' },
-      { text: 'BOOKED: THU–SUN 4×24 HR · NO SAT ARENA SURGE', y: 0.70, font: '800 30px "JetBrains Mono", monospace', color: '#1ee68a' },
+      { text: 'CENTRAL STATION GARAGE · 300 N CENTRAL AVE', fontFamily: FONT_SANS, weight: '900', color: '#ffffff' },
+      { text: 'BOOKED: THU–SUN 4×24 HR · NO SAT ARENA SURGE', fontFamily: FONT_MONO, weight: '800', color: '#1ee68a' },
     ],
   });
   kit.makeSignMesh(g, 7.8, 1.85, rearRampTex, {
     x: deckCenterX,
     y: 2.55,
     z: -hd + 0.34,
-    emissiveIntensity: 0.54,
+    emissiveIntensity: 0.58,
   });
 
   // --- ZONE B: Adjacent Walk-In Glass Lobby of The Maeve / Central Station (+X Wing) ---
-  // Clean modern terrazzo floor (y = 0.04)
   kit.box(g, lobbyW, 0.04, D, kit.mat.terrazzoFloor, lobbyCenterX, 0.02, 0);
   kit.box(g, lobbyW, 0.16, D, kit.mat.crispWhiteWall, lobbyCenterX, H, 0);
-  // White architectural ceiling fins & recessed LEDs
-  for (let lz = -hd + 2.2; lz <= hd - 2.0; lz += 2.8) {
-    kit.box(g, lobbyW - 0.8, 0.07, 0.24, kit.mat.warmLed, lobbyCenterX, H - 0.12, lz);
+  // Modern architectural walnut ceiling fins & recessed warm LED strips
+  for (let lz = -hd + 2.2; lz <= hd - 2.0; lz += 2.6) {
+    kit.box(g, lobbyW - 0.6, 0.16, 0.10, kit.mat.walnut, lobbyCenterX, H - 0.16, lz - 0.55);
+    kit.box(g, lobbyW - 0.8, 0.06, 0.22, kit.mat.warmLed, lobbyCenterX, H - 0.12, lz);
   }
-  const lobbyLight = new THREE.PointLight(0xfff4e0, 2.0, 16, 1.5);
+  const lobbyLight = new THREE.PointLight(0xfff4e0, 1.9, 16, 1.5);
   lobbyLight.position.set(lobbyCenterX, H - 0.65, 0);
   g.add(lobbyLight);
-  ctx.lights.push({ light: lobbyLight, day: 1.5, night: 2.6 });
+  ctx.lights.push({ light: lobbyLight, day: 1.45, night: 2.55 });
+
+  // Signature LTC RectAreaLight #2: Warm Architectural Maeve Lobby Wash
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'garage',
+    color: 0xfff0d4,
+    intensity: 2.9,
+    dayIntensity: 2.4,
+    nightIntensity: 3.5,
+    width: 3.2,
+    height: 4.8,
+    x: lobbyCenterX,
+    y: H - 0.30,
+    z: 0.0,
+    rx: -Math.PI * 0.5,
+  });
 
   // Partition wall between Garage Deck and Glass Lobby (with a wide >= 2.8m open vestibule doorway!)
   const partDoorZ = 1.6;
@@ -2817,17 +3726,22 @@ function buildCentralStationInterior(THREE, kit, ctx) {
   const segFrontD = Math.max(0.5, hd - (partDoorZ + partDoorW * 0.5));
   const segRearD = Math.max(0.5, (partDoorZ - partDoorW * 0.5) - (-hd));
   kit.box(g, 0.22, H, segFrontD, kit.mat.glassClear, splitX, H * 0.5, hd - segFrontD * 0.5);
+  // Dark aluminum mullions framing glass partition
+  kit.box(g, 0.26, 0.10, segFrontD, kit.mat.brushedSteel, splitX, 0.09, hd - segFrontD * 0.5);
+  kit.box(g, 0.26, 0.10, segFrontD, kit.mat.brushedSteel, splitX, 2.75, hd - segFrontD * 0.5);
   kit.box(g, 0.22, H, segRearD, kit.mat.crispWhiteWall, splitX, H * 0.5, -hd + segRearD * 0.5);
   kit.box(g, 0.24, H - 2.75, partDoorW, kit.mat.crispWhiteWall, splitX, 2.75 + (H - 2.75) * 0.5, partDoorZ);
   addLocalCollider(ctx.colliders, anchor, splitX - 0.14, splitX + 0.14, -hd, partDoorZ - partDoorW * 0.5 - 0.12, 'garage', 'Lobby Partition Rear');
 
-  // Outer Right Wall (+hw) & Rear Lobby Wall (-hd)
+  // Outer Right Wall (+hw) & Rear Lobby Wall (-hd) with baseboards & crown trim
   kit.box(g, 0.24, H, D, kit.mat.crispWhiteWall, hw - 0.12, H * 0.5, 0);
+  kit.box(g, 0.06, 0.14, D - 0.2, kit.mat.brushedSteel, hw - 0.27, 0.11, 0);
   kit.box(g, lobbyW, H, 0.24, kit.mat.crispWhiteWall, lobbyCenterX, H * 0.5, -hd + 0.12);
+  kit.box(g, lobbyW - 0.2, 0.14, 0.06, kit.mat.brushedSteel, lobbyCenterX, 0.11, -hd + 0.27);
   addLocalCollider(ctx.colliders, anchor, hw - 0.28, hw + 0.05, -hd, hd, 'garage', 'Maeve Lobby East Wall');
   addLocalCollider(ctx.colliders, anchor, splitX, hw, -hd - 0.05, -hd + 0.28, 'garage', 'Maeve Lobby Rear Wall');
 
-  // Automatic Sliding Glass Front Entry Door into The Maeve Lobby (+Z)
+  // Automatic Sliding Glass Front Entry Door into The Maeve Lobby (+Z) + EXIT Plaque
   const lobbyDoorW = Math.min(3.0, lobbyW - 1.6);
   const lobbySideW = Math.max(0.4, (lobbyW - lobbyDoorW) * 0.5);
   kit.box(g, lobbySideW, H, 0.20, kit.mat.glassClear, splitX + lobbySideW * 0.5, H * 0.5, hd - 0.12);
@@ -2842,20 +3756,20 @@ function buildCentralStationInterior(THREE, kit, ctx) {
     venueId: 'garage',
     triggerRadius: 3.85,
   });
+  kit.addExitPlaque(g, { x: lobbyCenterX, y: 3.04, z: hd - 0.28, ry: Math.PI, red: false });
 
-  // Illuminated Valley Metro Transit Map Display on East Wall of Glass Lobby
+  // Illuminated Zero-Clip Valley Metro Transit Map Display on East Wall of Glass Lobby
   const transitTex = makeValleyMetroMapTexture(THREE, kit.disposables);
   kit.box(g, 0.14, 2.25, 3.65, kit.mat.gunmetal, hw - 0.30, 1.95, 0.2);
   const transitMesh = kit.makeSignMesh(g, 3.45, 2.08, transitTex, {
-    x: hw - 0.42, // >= 0.05m proud of frame!
+    x: hw - 0.42,
     y: 1.95,
     z: 0.2,
     ry: -Math.PI * 0.5,
-    emissiveIntensity: 0.65,
+    emissiveIntensity: 0.68,
   });
   tagInteractive(ctx, transitMesh, 'central_station_lobby', 'central_station_lobby', '🚈 Central Station Valley Metro Map');
 
-  // Interactive hit volume on ParkWhiz QR Scanner Kiosk & Gate Pedestal
   tagInteractive(
     ctx,
     kit.box(g, 0.85, 1.65, 1.65, kit.mat.gunmetal, kioskX, 0.88, scanZ - 0.35),
@@ -2864,33 +3778,43 @@ function buildCentralStationInterior(THREE, kit, ctx) {
     '📱 Scan ParkWhiz QR Pass'
   ).visible = false;
 
-  // Glowing overhead green EXIT -> W POLK ST sign inside garage deck
+  // Glowing Zero-Clip overhead green EXIT -> W POLK ST sign inside garage deck
   const exitPolkTex = makeSignTexture(THREE, kit.disposables, {
-    width: 640,
-    height: 160,
+    meshWidth: 3.2,
+    meshHeight: 0.72,
     bg: '#092e1d',
+    bg2: '#0f472d',
     border: '#1ee68a',
-    borderWidth: 8,
+    bezelColor: '#1b2420',
     lines: [
-      { text: 'EXIT → W POLK ST · N CENTRAL AVE', y: 0.52, font: '800 32px "JetBrains Mono", monospace', color: '#5effb7' },
+      { text: 'EXIT → W POLK ST · N CENTRAL AVE', fontFamily: FONT_MONO, weight: '800', color: '#6effbd' },
     ],
   });
   kit.makeSignMesh(g, 3.2, 0.72, exitPolkTex, {
     x: deckCenterX,
-    y: H - 0.58,
+    y: H - 0.60,
     z: 0.2,
     ry: Math.PI,
-    emissiveIntensity: 0.65,
+    emissiveIntensity: 0.72,
   });
 
-  // Brushed-steel elevator doors on rear wall + modern oak waiting bench + Maeve concierge podium
-  kit.box(g, 1.45, 2.35, 0.08, kit.mat.brushedSteel, lobbyCenterX - 1.0, 1.22, -hd + 0.30);
-  kit.box(g, 1.45, 2.35, 0.08, kit.mat.brushedSteel, lobbyCenterX + 1.0, 1.22, -hd + 0.30);
+  // Recessed brushed-steel elevator doors w/ bronze surrounds, floor indicator transoms & call plate + oak bench + podium
+  for (const ex of [lobbyCenterX - 1.0, lobbyCenterX + 1.0]) {
+    kit.box(g, 1.62, 2.48, 0.10, kit.mat.darkBronze, ex, 1.28, -hd + 0.26);
+    kit.box(g, 0.68, 2.34, 0.08, kit.mat.brushedSteel, ex - 0.36, 1.22, -hd + 0.32);
+    kit.box(g, 0.68, 2.34, 0.08, kit.mat.brushedSteel, ex + 0.36, 1.22, -hd + 0.32);
+    kit.box(g, 0.42, 0.14, 0.06, kit.mat.obsidianWall, ex, 2.66, -hd + 0.30);
+    kit.box(g, 0.18, 0.05, 0.04, kit.mat.emeraldLed, ex, 2.66, -hd + 0.34);
+  }
+  kit.box(g, 0.12, 0.34, 0.04, kit.mat.brushedSteel, lobbyCenterX, 1.15, -hd + 0.30);
+  kit.box(g, 0.04, 0.04, 0.03, kit.mat.emeraldLed, lobbyCenterX, 1.20, -hd + 0.33);
+
   kit.box(g, 2.2, 0.10, 0.62, kit.mat.lightOak, lobbyCenterX, 0.48, -1.6);
   kit.box(g, 0.12, 0.42, 0.54, kit.mat.gunmetal, lobbyCenterX - 0.85, 0.25, -1.6);
   kit.box(g, 0.12, 0.42, 0.54, kit.mat.gunmetal, lobbyCenterX + 0.85, 0.25, -1.6);
   kit.box(g, 0.72, 1.08, 0.55, kit.mat.walnut, splitX + 1.05, 0.58, -1.2);
   kit.box(g, 0.80, 0.07, 0.62, kit.mat.quartzWhite, splitX + 1.05, 1.14, -1.2);
+  kit.cyl(g, 0.06, 0.26, kit.mat.brass, splitX + 1.05, 1.30, -1.2);
 
   const regInteract = (id, kind, label, prompt, action, lx, ly, lz, radius = 3.8) => {
     const wp = localToWorldXZ(anchor, lx, lz);
@@ -2962,27 +3886,44 @@ function buildCornishPastyInterior(THREE, kit, ctx) {
     ceilingMat: kit.mat.darkPubWood,
     trimMat: kit.mat.darkPubWood,
     ledMat: kit.mat.edisonBulb,
-    lightColor: 0xffc173,
-    lightIntensity: 2.1,
+    lightColor: 0xffbf6e,
+    lightIntensity: 1.9,
   });
-  ctx.lights.push({ light: ptLight, day: 1.5, night: 2.8 });
+  ctx.lights.push({ light: ptLight, day: 1.4, night: 2.65 });
 
-  // Open timber pub doorway trim frame (no closed door blocking entrance!)
-  kit.box(g, dw + 0.32, 0.16, 0.24, kit.mat.darkPubWood, 0, 2.72, hd - 0.13);
-  kit.box(g, 0.15, 2.72, 0.24, kit.mat.darkPubWood, -dw * 0.5 - 0.08, 1.36, hd - 0.13);
-  kit.box(g, 0.15, 2.72, 0.24, kit.mat.darkPubWood, dw * 0.5 + 0.08, 1.36, hd - 0.13);
+  // Lower dark-timber pub wainscoting + molded chair rail along side brick walls
+  kit.box(g, 0.05, 1.05, D - 0.5, kit.mat.darkPubWood, -hw + 0.25, 0.58, 0);
+  kit.box(g, 0.08, 0.07, D - 0.45, kit.mat.walnut, -hw + 0.27, 1.12, 0);
+  kit.box(g, 0.05, 1.05, D - 0.5, kit.mat.darkPubWood, hw - 0.25, 0.58, 0);
+  kit.box(g, 0.08, 0.07, D - 0.45, kit.mat.walnut, hw - 0.27, 1.12, 0);
 
-  // Warm Edison Bulb String Lights crisscrossed overhead
+  // Exposed galvanized overhead HVAC spiral duct & structural dark-timber ceiling joists
+  kit.cyl(g, 0.19, D - 1.1, kit.mat.brushedSteel, -0.55, H - 0.36, 0, Math.PI * 0.5, 0, 0);
+  for (let jz = -hd + 1.5; jz <= hd - 1.4; jz += 2.0) {
+    kit.box(g, W - 0.5, 0.16, 0.18, kit.mat.darkPubWood, 0, H - 0.18, jz);
+  }
+
+  // Open timber pub doorway trim frame + illuminated pub EXIT plaque (no closed door blocking entrance!)
+  kit.box(g, dw + 0.34, 0.18, 0.26, kit.mat.darkPubWood, 0, 2.74, hd - 0.13);
+  kit.box(g, 0.16, 2.74, 0.26, kit.mat.darkPubWood, -dw * 0.5 - 0.08, 1.37, hd - 0.13);
+  kit.box(g, 0.16, 2.74, 0.26, kit.mat.darkPubWood, dw * 0.5 + 0.08, 1.37, hd - 0.13);
+  kit.addExitPlaque(g, { x: 0, y: 3.04, z: hd - 0.28, ry: Math.PI, red: true });
+
+  // Warm Edison Bulb String Lights crisscrossed overhead with brass sockets
   for (let i = -3; i <= 3; i++) {
     const bx = i * (W * 0.115);
     const sag = Math.cos((i / 3) * 1.1) * 0.22;
+    const by = H - 0.54 - sag;
+    kit.cyl(g, 0.028, 0.07, kit.mat.brass, bx, by + 0.08, 0.9);
     const b1 = new THREE.Mesh(kit.geo.sphere, kit.mat.edisonBulb);
     b1.scale.setScalar(0.13);
-    b1.position.set(bx, H - 0.54 - sag, 0.9);
+    b1.position.set(bx, by, 0.9);
     g.add(b1);
+
+    kit.cyl(g, 0.028, 0.07, kit.mat.brass, bx, by + 0.08, -1.35);
     const b2 = new THREE.Mesh(kit.geo.sphere, kit.mat.edisonBulb);
     b2.scale.setScalar(0.13);
-    b2.position.set(bx, H - 0.54 - sag, -1.35);
+    b2.position.set(bx, by, -1.35);
     g.add(b2);
   }
 
@@ -2990,38 +3931,62 @@ function buildCornishPastyInterior(THREE, kit, ctx) {
   const barW = Math.min(5.0, W * 0.62);
   const barZ = -hd + 1.55;
   kit.box(g, barW, 1.08, 0.78, kit.mat.darkPubWood, 0, 0.58, barZ);
-  kit.box(g, barW + 0.16, 0.08, 0.94, kit.mat.walnut, 0, 1.15, barZ);
+  kit.box(g, barW + 0.18, 0.085, 0.96, kit.mat.walnut, 0, 1.15, barZ);
+  // Paneled timber front fascia trim & brass footrail
+  for (let p = -2; p <= 2; p++) {
+    kit.box(g, 0.72, 0.68, 0.04, kit.mat.walnut, p * 0.92, 0.62, barZ + 0.40);
+  }
   kit.cyl(g, 0.024, barW - 0.3, kit.mat.brass, 0, 0.22, barZ + 0.46, 0, 0, Math.PI * 0.5);
 
-  // Row of 5 Glowing Amber & Brass Craft Beer Taps!
+  // Row of 5 Glowing Amber & Brass Craft Beer Taps + stainless drip tray!
+  kit.box(g, 1.66, 0.025, 0.22, kit.mat.brushedSteel, 0, 1.20, barZ + 0.14);
   kit.box(g, 1.56, 0.14, 0.24, kit.mat.brass, 0, 1.24, barZ - 0.04);
   for (let t = -2; t <= 2; t++) {
     const tx = t * 0.30;
     kit.cyl(g, 0.026, 0.36, kit.mat.brass, tx, 1.47, barZ - 0.04);
-    kit.cyl(g, 0.040, 0.17, kit.mat.amberLed, tx, 1.70, barZ + 0.02, 0.22, 0, 0);
+    kit.cyl(g, 0.040, 0.18, kit.mat.amberLed, tx, 1.71, barZ + 0.02, 0.22, 0, 0);
   }
 
-  // Backlit Wood Pub Spirits Mirror (top cleanly at y = 2.36m) & Chalkboard Menu cleanly raised above (y = 2.66..3.74m — ZERO clip!)
+  // Backlit Wood Pub Spirits Mirror + 3D backlit bottles + Aspect-Matched Zero-Clip Chalkboard Menu
   kit.box(g, barW - 0.3, 1.44, 0.26, kit.mat.darkPubWood, 0, 1.64, -hd + 0.38);
   kit.box(g, barW - 0.6, 1.22, 0.05, kit.mat.backlitBarWarm, 0, 1.65, -hd + 0.54);
+  kit.box(g, barW - 0.6, 0.04, 0.22, kit.mat.walnut, 0, 1.38, -hd + 0.62);
+  kit.add3DBottleRow(g, { count: 10, span: barW - 1.1, x: 0, y: 1.40, z: -hd + 0.62, alongZ: false, seed: 505 });
 
+  // Signature LTC RectAreaLight #1: Warm amber pub bar glow over timber bar & brick wall!
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'cornish',
+    color: 0xffad48,
+    intensity: 4.8,
+    dayIntensity: 3.8,
+    nightIntensity: 5.8,
+    width: 4.4,
+    height: 1.0,
+    x: 0,
+    y: 2.58,
+    z: barZ + 0.15,
+    rx: -Math.PI * 0.5,
+  });
+
+  // Zero-Clip Chalkboard Menu (aspect matched to 4.1x1.08 — eliminates 1.27x stretch!)
   const chalkTex = makeSignTexture(THREE, kit.disposables, {
-    width: 768,
-    height: 256,
-    bg: '#181a18',
+    meshWidth: 4.1,
+    meshHeight: 1.08,
+    bg: '#171b18',
+    bg2: '#202621',
     border: '#c79748',
-    borderWidth: 10,
+    bezelColor: '#3a2414',
     lines: [
-      { text: 'CORNISH PASTY CO · 7 W MONROE', y: 0.28, font: '800 40px "Space Grotesk", sans-serif', color: '#f8e3b2' },
-      { text: 'THE OGGIE · PILGRIM · LAMB & MINT · GUINNESS', y: 0.57, font: '700 22px "JetBrains Mono", monospace', color: '#e6e8dc' },
-      { text: 'OPEN DAILY TILL 2:00 AM · 3-MIN WALK', y: 0.82, font: '800 24px "JetBrains Mono", monospace', color: '#ffc964' },
+      { text: 'CORNISH PASTY CO · 7 W MONROE', fontFamily: FONT_SANS, weight: '900', color: '#f8e3b2' },
+      { text: 'THE OGGIE · PILGRIM · LAMB & MINT · GUINNESS', fontFamily: FONT_MONO, weight: '700', color: '#e6e8dc' },
+      { text: 'OPEN DAILY TILL 2:00 AM · 3-MIN WALK', fontFamily: FONT_MONO, weight: '800', color: '#ffc964' },
     ],
   });
   kit.makeSignMesh(g, 4.1, 1.08, chalkTex, {
     x: 0,
     y: 3.20,
     z: -hd + 0.34,
-    emissiveIntensity: 0.48,
+    emissiveIntensity: 0.52,
   });
 
   // 4 Pub Barstools neatly tucked along front of bar
@@ -3036,21 +4001,26 @@ function buildCornishPastyInterior(THREE, kit, ctx) {
     const bx = -hw + 1.02;
     kit.box(g, 1.24, 0.07, 0.78, kit.mat.darkPubWood, bx, 0.78, bz);
     kit.cyl(g, 0.06, 0.72, kit.mat.gunmetal, bx, 0.40, bz);
-    kit.cyl(g, 0.045, 0.13, kit.mat.edisonBulb, bx, 0.88, bz);
+    kit.box(g, 0.56, 0.04, 0.56, kit.mat.gunmetal, bx, 0.06, bz);
+    kit.cyl(g, 0.048, 0.14, kit.mat.edisonBulb, bx, 0.89, bz);
     kit.box(g, 1.22, 0.45, 0.42, kit.mat.leatherRed, bx, 0.26, bz - 0.66);
-    kit.box(g, 1.22, 0.54, 0.12, kit.mat.leatherRed, bx, 0.74, bz - 0.82);
+    kit.box(g, 1.22, 0.56, 0.13, kit.mat.leatherRed, bx, 0.74, bz - 0.82);
+    kit.box(g, 1.24, 0.05, 0.15, kit.mat.darkPubWood, bx, 1.03, bz - 0.82);
     kit.box(g, 1.22, 0.45, 0.42, kit.mat.leatherRed, bx, 0.26, bz + 0.66);
-    kit.box(g, 1.22, 0.54, 0.12, kit.mat.leatherRed, bx, 0.74, bz + 0.82);
+    kit.box(g, 1.22, 0.56, 0.13, kit.mat.leatherRed, bx, 0.74, bz + 0.82);
+    kit.box(g, 1.24, 0.05, 0.15, kit.mat.darkPubWood, bx, 1.03, bz + 0.82);
   }
 
-  // --- Classic Green-Felt Pub Pool Table + Stained Brass Overhead Lamp (Right Wall +X) ---
+  // --- Classic Green-Felt Pub Pool Table + Stained Brass Overhead Billiard Lamp (Right Wall +X) ---
   const poolX = hw - 1.38;
   const poolZ = 1.15;
   kit.box(g, 1.28, 0.22, 2.22, kit.mat.darkPubWood, poolX, 0.80, poolZ);
   kit.box(g, 1.08, 0.06, 1.98, kit.mat.feltGreen, poolX, 0.92, poolZ);
-  const pLegs = [[-0.50, -0.92], [0.50, -0.92], [-0.50, 0.92], [0.50, 0.92]];
+  // Corner pocket brass castings & sculpted table legs
+  const pLegs = [[-0.52, -0.94], [0.52, -0.94], [-0.52, 0.94], [0.52, 0.94]];
   for (let i = 0; i < pLegs.length; i++) {
     kit.box(g, 0.14, 0.68, 0.14, kit.mat.darkPubWood, poolX + pLegs[i][0], 0.38, poolZ + pLegs[i][1]);
+    kit.cyl(g, 0.075, 0.06, kit.mat.brass, poolX + pLegs[i][0], 0.92, poolZ + pLegs[i][1]);
   }
   const ballOffsets = [
     [0, 0.55, kit.mat.quartzWhite],
@@ -3067,11 +4037,26 @@ function buildCornishPastyInterior(THREE, kit, ctx) {
     g.add(b);
   }
   kit.cyl(g, 0.015, 1.30, kit.mat.lightOak, poolX + 0.44, 0.98, poolZ + 0.1, Math.PI * 0.5, 0, 0.10);
-  kit.box(g, 0.32, 0.20, 1.45, kit.mat.brass, poolX, 2.40, poolZ);
-  kit.box(g, 0.24, 0.05, 1.32, kit.mat.edisonBulb, poolX, 2.28, poolZ);
-  for (let jz = -hd + 1.5; jz <= hd - 1.4; jz += 2.0) {
-    kit.box(g, W - 0.5, 0.16, 0.18, kit.mat.darkPubWood, 0, H - 0.18, jz);
-  }
+  // Stained brass billiard lamp suspended on twin chains + downward warm Edison RectAreaLight!
+  kit.cyl(g, 0.016, H - 2.48, kit.mat.brass, poolX, (H + 2.48) * 0.5, poolZ - 0.52);
+  kit.cyl(g, 0.016, H - 2.48, kit.mat.brass, poolX, (H + 2.48) * 0.5, poolZ + 0.52);
+  kit.box(g, 0.36, 0.22, 1.52, kit.mat.brass, poolX, 2.40, poolZ);
+  kit.box(g, 0.26, 0.05, 1.38, kit.mat.edisonBulb, poolX, 2.27, poolZ);
+
+  // Signature LTC RectAreaLight #2: Warm Edison Pool Table Pendant Flood!
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'cornish',
+    color: 0xffba5c,
+    intensity: 5.4,
+    dayIntensity: 4.4,
+    nightIntensity: 6.4,
+    width: 1.45,
+    height: 2.15,
+    x: poolX,
+    y: 2.22,
+    z: poolZ,
+    rx: -Math.PI * 0.5,
+  });
 
   tagInteractive(
     ctx,
@@ -3127,29 +4112,41 @@ function buildValleyBarInterior(THREE, kit, ctx) {
     trimMat: kit.mat.gunmetal,
     ledMat: kit.mat.edisonBulb,
     lightColor: 0xff9a64,
-    lightIntensity: 1.9,
+    lightIntensity: 1.65,
   });
-  ctx.lights.push({ light: ptLight, day: 1.5, night: 2.7 });
+  ctx.lights.push({ light: ptLight, day: 1.3, night: 2.35 });
 
-  // --- Iconic Glowing YELLOW NEON `VALLEY BAR` Alley Entry Transom Sign (+Z Entry Lintel) ---
+  // Exposed underground steel ceiling girders & galvanized HVAC duct
+  for (let bz = -hd + 1.8; bz <= hd - 1.6; bz += 2.2) {
+    kit.box(g, W - 0.5, 0.15, 0.16, kit.mat.gunmetal, 0, H - 0.17, bz);
+  }
+  kit.cyl(g, 0.20, D - 1.2, kit.mat.gunmetal, 0.35, H - 0.34, 0, Math.PI * 0.5, 0, 0);
+
+  // --- Iconic Glowing YELLOW NEON `VALLEY BAR` Alley Entry Transom Sign + 3D Neon Tubes (+Z Entry Lintel) ---
   const neonYellowTex = makeSignTexture(THREE, kit.disposables, {
-    width: 768,
-    height: 220,
+    meshWidth: 3.2,
+    meshHeight: 0.88,
     bg: '#141016',
+    bg2: '#1f1422',
     border: '#ffe135',
-    borderWidth: 10,
+    bezelColor: '#1b161e',
     glow: true,
     lines: [
-      { text: 'VALLEY BAR', y: 0.44, font: '900 84px "Space Grotesk", sans-serif', color: '#ffe53b', glow: true, glowBlur: 22 },
-      { text: '130 N CENTRAL · BASEMENT SPEAKEASY ↓', y: 0.80, font: '700 22px "JetBrains Mono", monospace', color: '#ff70c8' },
+      { text: 'VALLEY BAR', fontFamily: FONT_SANS, weight: '900', color: '#ffe94a', glow: true, glowBlur: 24 },
+      { text: '130 N CENTRAL · BASEMENT SPEAKEASY ↓', fontFamily: FONT_MONO, weight: '800', color: '#ff74cc' },
     ],
   });
   kit.makeSignMesh(g, 3.2, 0.88, neonYellowTex, {
     x: 0,
     y: 3.26,
     z: hd + 0.06,
-    emissiveIntensity: 0.95,
+    emissiveIntensity: 1.15,
   });
+  // Glowing 3D Yellow Neon Tubes (emissiveIntensity >= 2.35 for HDR Bloom!) flanking entry transom
+  kit.cyl(g, 0.026, 3.28, kit.mat.neonYellow, 0, 3.74, hd + 0.07, 0, 0, Math.PI * 0.5);
+  kit.cyl(g, 0.026, 3.28, kit.mat.neonYellow, 0, 2.78, hd + 0.07, 0, 0, Math.PI * 0.5);
+  kit.addExitPlaque(g, { x: 0, y: 3.04, z: hd - 0.28, ry: Math.PI, red: true });
+
   // Red velvet rope stanchions flanking alley entry + descending brick threshold tiles
   kit.cyl(g, 0.04, 0.94, kit.mat.brass, -dw * 0.5 - 0.14, 0.51, hd - 0.05);
   kit.cyl(g, 0.04, 0.94, kit.mat.brass, dw * 0.5 + 0.14, 0.51, hd - 0.05);
@@ -3157,14 +4154,34 @@ function buildValleyBarInterior(THREE, kit, ctx) {
     kit.box(g, dw - 0.15, 0.03, 0.42, kit.mat.concreteGray, 0, 0.055 + (2 - st) * 0.015, hd - 0.34 - st * 0.46);
   }
 
-  // --- Glowing Neon Desert Mural Wall (Left Brick Wall -X, >= 0.06m proud!) ---
+  // --- Glowing Neon Desert Mural Wall (Left Brick Wall -X, >= 0.06m proud!) + 3D Pink/Cyan Neon Tubes ---
+  const muralW = Math.min(4.6, D * 0.60);
   const muralTex = makeNeonDesertMuralTexture(THREE, kit.disposables);
-  kit.makeSignMesh(g, Math.min(4.6, D * 0.60), 2.25, muralTex, {
+  kit.makeSignMesh(g, muralW, 2.25, muralTex, {
     x: -hw + 0.30,
     y: 1.98,
     z: 0.35,
     ry: Math.PI * 0.5,
-    emissiveIntensity: 0.88,
+    emissiveIntensity: 0.95,
+  });
+  // Real 3D Neon Pink & Cyan Accent Tubes (emissiveIntensity >= 2.15 for Bloom!) framing the brick mural
+  kit.cyl(g, 0.025, muralW + 0.12, kit.mat.neonPink, -hw + 0.33, 3.16, 0.35, Math.PI * 0.5, 0, 0);
+  kit.cyl(g, 0.025, muralW + 0.12, kit.mat.neonCyan, -hw + 0.33, 0.80, 0.35, Math.PI * 0.5, 0, 0);
+
+  // Signature LTC RectAreaLight #1: Vibrant Neon Pink Wall Wash reflecting off dark red brick & wood floor!
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'valleybar',
+    color: 0xff36a8,
+    intensity: 6.8,
+    dayIntensity: 5.5,
+    nightIntensity: 7.8,
+    width: 4.2,
+    height: 1.8,
+    x: -hw + 0.48,
+    y: 2.02,
+    z: 0.35,
+    rx: 0,
+    ry: -Math.PI * 0.5, // local -Z rotated -90° around Y shines toward +X across the speakeasy!
   });
 
   // --- Moody Brick Speakeasy Bar Counter (Right Wing +X) ---
@@ -3172,23 +4189,58 @@ function buildValleyBarInterior(THREE, kit, ctx) {
   const barZ = 0.45;
   const barL = Math.min(3.8, D * 0.49);
   kit.box(g, 0.78, 1.08, barL, kit.mat.darkPubWood, barX, 0.58, barZ);
-  kit.box(g, 0.94, 0.08, barL + 0.14, kit.mat.graniteDark, barX - 0.05, 1.15, barZ);
-  // Backlit moody spirits shelving flush against right brick wall
-  kit.box(g, 0.28, 1.95, barL - 0.35, kit.mat.darkPubWood, hw - 0.40, 1.82, barZ);
-  kit.box(g, 0.04, 1.72, barL - 0.58, kit.mat.backlitBarMoody, hw - 0.56, 1.82, barZ);
-  // 3 leather barstools
+  kit.box(g, 0.96, 0.08, barL + 0.16, kit.mat.graniteDark, barX - 0.05, 1.15, barZ);
+  // Brass footrail & vintage cocktail shaker on bar
+  kit.cyl(g, 0.022, barL - 0.3, kit.mat.brass, barX - 0.46, 0.21, barZ, Math.PI * 0.5, 0, 0);
+  kit.cyl(g, 0.042, 0.22, kit.mat.chrome, barX - 0.18, 1.30, barZ - 0.35);
+  kit.cyl(g, 0.045, 0.12, kit.mat.brass, barX - 0.18, 1.25, barZ + 0.40);
+  // Backlit moody spirits shelving + 3D bottles flush against right brick wall
+  kit.box(g, 0.28, 1.98, barL - 0.32, kit.mat.darkPubWood, hw - 0.40, 1.82, barZ);
+  kit.box(g, 0.04, 1.72, barL - 0.56, kit.mat.backlitBarMoody, hw - 0.56, 1.82, barZ);
+  kit.box(g, 0.18, 0.04, barL - 0.56, kit.mat.darkPubWood, hw - 0.64, 1.48, barZ);
+  kit.add3DBottleRow(g, { count: 8, span: barL - 0.9, x: hw - 0.65, y: 1.50, z: barZ, alongZ: true, seed: 733 });
+  // Glowing yellow neon under-soffit tube above bar
+  kit.cyl(g, 0.022, barL - 0.2, kit.mat.neonYellow, barX - 0.15, 2.95, barZ, Math.PI * 0.5, 0, 0);
+
+  // Signature LTC RectAreaLight #2: Warm Electric Amber/Yellow Neon Bar Wash across brick & granite!
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'valleybar',
+    color: 0xffd442,
+    intensity: 5.2,
+    dayIntensity: 4.2,
+    nightIntensity: 6.2,
+    width: 3.4,
+    height: 1.15,
+    x: barX - 0.28,
+    y: 2.75,
+    z: barZ,
+    rx: -Math.PI * 0.5,
+  });
+
+  // 3 upgraded leather barstools
   for (let i = -1; i <= 1; i++) {
     kit.addBarstool(g, barX - 0.78, barZ + i * 1.12, kit.mat.leatherCharcoal, kit.mat.brass);
   }
 
-  // --- Intimate Live Music Stage (Rear Wall -Z) ---
+  // --- Intimate Live Music Stage (Rear Wall -Z) with Pleated Velvet Curtains ---
   const stageW = Math.min(4.4, W * 0.54);
   const stageD = 1.95;
   const stageX = -0.95;
   const stageZ = -hd + 1.20;
 
   kit.box(g, stageW, 0.28, stageD, kit.mat.darkPubWood, stageX, 0.18, stageZ);
-  kit.box(g, stageW - 0.2, H - 0.55, 0.14, kit.mat.velvetRed, stageX, H * 0.52, -hd + 0.32);
+  // Brass stage riser edge trim & Edison footlights
+  kit.box(g, stageW + 0.04, 0.05, 0.05, kit.mat.brass, stageX, 0.32, stageZ + stageD * 0.5);
+  for (let fl = -1; fl <= 1; fl++) {
+    kit.cyl(g, 0.04, 0.06, kit.mat.edisonBulb, stageX + fl * 1.15, 0.35, stageZ + stageD * 0.5 - 0.10);
+  }
+  // Sculpted pleated crimson velvet stage curtain panels (staggered drapery depth for realistic folds!)
+  kit.box(g, stageW - 0.15, H - 0.52, 0.14, kit.mat.velvetRed, stageX, H * 0.52, -hd + 0.32);
+  for (let dr = -3; dr <= 3; dr++) {
+    kit.cyl(g, 0.15, H - 0.56, kit.mat.velvetRed, stageX + dr * ((stageW - 0.5) / 6), H * 0.52, -hd + 0.42);
+  }
+  kit.box(g, stageW, 0.12, 0.26, kit.mat.velvetRed, stageX, H - 0.34, -hd + 0.44); // top valance
+
   kit.cyl(g, 0.15, 0.03, kit.mat.chrome, stageX, 0.35, stageZ + 0.38);
   kit.cyl(g, 0.018, 1.44, kit.mat.chrome, stageX, 1.07, stageZ + 0.38);
   const micHead = new THREE.Mesh(kit.geo.sphere, kit.mat.chrome);
@@ -3199,35 +4251,32 @@ function buildValleyBarInterior(THREE, kit, ctx) {
   kit.box(g, 0.52, 0.38, 0.05, kit.mat.brass, stageX - 1.25, 0.58, stageZ - 0.04);
   kit.box(g, 0.48, 0.26, 0.34, kit.mat.gunmetal, stageX + 1.05, 0.44, stageZ + 0.46, -0.35, -0.25, 0);
 
-  const stageNeonMat = kit.track(new THREE.MeshStandardMaterial({
-    color: 0xff49b0,
-    emissive: 0xff2898,
-    emissiveIntensity: 1.9,
-    roughness: 0.2,
-  }));
-  kit.box(g, stageW - 0.5, 0.07, 0.07, stageNeonMat, stageX, 2.92, -hd + 0.46);
+  // Glowing 3D Pink Neon Halo Bar above stage + Zero-Clip `THE ROSE ROOM` sign
+  kit.cyl(g, 0.032, stageW - 0.45, kit.mat.neonPink, stageX, 2.94, -hd + 0.52, 0, 0, Math.PI * 0.5);
   const roseTex = makeSignTexture(THREE, kit.disposables, {
-    width: 512,
-    height: 140,
+    meshWidth: 2.1,
+    meshHeight: 0.56,
     bg: '#1c0812',
+    bg2: '#2c0b1c',
     border: '#ff49b0',
-    borderWidth: 8,
+    bezelColor: '#1a1016',
     glow: true,
     lines: [
-      { text: 'THE ROSE ROOM', y: 0.52, font: '800 46px "Space Grotesk", sans-serif', color: '#ff6bc8', glow: true, glowBlur: 18 },
+      { text: 'THE ROSE ROOM', fontFamily: FONT_SANS, weight: '900', color: '#ff70cc', glow: true, glowBlur: 20 },
     ],
   });
   kit.makeSignMesh(g, 2.1, 0.56, roseTex, {
     x: stageX,
     y: 2.48,
-    z: -hd + 0.44,
-    emissiveIntensity: 0.85,
+    z: -hd + 0.54,
+    emissiveIntensity: 1.05,
   });
+
   // Intimate candlelit speakeasy cocktail table (clear of doorway & bar!)
   kit.cyl(g, 0.38, 0.05, kit.mat.darkPubWood, -1.65, 0.78, 1.15);
   kit.cyl(g, 0.04, 0.74, kit.mat.gunmetal, -1.65, 0.40, 1.15);
+  kit.cyl(g, 0.18, 0.03, kit.mat.gunmetal, -1.65, 0.055, 1.15);
   kit.cyl(g, 0.05, 0.14, kit.mat.crimsonLed, -1.65, 0.88, 1.15);
-  kit.cyl(g, 0.20, D - 1.2, kit.mat.gunmetal, 0.35, H - 0.32, 0, Math.PI * 0.5, 0, 0);
 
   tagInteractive(
     ctx,
@@ -3284,9 +4333,15 @@ function buildFuentesRallyInterior(THREE, kit, ctx) {
     trimMat: kit.mat.crimsonLed,
     ledMat: kit.mat.crimsonLed,
     lightColor: 0xff3b28,
-    lightIntensity: 2.8,
+    lightIntensity: 2.5,
   });
-  ctx.lights.push({ light: ptLight, day: 2.3, night: 3.6 });
+  ctx.lights.push({ light: ptLight, day: 2.1, night: 3.3 });
+
+  // Overhead Industrial Black-Steel Concert Lighting Truss Rig spanning ceiling
+  for (let tz = -hd + 2.4; tz <= hd - 2.2; tz += 3.2) {
+    kit.box(g, W - 1.6, 0.16, 0.22, kit.mat.gunmetal, 0, H - 0.42, tz);
+    kit.box(g, W - 1.6, 0.08, 0.08, kit.mat.gunmetal, 0, H - 0.68, tz);
+  }
 
   // TWIN Automatic Dark-Tinted Glass Double Doors aligned directly behind the two 3.3m crimson III monolith aisles!
   if (shellDoorW >= 7.2) {
@@ -3312,6 +4367,8 @@ function buildFuentesRallyInterior(THREE, kit, ctx) {
       venueId: 'rally',
       triggerRadius: 4.1,
     });
+    kit.addExitPlaque(g, { x: -2.25, y: 3.55, z: hd - 0.28, ry: Math.PI, red: true });
+    kit.addExitPlaque(g, { x: 2.25, y: 3.55, z: hd - 0.28, ry: Math.PI, red: true });
   } else {
     kit.addAutomaticSlidingDoors(g, anchor, ctx.slidingDoors, {
       zLocal: hd - 0.14,
@@ -3323,14 +4380,15 @@ function buildFuentesRallyInterior(THREE, kit, ctx) {
       venueId: 'rally',
       triggerRadius: 4.1,
     });
+    kit.addExitPlaque(g, { x: 0, y: 3.55, z: hd - 0.28, ry: Math.PI, red: true });
   }
 
   // Glowing Crimson LED Floor Guide Strips inlaid into Polished Dark Basalt (+0.04 above basalt floor!)
   const stripMat = kit.track(new THREE.MeshStandardMaterial({
-    color: 0xff282e,
-    emissive: 0xe0151a,
-    emissiveIntensity: 2.15,
-    roughness: 0.18,
+    color: 0xff3238,
+    emissive: 0xe6151a,
+    emissiveIntensity: 2.35,
+    roughness: 0.16,
   }));
   ctx.actionHooks.rallyFloorLedMat = stripMat;
   kit.box(g, 0.14, 0.02, D - 1.2, stripMat, -2.25, 0.08, 0);
@@ -3339,27 +4397,30 @@ function buildFuentesRallyInterior(THREE, kit, ctx) {
   // Ribbed Obsidian Architectural Monolith Columns flanking the Vestibule & Hall
   for (let lz = -hd + 3.0; lz <= hd - 2.4; lz += 3.4) {
     kit.box(g, 0.68, H - 0.2, 0.82, kit.mat.gunmetal, -hw + 1.15, H * 0.5, lz);
+    kit.box(g, 0.84, 0.26, 0.96, kit.mat.obsidianWall, -hw + 1.15, 0.17, lz);
     kit.box(g, 0.08, H - 0.6, 0.12, stripMat, -hw + 1.54, H * 0.5, lz);
     kit.box(g, 0.68, H - 0.2, 0.82, kit.mat.gunmetal, hw - 1.15, H * 0.5, lz);
+    kit.box(g, 0.84, 0.26, 0.96, kit.mat.obsidianWall, hw - 1.15, 0.17, lz);
     kit.box(g, 0.08, H - 0.6, 0.12, stripMat, hw - 1.54, H * 0.5, lz);
   }
 
   // --- ZONE A: Illuminated AddToWallet Pass Pedestal (Center VIP Vestibule) ---
   const pedZ = hd - 3.65;
-  kit.box(g, 1.35, 0.14, 1.35, kit.mat.gunmetal, 0, 0.11, pedZ);
-  kit.box(g, 1.42, 0.05, 1.42, stripMat, 0, 0.065, pedZ);
-  kit.box(g, 0.72, 1.12, 0.62, kit.mat.obsidianWall, 0, 0.70, pedZ);
-  // Slanted backlit AddToWallet Pass display slab cleanly perched above pedestal top (ZERO overlap!)
+  kit.box(g, 1.48, 0.08, 1.48, kit.mat.obsidianWall, 0, 0.08, pedZ);
+  kit.box(g, 1.35, 0.14, 1.35, kit.mat.gunmetal, 0, 0.16, pedZ);
+  kit.box(g, 1.42, 0.04, 1.42, stripMat, 0, 0.12, pedZ);
+  kit.box(g, 0.72, 1.12, 0.62, kit.mat.obsidianWall, 0, 0.72, pedZ);
   kit.box(g, 0.86, 1.14, 0.10, kit.mat.gunmetal, 0, 1.80, pedZ + 0.06, -0.30, 0, 0);
 
+  // 100% Zero-Clip 1024x1408 Apple Wallet Pass Screens
   const walletTexDefault = makeWalletPassTexture(THREE, kit.disposables, { verified: false });
   const walletTexArmed = makeWalletPassTexture(THREE, kit.disposables, { verified: true });
   const walletMat = kit.track(new THREE.MeshStandardMaterial({
     map: walletTexDefault,
     emissive: 0xffffff,
     emissiveMap: walletTexDefault,
-    emissiveIntensity: 0.78,
-    roughness: 0.22,
+    emissiveIntensity: 0.85,
+    roughness: 0.20,
   }));
   const walletScreen = new THREE.Mesh(kit.geo.plane, walletMat);
   walletScreen.scale.set(0.76, 1.04, 1);
@@ -3367,12 +4428,27 @@ function buildFuentesRallyInterior(THREE, kit, ctx) {
   walletScreen.rotation.x = -0.30;
   g.add(walletScreen);
 
+  // Signature LTC RectAreaLight #1: Overhead VIP Pedestal Wash
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'rally',
+    color: 0xffe4df,
+    intensity: 3.4,
+    dayIntensity: 3.0,
+    nightIntensity: 4.0,
+    width: 2.6,
+    height: 2.6,
+    x: 0,
+    y: H - 0.75,
+    z: pedZ,
+    rx: -Math.PI * 0.5,
+  });
+
   // Floating rotating crimson holographic verification ring above pedestal
   const holoRingMat = kit.track(new THREE.MeshStandardMaterial({
     color: 0xff3b3b,
-    emissive: 0xe0151a,
-    emissiveIntensity: 2.0,
-    roughness: 0.2,
+    emissive: 0xe6151a,
+    emissiveIntensity: 2.25,
+    roughness: 0.18,
   }));
   const holoRing = new THREE.Mesh(kit.geo.ring, holoRingMat);
   holoRing.scale.setScalar(0.82);
@@ -3389,18 +4465,18 @@ function buildFuentesRallyInterior(THREE, kit, ctx) {
     armed: false,
   };
 
-  // Vestibule Rules Wall Plaque (Left Side Wall)
+  // Zero-Clip Vestibule Rules Wall Plaque (Left Side Wall — fixes 102% clip!)
   const rallyInfoTex = makeSignTexture(THREE, kit.disposables, {
-    width: 1024,
-    height: 360,
+    meshWidth: 5.2,
+    meshHeight: 1.82,
     bg: '#0c0c10',
     bg2: '#1f0b0e',
     border: '#d8161c',
-    borderWidth: 10,
+    bezelColor: '#1b1c22',
     lines: [
-      { text: 'F U E N T E S   R A L L Y   I I I', y: 0.28, font: '900 52px "Space Grotesk", sans-serif', color: '#f5f5f2' },
-      { text: 'SAT DEC 19 · 8:00–11:59 PM MST · CLASSIFIED', y: 0.56, font: '800 30px "JetBrains Mono", monospace', color: '#ff964f' },
-      { text: 'LIVE WALLET PASS · VENUE DROPS 24–72H PRIOR · PHOTO ID', y: 0.82, font: '700 24px "JetBrains Mono", monospace', color: '#ff6e74' },
+      { text: 'FUENTES RALLY III', fontFamily: FONT_SANS, weight: '900', color: '#f5f5f2', letterSpacing: 10 },
+      { text: 'SAT DEC 19 · 8:00–11:59 PM MST · CLASSIFIED', fontFamily: FONT_MONO, weight: '800', color: '#ff964f' },
+      { text: 'LIVE WALLET PASS · VENUE DROPS 24–72H PRIOR · PHOTO ID', fontFamily: FONT_MONO, weight: '700', color: '#ff6e74' },
     ],
   });
   kit.makeSignMesh(g, 5.2, 1.82, rallyInfoTex, {
@@ -3408,41 +4484,60 @@ function buildFuentesRallyInterior(THREE, kit, ctx) {
     y: 2.55,
     z: pedZ,
     ry: Math.PI * 0.5,
-    emissiveIntensity: 0.65,
+    emissiveIntensity: 0.72,
   });
 
   // --- ZONE B: Towering Atmospheric Classified Main Stage Preview Hall (Rear -Z) ---
   const stageZ = -hd + 3.2;
   const stageW = Math.min(11.5, W * 0.62);
-  // Matte-black tiered stage riser & central speaker podium silhouette
   kit.box(g, stageW, 0.44, 3.8, kit.mat.gunmetal, 0, 0.26, stageZ);
   kit.box(g, stageW - 0.8, 0.06, 3.9, stripMat, 0, 0.50, stageZ);
   kit.box(g, 0.72, 1.24, 0.58, kit.mat.obsidianWall, 0, 1.12, stageZ + 0.85);
   kit.box(g, 0.78, 0.06, 0.64, stripMat, 0, 1.72, stageZ + 0.85);
 
-  // Towering Backlit Crimson `I  I  I` Stage Monoliths on Rear Hall Wall + Classified Ceiling Banner
+  // Towering Backlit Crimson `I  I  I` Stage Monoliths on Rear Hall Wall + Dramatic Crimson RectAreaLight!
   const monoZ = -hd + 0.82;
   const monoXs = [-2.2, 0, 2.2];
   for (let i = 0; i < monoXs.length; i++) {
     const mh = i === 1 ? H - 1.0 : H - 1.45;
     kit.box(g, 0.88, mh, 0.42, kit.mat.crimsonLed, monoXs[i], 0.50 + mh * 0.5, monoZ);
   }
+
+  // Signature LTC RectAreaLight #2: Dramatic Crimson Monolith Reflection Wash down polished dark basalt!
+  kit.addAreaLight(g, anchor, ctx, {
+    venueId: 'rally',
+    color: 0xff241c,
+    intensity: 6.4,
+    dayIntensity: 5.4,
+    nightIntensity: 7.5,
+    width: 6.8,
+    height: 4.6,
+    x: 0,
+    y: H * 0.48,
+    z: monoZ + 0.35,
+    rx: 0,
+    ry: Math.PI, // shine forward (+Z) across stage & reflective basalt floor!
+  });
+
+  // Zero-Clip Classified Main Stage Overhead Banner (fixes 96% clip!)
   const rallyBannerTex = makeSignTexture(THREE, kit.disposables, {
-    width: 1024,
-    height: 180,
+    meshWidth: 7.2,
+    meshHeight: 1.15,
     bg: '#0c0a0d',
+    bg2: '#1b0b0e',
     border: '#d8161c',
-    borderWidth: 8,
+    bezelColor: '#1b1c22',
     lines: [
-      { text: 'CLASSIFIED MAIN STAGE · VENUE DROPS 24–72H PRIOR', y: 0.52, font: '800 34px "JetBrains Mono", monospace', color: '#ff8e52' },
+      { text: 'CLASSIFIED MAIN STAGE · VENUE DROPS 24–72H PRIOR', fontFamily: FONT_MONO, weight: '800', color: '#ff9658' },
     ],
   });
   kit.makeSignMesh(g, 7.2, 1.15, rallyBannerTex, {
     x: 0,
     y: H - 1.05,
     z: 0.2,
-    emissiveIntensity: 0.72,
+    emissiveIntensity: 0.78,
   });
+
   // Twin atmospheric crimson floor uplight rings flanking the stage
   for (let s = -1; s <= 1; s += 2) {
     const fRing = new THREE.Mesh(kit.geo.ring, holoRingMat);
@@ -3549,12 +4644,19 @@ export function createVenueInteriors(THREE, anchors = {}) {
     interactiveMeshes: [],
     slidingDoors: [],
     lights: [],
+    areaLights: [],
+    hearthLights: [],
     animatedFlames: [],
     poolWaters: [],
     rallyBeams: [],
     garageGate: null,
     actionHooks: {},
   };
+
+  // Pre-allocated proximity buffer for zero-GC RectAreaLight gating (strictly <= 6 visible <= 8 GPU budget!)
+  const MAX_VISIBLE_AREA_LIGHTS = 6;
+  const areaCandidates = [];
+  let visibleAreaLightCount = 0;
 
   // Build all 6 Phoenix Venues (7 Complete Walk-In Spaces!)
   buildSonestaInterior(THREE, kit, ctx);
@@ -3842,13 +4944,18 @@ export function createVenueInteriors(THREE, anchors = {}) {
       gGate.armLedMat.emissiveIntensity = gGate.open ? 2.1 : 1.5 + Math.sin(elapsed * 4.0) * 0.3;
     }
 
-    // 3. Sonesta Fireplace Ember Flicker
+    // 3. Sonesta Fireplace Ember & Hearth Glow Flicker
     for (let i = 0; i < ctx.animatedFlames.length; i++) {
       const f = ctx.animatedFlames[i];
       const s = 0.86 + Math.sin(elapsed * 8.5 + f.phase) * 0.16 + Math.cos(elapsed * 13.0) * 0.08;
       f.mesh.scale.y = 0.32 * s;
       f.mesh.position.y = f.baseY + (s - 1.0) * 0.06;
-      f.mat.emissiveIntensity = 1.95 + Math.sin(elapsed * 10.5) * 0.45;
+      f.mat.emissiveIntensity = 2.05 + Math.sin(elapsed * 10.5) * 0.48;
+    }
+    for (let i = 0; i < ctx.hearthLights.length; i++) {
+      const hl = ctx.hearthLights[i];
+      const flick = 0.88 + Math.sin(elapsed * 9.2 + hl.phase) * 0.14 + Math.cos(elapsed * 15.4 + hl.phase) * 0.07;
+      hl.light.intensity = hl.base * flick;
     }
 
     // 4. Sonesta Courtyard Pool Water Caustic Scroll
@@ -3910,6 +5017,47 @@ export function createVenueInteriors(THREE, anchors = {}) {
       const l = ctx.lights[i];
       l.light.intensity = l.day + (l.night - l.day) * nightBlend;
     }
+
+    // 8. Proximity-Gated LTC RectAreaLight Manager (strictly <= 6 visible at any moment for 60 FPS WebGL2!)
+    const refX = px !== null ? px : (Number.isFinite(state?.cameraPos?.x) ? state.cameraPos.x : null);
+    const refZ = pz !== null ? pz : (Number.isFinite(state?.cameraPos?.z) ? state.cameraPos.z : null);
+    visibleAreaLightCount = 0;
+
+    if (ctx.areaLights.length > 0) {
+      if (refX === null || refZ === null) {
+        for (let i = 0; i < ctx.areaLights.length; i++) {
+          ctx.areaLights[i].light.visible = false;
+        }
+      } else {
+        areaCandidates.length = 0;
+        for (let i = 0; i < ctx.areaLights.length; i++) {
+          const al = ctx.areaLights[i];
+          const dist = Math.hypot(refX - al.worldX, refZ - al.worldZ);
+          al._dist = dist;
+          al.light.visible = false;
+          if (dist <= al.activateRadius) {
+            areaCandidates.push(al);
+          }
+        }
+        if (areaCandidates.length > 1) {
+          areaCandidates.sort((a, b) => a._dist - b._dist);
+        }
+        const limit = Math.min(MAX_VISIBLE_AREA_LIGHTS, areaCandidates.length);
+        for (let i = 0; i < limit; i++) {
+          const al = areaCandidates[i];
+          const fadeStart = al.activateRadius * 0.72;
+          const fadeSpan = Math.max(0.001, al.activateRadius - fadeStart);
+          const distFade = al._dist <= fadeStart ? 1 : Math.max(0, 1 - (al._dist - fadeStart) / fadeSpan);
+          let baseIntensity = al.day + (al.night - al.day) * nightBlend;
+          if (al.flicker) {
+            baseIntensity *= 0.88 + Math.sin(elapsed * 8.8 + al.flickerPhase) * 0.14 + Math.cos(elapsed * 14.2 + al.flickerPhase) * 0.06;
+          }
+          al.light.intensity = baseIntensity * distFade;
+          al.light.visible = al.light.intensity > 0.02;
+          if (al.light.visible) visibleAreaLightCount++;
+        }
+      }
+    }
   }
 
   function getInteractiveMeshes() {
@@ -3924,12 +5072,15 @@ export function createVenueInteriors(THREE, anchors = {}) {
         venueId: d.venueId,
         openAmount: d.openAmount,
       })),
+      visibleAreaLights: visibleAreaLightCount,
+      totalAreaLights: ctx.areaLights.length,
       lastSoundEvent,
       anchors: resolvedAnchors,
     };
   }
 
   function dispose() {
+    // Only dispose resources created directly by venue-interiors.js (NEVER dispose shared pbr-materials.js library!)
     for (let i = 0; i < kit.disposables.length; i++) {
       kit.disposables[i]?.dispose?.();
     }

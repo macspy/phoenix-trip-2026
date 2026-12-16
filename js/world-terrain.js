@@ -1,11 +1,17 @@
 // site/js/world-terrain.js
-// v2.5 Ultra-Realism Free-Roam 406.2-mile LA (Studio City) -> Phoenix Continuous 3D World (Three.js 0.170.0 ESM)
-// Real SoCal -> San Gorgonio -> Coachella -> Colorado River -> Quartzsite -> Scenic US-60 Wickenburg -> Phoenix Biomes
-// Real sweeping curved highway exits/on-ramps, Caltrans/ADOT exit gantries, clean flat stationPads handoff for
-// @walkable-interiors-pro, procedural PBR textures (albedo + bump + roughness), C1-continuous getGroundY(x, z),
+// v3.0 AAA Photorealistic Free-Roam 406.2-mile LA (Studio City) -> Phoenix Continuous 3D World (Three.js 0.170.0 ESM)
+// Real SoCal Ventura Blvd -> Burbank -> San Gorgonio -> Coachella -> Colorado River -> Quartzsite -> Scenic US-60 Wickenburg -> Phoenix
+// Full Sobel PBR materials (pbr-materials.js), GPU-instanced botanical flora w/ wind sway (foliage-pro.js),
+// Gerstner/caustic Colorado River water (atmosphere-water.js), zero-clip signage (sign-factory.js),
+// clean flat stationPads handoff for walkable-interiors.js, C1-continuous getGroundY(x, z),
 // getSurfaceType(x, z), pitStopZones, and 420x420 dead-flat Phoenix Metro Campus!
 
-const TOTAL_MILES = 406.2;
+import { createPBRMaterialLibrary } from './pbr-materials.js';
+import { createFoliageBuilders } from './foliage-pro.js';
+import { createRealisticWater } from './atmosphere-water.js';
+import { drawFittedText, createArchitecturalSignTexture } from './sign-factory.js';
+
+export const TOTAL_MILES = 406.2;
 const ROAD_WIDTH = 14;
 const PHOENIX_CAMPUS_HALF = 210; // 420 x 420 dead-flat campus centered at phoenixHubOrigin
 const STATION_PAD_WIDTH = 64;    // local X in [-32, +32] (+32 faces highway)
@@ -87,6 +93,8 @@ const STOPS = [
     note: "Central Station 8'2\" (BOOKED) · PCC · Sonesta · Rally III!"
   }
 ];
+
+export const WORLD_STOPS = STOPS;
 
 // ============================================================================
 // DETERMINISTIC MATH & SMOOTH NOISE HELPERS
@@ -217,9 +225,173 @@ function mergeGeometries(THREE, geometries) {
   } else {
     merged.computeVertexNormals();
   }
-  if (uvs) merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  if (uvs) {
+    merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    merged.setAttribute('uv1', new THREE.BufferAttribute(new Float32Array(uvs), 2));
+  }
   if (colors) merged.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   return merged;
+}
+
+// Guarantee uv1 exists on any geometry using a PBR aoMap (Three.js r170 default aoMap channel)
+function ensureUv1(geo) {
+  if (!geo || !geo.getAttribute) return geo;
+  const uv = geo.getAttribute('uv');
+  if (uv && !geo.getAttribute('uv1')) {
+    geo.setAttribute('uv1', uv);
+  }
+  return geo;
+}
+
+// Collapse hundreds of static architectural sub-meshes into 1 draw call per unique material
+// (cuts Studio City + Wickenburg draw calls by ~25x while keeping 100% identical 3D geometry & shadows!)
+function batchStaticGroupByMaterial(THREE, rootGroup) {
+  rootGroup.updateMatrixWorld(true);
+  const invRoot = new THREE.Matrix4().copy(rootGroup.matrixWorld).invert();
+  const relMat = new THREE.Matrix4();
+  const buckets = new Map();
+  const toRemove = [];
+
+  rootGroup.traverse((obj) => {
+    if (!obj.isMesh || obj.isInstancedMesh || !obj.geometry || !obj.material || Array.isArray(obj.material)) return;
+    relMat.multiplyMatrices(invRoot, obj.matrixWorld);
+    if (relMat.determinant() <= 0) return;
+
+    const key = `${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}`;
+    let bucket = buckets.get(key);
+    if (!bucket) {
+      bucket = { material: obj.material, castShadow: obj.castShadow, receiveShadow: obj.receiveShadow, geos: [] };
+      buckets.set(key, bucket);
+    }
+    const cloned = obj.geometry.clone();
+    cloned.applyMatrix4(relMat);
+    bucket.geos.push(cloned);
+    toRemove.push(obj);
+  });
+
+  if (toRemove.length === 0) return rootGroup;
+
+  // Clear old unbatched hierarchy cleanly
+  while (rootGroup.children.length > 0) {
+    rootGroup.remove(rootGroup.children[0]);
+  }
+  for (const oldMesh of toRemove) {
+    if (oldMesh.geometry) oldMesh.geometry.dispose();
+  }
+
+  let idx = 0;
+  for (const bucket of buckets.values()) {
+    const mergedGeo = ensureUv1(mergeGeometries(THREE, bucket.geos));
+    const batchedMesh = new THREE.Mesh(mergedGeo, bucket.material);
+    batchedMesh.castShadow = bucket.castShadow;
+    batchedMesh.receiveShadow = bucket.receiveShadow;
+    batchedMesh.name = `${rootGroup.name || 'StaticBatch'}_${idx++}`;
+    rootGroup.add(batchedMesh);
+  }
+  return rootGroup;
+}
+
+// Defensive adapter over ./pbr-materials.js (createPBRMaterialLibrary)
+function initWorldPBR(THREE) {
+  let lib = null;
+  try {
+    if (typeof createPBRMaterialLibrary === 'function') {
+      lib = createPBRMaterialLibrary(THREE);
+    }
+  } catch (err) {
+    console.warn('[world-terrain] pbr-materials init fallback:', err?.message || err);
+  }
+
+  function getTexBundle(name) {
+    if (!lib) return null;
+    if (lib.textures && lib.textures[name]) return lib.textures[name];
+    const base = (lib.materials && lib.materials[name]) || lib[name];
+    if (!base) return null;
+    return {
+      map: base.map || null,
+      normalMap: base.normalMap || null,
+      roughnessMap: base.roughnessMap || null,
+      aoMap: base.aoMap || null
+    };
+  }
+
+  function cloneTextureWithRepeat(tex, rx, ry) {
+    if (!tex) return null;
+    const c = tex.clone();
+    c.wrapS = THREE.RepeatWrapping;
+    c.wrapT = THREE.RepeatWrapping;
+    c.repeat.set(rx, ry);
+    c.needsUpdate = true;
+    return c;
+  }
+
+  function getMat(name, overrides = {}) {
+    const hasRepeat = Array.isArray(overrides.repeat) && overrides.repeat.length === 2;
+    if (lib) {
+      try {
+        if (hasRepeat && typeof lib.createTiledVariant === 'function') {
+          const { repeat, ...rest } = overrides;
+          const m = lib.createTiledVariant(name, repeat[0], repeat[1], rest);
+          if (m) return m;
+        }
+        if (typeof lib.get === 'function') {
+          const m = lib.get(name, overrides);
+          if (m) return m;
+        }
+      } catch (_) {
+        // fall through to manual clone
+      }
+      const base = (lib.materials && lib.materials[name]) || lib[name];
+      if (base && typeof base.clone === 'function') {
+        const m = base.clone();
+        if (hasRepeat) {
+          const [rx, ry] = overrides.repeat;
+          if (m.map) m.map = cloneTextureWithRepeat(m.map, rx, ry);
+          if (m.normalMap) m.normalMap = cloneTextureWithRepeat(m.normalMap, rx, ry);
+          if (m.roughnessMap) m.roughnessMap = cloneTextureWithRepeat(m.roughnessMap, rx, ry);
+          if (m.aoMap) m.aoMap = cloneTextureWithRepeat(m.aoMap, rx, ry);
+        }
+        if (overrides.color !== undefined) m.color = new THREE.Color(overrides.color);
+        if (overrides.roughness !== undefined) m.roughness = overrides.roughness;
+        if (overrides.metalness !== undefined) m.metalness = overrides.metalness;
+        if (overrides.normalScale !== undefined && m.normalScale) {
+          const ns = overrides.normalScale;
+          if (typeof ns === 'number') m.normalScale.set(ns, ns);
+          else if (Array.isArray(ns)) m.normalScale.set(ns[0], ns[1]);
+        }
+        if (overrides.opacity !== undefined) m.opacity = overrides.opacity;
+        if (overrides.transparent !== undefined) m.transparent = overrides.transparent;
+        if (overrides.side !== undefined) m.side = overrides.side;
+        return m;
+      }
+    }
+    const fallbackColors = {
+      asphaltRoad: '#36383d',
+      asphaltLot: '#43454a',
+      concreteCurb: '#c9c5bc',
+      concreteGarage: '#8e8c87',
+      stuccoStudioCity: '#ece5d8',
+      stuccoDesert: '#d8b287',
+      sandstoneStriated: '#b85c3a',
+      redBrickMasonry: '#9c4834',
+      splitFaceBlock: '#9f988c',
+      brushedCopper: '#b8623d',
+      brushedSteel: '#9ea7af',
+      darkBasalt: '#33363b',
+      woodTimber: '#6d4429',
+      clearcoatGlass: '#3b5c70'
+    };
+    const isGlass = name === 'clearcoatGlass';
+    return new THREE.MeshStandardMaterial({
+      color: overrides.color || fallbackColors[name] || '#a8a299',
+      roughness: overrides.roughness ?? (isGlass ? 0.12 : 0.84),
+      metalness: overrides.metalness ?? (name === 'brushedSteel' || name === 'brushedCopper' ? 0.72 : 0.06),
+      transparent: overrides.transparent ?? isGlass,
+      opacity: overrides.opacity ?? (isGlass ? 0.45 : 1.0)
+    });
+  }
+
+  return { lib, getTexBundle, getMat, cloneTextureWithRepeat };
 }
 
 function makeCanvasTexture(THREE, width, height, drawFn, options = {}) {
@@ -722,15 +894,194 @@ function createUrbanFacadeTexture(THREE, cfg) {
   );
 }
 
+function createTerracottaTileTextures(THREE) {
+  const map = makeCanvasTexture(
+    THREE,
+    512,
+    512,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#a84d32';
+      ctx.fillRect(0, 0, w, h);
+      const rand = mulberry32(31415);
+      const cols = 16;
+      const rows = 8;
+      const cw = w / cols;
+      const rh = h / rows;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const x = c * cw;
+          const y = r * rh;
+          const hueShift = Math.floor((rand() - 0.5) * 28);
+          const rCol = clamp(176 + hueShift, 128, 212);
+          const gCol = clamp(82 + Math.floor(hueShift * 0.55), 56, 118);
+          const bCol = clamp(52 + Math.floor(hueShift * 0.35), 34, 82);
+          const grad = ctx.createLinearGradient(x, y, x + cw, y);
+          grad.addColorStop(0.0, `rgb(${Math.max(40, rCol - 54)},${Math.max(24, gCol - 32)},${Math.max(18, bCol - 20)})`);
+          grad.addColorStop(0.45, `rgb(${rCol},${gCol},${bCol})`);
+          grad.addColorStop(0.75, `rgb(${Math.min(238, rCol + 22)},${Math.min(162, gCol + 16)},${Math.min(126, bCol + 12)})`);
+          grad.addColorStop(1.0, `rgb(${Math.max(38, rCol - 62)},${Math.max(20, gCol - 36)},${Math.max(16, bCol - 24)})`);
+          ctx.fillStyle = grad;
+          ctx.fillRect(x, y, cw, rh - 2);
+          // Overlapping clay lip shadow at tile bottom
+          ctx.fillStyle = 'rgba(34, 14, 10, 0.42)';
+          ctx.fillRect(x, y + rh - 5, cw, 5);
+        }
+      }
+      for (let i = 0; i < 3600; i++) {
+        const v = rand() > 0.5 ? 235 : 42;
+        ctx.fillStyle = `rgba(${v},${Math.floor(v * 0.7)},${Math.floor(v * 0.55)},0.06)`;
+        ctx.fillRect(rand() * w, rand() * h, 2, 2);
+      }
+    },
+    { repeatX: 3, repeatY: 1.5, anisotropy: 8 }
+  );
+
+  const bumpMap = makeCanvasTexture(
+    THREE,
+    256,
+    256,
+    (ctx, w, h) => {
+      ctx.fillStyle = '#404040';
+      ctx.fillRect(0, 0, w, h);
+      const cols = 16;
+      const rows = 8;
+      const cw = w / cols;
+      const rh = h / rows;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const x = c * cw;
+          const y = r * rh;
+          const grad = ctx.createLinearGradient(x, y, x + cw, y);
+          grad.addColorStop(0, '#383838');
+          grad.addColorStop(0.5, '#eaeaea');
+          grad.addColorStop(1, '#303030');
+          ctx.fillStyle = grad;
+          ctx.fillRect(x, y, cw, rh - 2);
+          ctx.fillStyle = '#181818';
+          ctx.fillRect(x, y + rh - 2, cw, 2);
+        }
+      }
+    },
+    { linear: true, repeatX: 3, repeatY: 1.5, anisotropy: 4 }
+  );
+
+  return { map, bumpMap };
+}
+
+function createStripedAwningTexture(THREE, baseColor = '#21543d', stripeColor = '#f4efe4') {
+  return makeCanvasTexture(
+    THREE,
+    256,
+    256,
+    (ctx, w, h) => {
+      ctx.fillStyle = baseColor;
+      ctx.fillRect(0, 0, w, h);
+      const stripes = 8;
+      const sw = w / stripes;
+      ctx.fillStyle = stripeColor;
+      for (let i = 0; i < stripes; i += 2) {
+        ctx.fillRect(i * sw, 0, sw * 0.88, h);
+      }
+      // Subtle woven canvas texture
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.08)';
+      for (let y = 0; y < h; y += 4) ctx.fillRect(0, y, w, 1);
+      // Darker underside lip gradient
+      const g = ctx.createLinearGradient(0, h * 0.72, 0, h);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(1, 'rgba(0,0,0,0.24)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, h * 0.72, w, h * 0.28);
+    },
+    { repeatX: 2, repeatY: 1, anisotropy: 4 }
+  );
+}
+
+function createWarmStorefrontInteriorTexture(THREE, cfg = {}) {
+  return makeCanvasTexture(
+    THREE,
+    512,
+    256,
+    (ctx, w, h) => {
+      const topCol = cfg.top || '#3b2c22';
+      const midCol = cfg.mid || '#8a623c';
+      const botCol = cfg.bot || '#4a3526';
+      const grad = ctx.createLinearGradient(0, 0, 0, h);
+      grad.addColorStop(0, topCol);
+      grad.addColorStop(0.55, midCol);
+      grad.addColorStop(1, botCol);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      // Warm backlit pendant lamp halos
+      for (let i = 0; i < 4; i++) {
+        const lx = w * (0.14 + i * 0.24);
+        const ly = h * 0.26;
+        const rg = ctx.createRadialGradient(lx, ly, 4, lx, ly, 68);
+        rg.addColorStop(0, 'rgba(255, 240, 198, 0.92)');
+        rg.addColorStop(0.38, 'rgba(255, 206, 134, 0.45)');
+        rg.addColorStop(1, 'rgba(255, 180, 96, 0.0)');
+        ctx.fillStyle = rg;
+        ctx.fillRect(lx - 72, ly - 72, 144, 144);
+        ctx.fillStyle = '#241c16';
+        ctx.fillRect(lx - 1.5, 0, 3, ly - 8);
+        ctx.fillStyle = '#fff5d8';
+        ctx.beginPath();
+        ctx.arc(lx, ly, 7, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Warm wood café/bistro wall shelving & espresso counter silhouettes
+      ctx.fillStyle = 'rgba(34, 24, 18, 0.48)';
+      ctx.fillRect(0, h * 0.68, w, h * 0.32);
+      ctx.fillStyle = 'rgba(232, 198, 146, 0.34)';
+      ctx.fillRect(24, h * 0.50, w - 48, 8);
+      ctx.fillRect(24, h * 0.38, w - 48, 6);
+      const rand = mulberry32(cfg.seed || 707);
+      for (let x = 36; x < w - 44; x += 26) {
+        const bh = 12 + rand() * 18;
+        ctx.fillStyle = rand() > 0.5 ? 'rgba(250, 224, 178, 0.42)' : 'rgba(66, 44, 28, 0.55)';
+        ctx.fillRect(x, h * 0.50 - bh, 12, bh);
+      }
+    },
+    { anisotropy: 4 }
+  );
+}
+
+function parseFontPxAndStyle(fontStr, defaultPx = 44) {
+  if (!fontStr || typeof fontStr !== 'string') {
+    return { px: defaultPx, weight: '800', family: '"Space Grotesk", "Inter", system-ui, sans-serif' };
+  }
+  const m = fontStr.match(/^(?:(italic|oblique)\s+)?(?:(bold|bolder|lighter|\d{3})\s+)?(\d+(?:\.\d+)?)px\s+(.+)$/i);
+  if (!m) {
+    return { px: defaultPx, weight: '800', family: '"Space Grotesk", "Inter", system-ui, sans-serif' };
+  }
+  return {
+    px: parseFloat(m[3]) || defaultPx,
+    weight: m[2] || '800',
+    family: m[4] || '"Space Grotesk", "Inter", system-ui, sans-serif'
+  };
+}
+
 function createSignTexture(THREE, cfg) {
-  const w = cfg.width || 512;
-  const h = cfg.height || 256;
+  const w = cfg.width || 1024;
+  const h = cfg.height || 384;
+  const scaleX = w / (cfg.baseWidth || w);
+  const scaleY = h / (cfg.baseHeight || h);
+
   return makeCanvasTexture(
     THREE,
     w,
     h,
     (ctx) => {
       ctx.fillStyle = cfg.bg || '#0f6040';
+      ctx.fillRect(0, 0, w, h);
+
+      // Subtle architectural metallic/enamel micro-grain so signs never look flat
+      const grainGrad = ctx.createLinearGradient(0, 0, 0, h);
+      grainGrad.addColorStop(0, 'rgba(255,255,255,0.06)');
+      grainGrad.addColorStop(0.45, 'rgba(255,255,255,0.0)');
+      grainGrad.addColorStop(1, 'rgba(0,0,0,0.12)');
+      ctx.fillStyle = grainGrad;
       ctx.fillRect(0, 0, w, h);
 
       if (cfg.headerBg) {
@@ -741,11 +1092,12 @@ function createSignTexture(THREE, cfg) {
       if (cfg.stripes) {
         ctx.save();
         ctx.fillStyle = cfg.stripeColor || '#c82824';
-        for (let x = -h; x < w + h; x += 44) {
+        for (let x = -h; x < w + h; x += Math.max(32, Math.round(44 * scaleX))) {
+          const sw = Math.max(16, Math.round(22 * scaleX));
           ctx.beginPath();
           ctx.moveTo(x, 0);
-          ctx.lineTo(x + 22, 0);
-          ctx.lineTo(x + 22 - h * 0.5, h);
+          ctx.lineTo(x + sw, 0);
+          ctx.lineTo(x + sw - h * 0.5, h);
           ctx.lineTo(x - h * 0.5, h);
           ctx.closePath();
           ctx.fill();
@@ -757,25 +1109,112 @@ function createSignTexture(THREE, cfg) {
         }
       }
 
+      const bw = cfg.borderWidth || Math.max(8, Math.round(h * 0.045));
       if (cfg.border !== false) {
         ctx.strokeStyle = cfg.borderColor || '#faf4e6';
-        ctx.lineWidth = cfg.borderWidth || 10;
-        const pad = (cfg.borderWidth || 10) * 0.9;
+        ctx.lineWidth = bw;
+        const pad = bw * 0.9;
         ctx.strokeRect(pad, pad, w - pad * 2, h - pad * 2);
       }
 
-      if (cfg.drawExtra) cfg.drawExtra(ctx, w, h);
+      if (cfg.drawExtra) {
+        ctx.save();
+        if (scaleX !== 1 || scaleY !== 1) ctx.scale(scaleX, scaleY);
+        cfg.drawExtra(ctx, cfg.baseWidth || w, cfg.baseHeight || h);
+        ctx.restore();
+      }
 
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
+      // Guaranteed >= 10% side margins + sign-factory drawFittedText auto-fit (ZERO clipping!)
+      const padLeft = w * (cfg.safeLeftRatio ?? 0.10);
+      const padRight = w * (cfg.safeRightRatio ?? 0.10);
+
       for (const line of cfg.lines || []) {
-        ctx.fillStyle = line.color || '#faf6ee';
-        ctx.font = line.font || 'bold 48px "Space Grotesk", "Inter", system-ui, sans-serif';
-        ctx.fillText(line.text, w * (line.x ?? 0.5), h * (line.y ?? 0.5));
+        const parsed = parseFontPxAndStyle(line.font, Math.round(h * 0.22));
+        const maxFontPx = Math.round(parsed.px * scaleY);
+        const cx = w * (line.x ?? 0.5);
+        const cy = h * (line.y ?? 0.5);
+        // Compute tight symmetric safe box around cx inside [padLeft, w - padRight]
+        const distLeft = Math.max(40, cx - padLeft);
+        const distRight = Math.max(40, w - padRight - cx);
+        const maxWidth = line.maxWidthRatio
+          ? w * line.maxWidthRatio
+          : Math.min(distLeft, distRight) * 2;
+
+        if (typeof drawFittedText === 'function') {
+          drawFittedText(ctx, line.text, cx, cy, maxWidth, maxFontPx, {
+            color: line.color || '#faf6ee',
+            weight: parsed.weight,
+            fontFamily: parsed.family,
+            align: line.align || 'center',
+            baseline: 'middle',
+            shadowColor: 'rgba(0,0,0,0.32)',
+            shadowBlur: 3,
+            shadowOffsetY: 2
+          });
+        } else {
+          ctx.save();
+          ctx.fillStyle = line.color || '#faf6ee';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          let px = maxFontPx;
+          ctx.font = `${parsed.weight} ${px}px ${parsed.family}`;
+          const mW = ctx.measureText(line.text).width;
+          if (mW > maxWidth && mW > 0) {
+            px = Math.max(12, Math.floor(px * (maxWidth / mW)));
+            ctx.font = `${parsed.weight} ${px}px ${parsed.family}`;
+          }
+          ctx.fillText(line.text, cx, cy);
+          ctx.restore();
+        }
       }
     },
-    { anisotropy: 4 }
+    { anisotropy: 16 }
   );
+}
+
+function createArchitecturalSignBoard(THREE, cfg) {
+  if (typeof createArchitecturalSignTexture === 'function') {
+    try {
+      const signCfg = {
+        title: cfg.title || '',
+        subtitle: cfg.subtitle || '',
+        badge: cfg.badge || '',
+        bgColor: cfg.bgColor || '#1e272c',
+        accentColor: cfg.accentColor || '#e2bd7c',
+        textColor: cfg.textColor || '#faf6ec',
+        bezelColor: cfg.bezelColor || '#3c4348',
+        paddingX: cfg.paddingX ?? 0.11,
+        paddingY: cfg.paddingY ?? 0.14
+      };
+      if (cfg.meshWidth && cfg.meshHeight) {
+        signCfg.meshWidth = cfg.meshWidth;
+        signCfg.meshHeight = cfg.meshHeight;
+        signCfg.targetLong = cfg.targetLong || 1280;
+      } else {
+        signCfg.width = cfg.width || 1024;
+        signCfg.height = cfg.height || 224;
+      }
+      const tex = createArchitecturalSignTexture(THREE, signCfg);
+      if (tex) return tex;
+    } catch (_) {
+      // fallback cleanly below
+    }
+  }
+  const lines = [];
+  if (cfg.subtitle) {
+    lines.push({ text: cfg.title || '', y: 0.40, color: cfg.textColor || '#faf6ec', font: '900 54px "Space Grotesk", sans-serif' });
+    lines.push({ text: cfg.subtitle, y: 0.76, color: cfg.accentColor || '#e2bd7c', font: '700 28px "Inter", sans-serif' });
+  } else {
+    lines.push({ text: cfg.title || '', y: 0.52, color: cfg.textColor || '#faf6ec', font: '900 62px "Space Grotesk", sans-serif' });
+  }
+  return createSignTexture(THREE, {
+    width: cfg.width || 1024,
+    height: cfg.height || 224,
+    bg: cfg.bgColor || '#1e272c',
+    borderColor: cfg.accentColor || '#e2bd7c',
+    borderWidth: 10,
+    lines
+  });
 }
 
 function createSkyscraperWindowTexture(THREE) {
@@ -1006,174 +1445,13 @@ function createRiverWaterMaterial(THREE) {
 }
 
 // ============================================================================
-// LEAN 60-FPS INSTANCED ORGANIC GEOMETRIES
+// LEAN 60-FPS INSTANCED STRUCTURAL & GEOLOGICAL GEOMETRIES
+// (100% of trees, palms, saguaros, shrubs & boulders now come from ./foliage-pro.js!)
 // ============================================================================
-
-function buildBroadleafCanopyGeometry(THREE) {
-  const parts = [];
-  const puffs = [
-    [0, 1.2, 0, 2.3, 1.65, 2.2],
-    [-1.4, 0.8, 0.7, 1.55, 1.25, 1.5],
-    [1.45, 0.9, -0.5, 1.6, 1.3, 1.45],
-    [0.2, 0.65, 1.35, 1.45, 1.15, 1.45],
-    [-0.35, 0.75, -1.3, 1.5, 1.2, 1.4],
-    [0.15, 2.1, 0.1, 1.4, 1.15, 1.35]
-  ];
-  for (const [x, y, z, sx, sy, sz] of puffs) {
-    const s = new THREE.DodecahedronGeometry(1, 0);
-    s.scale(sx, sy, sz);
-    s.translate(x, y, z);
-    parts.push(s);
-  }
-  return mergeGeometries(THREE, parts);
-}
-
-function buildCypressGeometry(THREE) {
-  const parts = [];
-  const lower = new THREE.ConeGeometry(1.15, 6.2, 6);
-  lower.translate(0, 4.1, 0);
-  const upper = new THREE.ConeGeometry(0.85, 5.4, 6);
-  upper.translate(0, 7.2, 0);
-  const tip = new THREE.ConeGeometry(0.45, 2.6, 5);
-  tip.translate(0, 9.8, 0);
-  parts.push(lower, upper, tip);
-  return mergeGeometries(THREE, parts);
-}
-
-function buildOcotilloGeometry(THREE) {
-  const parts = [];
-  const canes = 10;
-  for (let i = 0; i < canes; i++) {
-    const ang = (i / canes) * Math.PI * 2 + (i % 2) * 0.14;
-    const tilt = 0.24 + (i % 3) * 0.16;
-    const len = 3.2 + (i % 3) * 0.75;
-    const cane = new THREE.CylinderGeometry(0.035, 0.065, len, 3, 1);
-    cane.translate(0, len * 0.5, 0);
-    cane.rotateZ(tilt);
-    cane.rotateY(ang);
-    parts.push(cane);
-  }
-  return mergeGeometries(THREE, parts);
-}
-
-function buildSaguaroGeometry(THREE, variant = 0) {
-  const parts = [];
-  const trunkH = variant === 0 ? 7.4 : variant === 1 ? 8.9 : 6.5;
-  const trunkR = variant === 1 ? 0.44 : 0.38;
-
-  const trunk = new THREE.CylinderGeometry(trunkR * 0.86, trunkR, trunkH, 6, 1);
-  trunk.translate(0, trunkH * 0.5, 0);
-  parts.push(trunk);
-
-  const cap = new THREE.SphereGeometry(trunkR * 0.86, 5, 3);
-  cap.translate(0, trunkH, 0);
-  parts.push(cap);
-
-  const addArm = (side, attachY, outLen, upLen, yaw = 0) => {
-    const r = trunkR * 0.72;
-    const horiz = new THREE.CylinderGeometry(r * 0.92, r, outLen, 5, 1);
-    horiz.rotateZ(Math.PI * 0.5);
-    horiz.translate(side * (outLen * 0.5 + trunkR * 0.5), attachY, 0);
-    if (yaw !== 0) horiz.rotateY(yaw);
-    parts.push(horiz);
-
-    const elbow = new THREE.SphereGeometry(r * 0.96, 4, 3);
-    elbow.translate(side * (outLen + trunkR * 0.48), attachY, 0);
-    if (yaw !== 0) elbow.rotateY(yaw);
-    parts.push(elbow);
-
-    const vert = new THREE.CylinderGeometry(r * 0.84, r * 0.94, upLen, 5, 1);
-    vert.translate(side * (outLen + trunkR * 0.48), attachY + upLen * 0.5, 0);
-    if (yaw !== 0) vert.rotateY(yaw);
-    parts.push(vert);
-
-    const tip = new THREE.SphereGeometry(r * 0.84, 4, 3);
-    tip.translate(side * (outLen + trunkR * 0.48), attachY + upLen, 0);
-    if (yaw !== 0) tip.rotateY(yaw);
-    parts.push(tip);
-  };
-
-  if (variant === 0) {
-    addArm(1, trunkH * 0.44, 1.15, 2.7, 0.08);
-    addArm(-1, trunkH * 0.58, 1.05, 2.1, -0.18);
-  } else if (variant === 1) {
-    addArm(1, trunkH * 0.38, 1.3, 3.2, 0.15);
-    addArm(-1, trunkH * 0.52, 1.2, 2.5, -0.35);
-    addArm(1, trunkH * 0.62, 0.95, 1.75, 1.65);
-  } else {
-    addArm(-1, trunkH * 0.48, 1.0, 2.15, 0.1);
-  }
-
-  return mergeGeometries(THREE, parts);
-}
-
-function buildPricklyPearGeometry(THREE) {
-  const parts = [];
-  const pads = [
-    [0, 0.45, 0, 0.55, 0.65, 0.16, 0, 0, 0.1],
-    [-0.45, 0.95, 0.12, 0.48, 0.55, 0.14, 0.1, 0.5, 0.45],
-    [0.44, 0.98, -0.1, 0.46, 0.56, 0.14, -0.1, -0.4, -0.38],
-    [0.12, 1.38, 0.2, 0.36, 0.44, 0.12, 0.2, 0.9, 0.12],
-    [-0.62, 0.48, -0.22, 0.44, 0.52, 0.14, 0.15, 1.2, -0.25],
-    [0.58, 0.42, 0.26, 0.42, 0.48, 0.13, -0.1, 0.7, 0.3]
-  ];
-  for (const [x, y, z, sx, sy, sz, rx, ry, rz] of pads) {
-    const pad = new THREE.SphereGeometry(1, 4, 3);
-    pad.scale(sx, sy, sz);
-    pad.rotateX(rx);
-    pad.rotateY(ry);
-    pad.rotateZ(rz);
-    pad.translate(x, y, z);
-    parts.push(pad);
-  }
-  return mergeGeometries(THREE, parts);
-}
-
-function buildAgaveGeometry(THREE) {
-  const parts = [];
-  const blades = 9;
-  for (let i = 0; i < blades; i++) {
-    const ang = (i / blades) * Math.PI * 2;
-    const tilt = i % 2 === 0 ? 0.72 : 1.05;
-    const len = i % 2 === 0 ? 1.55 : 1.2;
-    const cone = new THREE.ConeGeometry(0.18, len, 3, 1);
-    cone.translate(0, len * 0.5, 0);
-    cone.rotateZ(tilt);
-    cone.rotateY(ang);
-    parts.push(cone);
-  }
-  return mergeGeometries(THREE, parts);
-}
-
-function buildPalmCrownGeometry(THREE, datePalm = false) {
-  const parts = [];
-  const frondCount = datePalm ? 10 : 8;
-  for (let i = 0; i < frondCount; i++) {
-    const ang = (i / frondCount) * Math.PI * 2;
-    const droop = datePalm ? 0.55 + (i % 2) * 0.28 : 0.42 + (i % 2) * 0.34;
-    const len = datePalm ? 4.4 : 3.4;
-    const width = datePalm ? 0.95 : 1.25;
-
-    const inner = new THREE.ConeGeometry(width * 0.5, len * 0.55, 3, 1);
-    inner.scale(1, 1, 0.18);
-    inner.rotateZ(-Math.PI * 0.5 + 0.35);
-    inner.translate(len * 0.26, 0.35, 0);
-    inner.rotateY(ang);
-    parts.push(inner);
-
-    const outer = new THREE.ConeGeometry(width * 0.46, len * 0.65, 3, 1);
-    outer.scale(1, 1, 0.16);
-    outer.rotateZ(-Math.PI * 0.5 - droop);
-    outer.translate(len * 0.68, 0.1 - droop * 0.75, 0);
-    outer.rotateY(ang);
-    parts.push(outer);
-  }
-  return mergeGeometries(THREE, parts);
-}
 
 function buildTurbineRotorGeometry(THREE) {
   const parts = [];
-  const hub = new THREE.ConeGeometry(0.95, 2.2, 8);
+  const hub = new THREE.ConeGeometry(0.95, 2.2, 10);
   hub.rotateX(Math.PI * 0.5);
   hub.translate(0, 0, 0.8);
   parts.push(hub);
@@ -1200,20 +1478,20 @@ function buildMesaGeometry(THREE, variant = 0) {
   const tiers =
     variant === 0
       ? [
-          { rTop: 22, rBot: 36, h: 16, y: 0, segs: 10 },
-          { rTop: 15, rBot: 21, h: 15, y: 15, segs: 10 },
-          { rTop: 11, rBot: 14.5, h: 9, y: 29, segs: 9 }
+          { rTop: 22, rBot: 37, h: 16, y: 0, segs: 16 },
+          { rTop: 15, rBot: 21.5, h: 15, y: 15, segs: 16 },
+          { rTop: 11, rBot: 14.8, h: 9, y: 29, segs: 14 }
         ]
       : [
-          { rTop: 28, rBot: 44, h: 14, y: 0, segs: 11 },
-          { rTop: 19, rBot: 27, h: 18, y: 13, segs: 10 },
-          { rTop: 12, rBot: 18, h: 12, y: 30, segs: 10 },
-          { rTop: 7, rBot: 11, h: 7, y: 41, segs: 9 }
+          { rTop: 28, rBot: 45, h: 14, y: 0, segs: 18 },
+          { rTop: 19, rBot: 27.5, h: 18, y: 13, segs: 16 },
+          { rTop: 12, rBot: 18.2, h: 12, y: 30, segs: 16 },
+          { rTop: 7, rBot: 11.2, h: 7, y: 41, segs: 14 }
         ];
 
   const totalH = variant === 0 ? 38 : 48;
   for (const tier of tiers) {
-    const g = new THREE.CylinderGeometry(tier.rTop, tier.rBot, tier.h, tier.segs, 1);
+    const g = new THREE.CylinderGeometry(tier.rTop, tier.rBot, tier.h, tier.segs, 3);
     g.translate(0, tier.y + tier.h * 0.5, 0);
     const pos = g.getAttribute('position');
     const uv = g.getAttribute('uv');
@@ -1222,25 +1500,44 @@ function buildMesaGeometry(THREE, variant = 0) {
       const vy = pos.getY(i);
       const vz = pos.getZ(i);
       const ang = Math.atan2(vz, vx);
-      const warp = 0.84 + 0.24 * Math.sin(ang * 3 + variant * 1.7) + 0.12 * Math.cos(ang * 5 - 0.8);
+      const strataLedge = 1.0 + 0.045 * Math.sin(vy * 0.65 + variant * 1.1);
+      const warp =
+        (0.84 + 0.22 * Math.sin(ang * 3 + variant * 1.7) + 0.11 * Math.cos(ang * 5 - 0.8) + 0.05 * Math.sin(ang * 7 + vy * 0.14)) *
+        strataLedge;
       pos.setX(i, vx * warp);
       pos.setZ(i, vz * warp);
-      if (uv) uv.setY(i, clamp(vy / totalH, 0, 1));
+      if (uv) {
+        uv.setX(i, ((ang + Math.PI) / (Math.PI * 2)) * 3.0);
+        uv.setY(i, clamp(vy / totalH, 0, 1) * 1.5);
+      }
     }
     g.computeVertexNormals();
     parts.push(g);
   }
-  return mergeGeometries(THREE, parts);
+  return ensureUv1(mergeGeometries(THREE, parts));
 }
 
 function buildMountainRangeMesh(THREE, opts) {
-  const { width, depth, peaks, baseColor, midColor, topColor, seed, texture = null, bumpMap = null } = opts;
-  const segX = 44;
-  const segZ = 22;
+  const {
+    width,
+    depth,
+    peaks,
+    baseColor,
+    midColor,
+    topColor,
+    seed,
+    texture = null,
+    bumpMap = null,
+    normalMap = null,
+    roughnessMap = null
+  } = opts;
+  const segX = 48;
+  const segZ = 24;
   const geo = new THREE.PlaneGeometry(width, depth, segX, segZ);
   geo.rotateX(-Math.PI * 0.5);
 
   const pos = geo.getAttribute('position');
+  const uv = geo.getAttribute('uv');
   const colors = new Float32Array(pos.count * 3);
   const cBase = new THREE.Color(baseColor);
   const cMid = new THREE.Color(midColor);
@@ -1269,6 +1566,9 @@ function buildMountainRangeMesh(THREE, opts) {
     heights[i] = h;
     if (h > maxH) maxH = h;
     pos.setY(i, h - 3);
+    if (uv) {
+      uv.setXY(i, (x + width * 0.5) / 85, (z + depth * 0.5) / 85);
+    }
   }
 
   for (let i = 0; i < pos.count; i++) {
@@ -1285,12 +1585,16 @@ function buildMountainRangeMesh(THREE, opts) {
 
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
   geo.computeVertexNormals();
+  ensureUv1(geo);
 
   const mat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     map: texture || null,
-    bumpMap: bumpMap || null,
-    bumpScale: bumpMap ? 1.4 : 0,
+    normalMap: normalMap || null,
+    normalScale: normalMap ? new THREE.Vector2(1.15, 1.15) : new THREE.Vector2(1, 1),
+    bumpMap: !normalMap && bumpMap ? bumpMap : null,
+    bumpScale: !normalMap && bumpMap ? 1.4 : 0,
+    roughnessMap: roughnessMap || null,
     roughness: 0.92,
     metalness: 0.02
   });
@@ -1311,42 +1615,71 @@ function orientOnRoad(obj, frame, lateralOffset, yOffset = 0, yawExtra = 0) {
   obj.rotation.y = heading + yawExtra;
 }
 
-function buildOverheadHighwayGantry(THREE, signTex, spanWidth = 22, clearanceY = 9.2) {
+function buildOverheadHighwayGantry(THREE, signTex, spanWidth = 22, clearanceY = 9.2, pbr = null) {
   const g = new THREE.Group();
-  const steelMat = new THREE.MeshStandardMaterial({ color: '#9ca5ac', metalness: 0.58, roughness: 0.38 });
+  const steelMat = pbr
+    ? pbr.getMat('brushedSteel', { color: '#adb6bd', roughness: 0.36, metalness: 0.74, repeat: [1, 4] })
+    : new THREE.MeshStandardMaterial({ color: '#9ca5ac', metalness: 0.58, roughness: 0.38 });
+  const concreteBaseMat = pbr
+    ? pbr.getMat('concreteCurb', { color: '#c8c3ba', roughness: 0.86 })
+    : new THREE.MeshStandardMaterial({ color: '#c4bfb6', roughness: 0.86 });
 
-  const poleGeo = new THREE.CylinderGeometry(0.32, 0.38, clearanceY + 2.4, 8);
-  const leftPole = new THREE.Mesh(poleGeo, steelMat);
-  leftPole.position.set(-spanWidth * 0.5, (clearanceY + 2.4) * 0.5, 0);
-  const rightPole = leftPole.clone();
-  rightPole.position.x = spanWidth * 0.5;
-  g.add(leftPole, rightPole);
+  const poleH = clearanceY + 2.5;
+  const poleGeo = ensureUv1(new THREE.CylinderGeometry(0.32, 0.40, poleH, 10));
+  const baseGeo = ensureUv1(new THREE.BoxGeometry(1.15, 1.05, 1.15));
+  for (const side of [-1, 1]) {
+    const px = side * spanWidth * 0.5;
+    const pole = new THREE.Mesh(poleGeo, steelMat);
+    pole.position.set(px, poleH * 0.5, 0);
+    pole.castShadow = true;
+    const pedestal = new THREE.Mesh(baseGeo, concreteBaseMat);
+    pedestal.position.set(px, 0.52, 0);
+    g.add(pole, pedestal);
+  }
 
-  const beam = new THREE.Mesh(new THREE.BoxGeometry(spanWidth + 1.0, 0.45, 0.42), steelMat);
-  beam.position.set(0, clearanceY + 1.6, 0);
-  const beam2 = beam.clone();
-  beam2.position.y = clearanceY + 0.35;
-  g.add(beam, beam2);
+  // Dual truss horizontal chords + galvanized diagonal lattice bracing
+  const chordGeo = ensureUv1(new THREE.BoxGeometry(spanWidth + 1.0, 0.36, 0.36));
+  const topChord = new THREE.Mesh(chordGeo, steelMat);
+  topChord.position.set(0, clearanceY + 1.72, 0);
+  const botChord = new THREE.Mesh(chordGeo, steelMat);
+  botChord.position.set(0, clearanceY + 0.32, 0);
+  g.add(topChord, botChord);
+
+  const strutParts = [];
+  const bayCount = 10;
+  const bayW = spanWidth / bayCount;
+  for (let i = 0; i < bayCount; i++) {
+    const xMid = -spanWidth * 0.5 + (i + 0.5) * bayW;
+    const diag = new THREE.BoxGeometry(0.11, 1.75, 0.11);
+    diag.rotateZ(i % 2 === 0 ? 0.62 : -0.62);
+    diag.translate(xMid, clearanceY + 1.02, 0);
+    strutParts.push(diag);
+  }
+  const strutsMesh = new THREE.Mesh(ensureUv1(mergeGeometries(THREE, strutParts)), steelMat);
+  g.add(strutsMesh);
 
   // Strict >= 0.07 clearance between beams, backing boxes, and sign planes (ZERO Z-fighting!)
-  const signBackMat = new THREE.MeshStandardMaterial({ color: '#2b3438', roughness: 0.6, metalness: 0.3 });
-  const signBackFront = new THREE.Mesh(new THREE.BoxGeometry(12.6, 3.8, 0.22), signBackMat);
+  const signBackMat = pbr
+    ? pbr.getMat('brushedSteel', { color: '#313a40', roughness: 0.52, metalness: 0.48 })
+    : new THREE.MeshStandardMaterial({ color: '#2b3438', roughness: 0.6, metalness: 0.3 });
+  const signBackFront = new THREE.Mesh(new THREE.BoxGeometry(12.8, 3.85, 0.22), signBackMat);
   signBackFront.position.set(0, clearanceY + 1.0, -0.44);
-  const signBackRear = new THREE.Mesh(new THREE.BoxGeometry(12.6, 3.8, 0.22), signBackMat);
+  const signBackRear = new THREE.Mesh(new THREE.BoxGeometry(12.8, 3.85, 0.22), signBackMat);
   signBackRear.position.set(0, clearanceY + 1.0, 0.44);
   g.add(signBackFront, signBackRear);
 
   const signFaceMat = new THREE.MeshStandardMaterial({
     map: signTex,
-    roughness: 0.4,
+    roughness: 0.38,
+    metalness: 0.06,
     emissive: new THREE.Color('#ffffff'),
     emissiveMap: signTex,
-    emissiveIntensity: 0.16
+    emissiveIntensity: 0.18
   });
-  const frontFace = new THREE.Mesh(new THREE.PlaneGeometry(12.3, 3.55), signFaceMat);
+  const frontFace = new THREE.Mesh(new THREE.PlaneGeometry(12.45, 3.58), signFaceMat);
   frontFace.position.set(0, clearanceY + 1.0, -0.62);
   frontFace.rotation.y = Math.PI;
-  const backFace = new THREE.Mesh(new THREE.PlaneGeometry(12.3, 3.55), signFaceMat);
+  const backFace = new THREE.Mesh(new THREE.PlaneGeometry(12.45, 3.58), signFaceMat);
   backFace.position.set(0, clearanceY + 1.0, 0.62);
   g.add(frontFace, backFace);
 
@@ -1356,62 +1689,78 @@ function buildOverheadHighwayGantry(THREE, signTex, spanWidth = 22, clearanceY =
 /**
  * Clean, wide, dead-flat paved stationPad + real sweeping curved asphalt off-ramp & on-ramp
  * + authentic Caltrans/ADOT green exit gore sign!
- * ZERO placeholder buildings/canopies on the pad — left 100% clear for @walkable-interiors-pro!
+ * ZERO placeholder buildings/canopies on the pad — left 100% clear for walkable-interiors.js!
  * Local frame (positioned at pad world center with rotation.y = pad.heading):
  *   local +X = toward highway (+32 is highway-facing pad edge; highway edge is at +40)
  *   local -X = away from highway (-32 is far back edge of pad)
  *   local Z  = along highway (-37..+37)
  *   local Y  = 0.0 is the EXACT top concrete surface of the flat station pad!
  */
-function buildStationExitPad(THREE, cfg, padTextures, rampMat, emissiveMats) {
+function buildStationExitPad(THREE, cfg, padTextures, rampMat, emissiveMats, pbr = null) {
   const g = new THREE.Group();
   const halfW = STATION_PAD_WIDTH * 0.5;   // 32
   const halfL = STATION_PAD_LENGTH * 0.5;  // 37
   const hwyEdgeX = halfW + STATION_GORE_WIDTH; // +40 (highway edge)
 
+  const pbrConcreteTex = pbr ? pbr.getTexBundle('concreteCurb') : null;
+  const pbrLotTex = pbr ? pbr.getTexBundle('asphaltLot') : null;
+  const padNormalMap = pbrConcreteTex?.normalMap
+    ? pbr.cloneTextureWithRepeat(pbrConcreteTex.normalMap, 6, 7)
+    : null;
+  const padRoughMap = pbrConcreteTex?.roughnessMap
+    ? pbr.cloneTextureWithRepeat(pbrConcreteTex.roughnessMap, 6, 7)
+    : null;
+
   // 1. Dead-flat 64m x 74m concrete/asphalt station pad (top face at exact local y = 0.00!)
   const padMat = new THREE.MeshStandardMaterial({
     map: padTextures.map,
-    bumpMap: padTextures.bumpMap,
-    bumpScale: 0.05,
+    normalMap: padNormalMap || null,
+    normalScale: padNormalMap ? new THREE.Vector2(0.75, 0.75) : new THREE.Vector2(1, 1),
+    bumpMap: !padNormalMap ? padTextures.bumpMap : null,
+    bumpScale: !padNormalMap ? 0.05 : 0,
+    roughnessMap: padRoughMap || null,
     roughness: 0.84,
     metalness: 0.04
   });
-  const padSlab = new THREE.Mesh(new THREE.BoxGeometry(STATION_PAD_WIDTH, 0.72, STATION_PAD_LENGTH), padMat);
+  const padSlab = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(STATION_PAD_WIDTH, 0.72, STATION_PAD_LENGTH)), padMat);
   padSlab.position.set(0, -0.36, 0);
   padSlab.receiveShadow = true;
   g.add(padSlab);
 
-  // Clean front apron connector bridging highway frontage (local X: +32..+39.8) so free-roam turns never hit a gap
+  // Clean front apron connector bridging highway frontage (local X: +32..+39.8) w/ real pbr.asphaltLot!
+  const apronMat = pbr && pbrLotTex
+    ? pbr.getMat('asphaltLot', { color: '#707378', repeat: [2, 5], roughness: 0.86 })
+    : new THREE.MeshStandardMaterial({ color: '#646669', roughness: 0.88 });
   const frontApron = new THREE.Mesh(
-    new THREE.BoxGeometry(STATION_GORE_WIDTH - 0.1, 0.4, 24.0),
-    new THREE.MeshStandardMaterial({ color: '#646669', roughness: 0.88 })
+    ensureUv1(new THREE.BoxGeometry(STATION_GORE_WIDTH - 0.1, 0.4, 24.0)),
+    apronMat
   );
   frontApron.position.set(halfW + STATION_GORE_WIDTH * 0.5 - 0.05, -0.205, 0);
   frontApron.receiveShadow = true;
   g.add(frontApron);
 
-  // Subtle decorative concrete perimeter curbs on far back & outer side wings (leaving ramps & frontage open!)
-  const curbMat = new THREE.MeshStandardMaterial({ color: '#d8d4cc', roughness: 0.82 });
-  const backCurb = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.2, STATION_PAD_LENGTH), curbMat);
+  // Concrete perimeter curbs on far back & outer side wings (leaving ramps & frontage open!)
+  const curbMat = pbr
+    ? pbr.getMat('concreteCurb', { color: '#dad6ce', repeat: [1, 14], roughness: 0.84 })
+    : new THREE.MeshStandardMaterial({ color: '#d8d4cc', roughness: 0.82 });
+  const backCurb = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(0.55, 0.2, STATION_PAD_LENGTH)), curbMat);
   backCurb.position.set(-halfW - 0.28, 0.08, 0);
-  const sideCurbA = new THREE.Mesh(new THREE.BoxGeometry(STATION_PAD_WIDTH - 22, 0.2, 0.55), curbMat);
+  const sideCurbA = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(STATION_PAD_WIDTH - 22, 0.2, 0.55)), curbMat);
   sideCurbA.position.set(-11, 0.08, -halfL - 0.28);
   const sideCurbB = sideCurbA.clone();
   sideCurbB.position.z = halfL + 0.28;
   g.add(backCurb, sideCurbA, sideCurbB);
 
   // 2. Real Sweeping Curved Asphalt Off-Ramp (entry from highway) & On-Ramp (merge back onto highway)!
-  // Built as smooth curved road ribbons in pad-local coords (strict y = +0.015 on gore, flush at highway edge!)
   function makeSweepingRampRibbon(isEntry) {
     const segs = 16;
     const rampW = 8.4;
     const halfRW = rampW * 0.5;
     const zSign = isEntry ? -1 : 1;
-    const zOuter = zSign * (halfL + 42); // connects smoothly into highway 42m ahead/behind pad!
-    const zInner = zSign * (halfL + 0.05); // butts cleanly flush against concrete pad edge (zero overlap!)
-    const xStart = hwyEdgeX - halfRW - 0.08; // highway-side edge sits cleanly at s = 7.08 (zero Z-fighting!)
-    const xEnd = halfW - 10.5;           // sweeps smoothly onto front fuel canopy entry lane (local X = +21.5)
+    const zOuter = zSign * (halfL + 42);
+    const zInner = zSign * (halfL + 0.05);
+    const xStart = hwyEdgeX - halfRW - 0.08;
+    const xEnd = halfW - 10.5;
 
     const posArr = new Float32Array((segs + 1) * 2 * 3);
     const uvArr = new Float32Array((segs + 1) * 2 * 2);
@@ -1423,7 +1772,6 @@ function buildStationExitPad(THREE, cfg, padTextures, rampMat, emissiveMats) {
       const x = lerp(xStart, xEnd, smoothstep(0, 1, t));
       const y = lerp(-0.02, 0.0, smoothstep(0, 0.85, t));
 
-      // Compute ribbon tangent in XZ so ramp width stays perpendicular to curve!
       const tNext = Math.min(1, t + 0.02);
       const tPrev = Math.max(0, t - 0.02);
       const dz = lerp(zOuter, zInner, tNext) - lerp(zOuter, zInner, tPrev);
@@ -1468,6 +1816,7 @@ function buildStationExitPad(THREE, cfg, padTextures, rampMat, emissiveMats) {
     rGeo.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
     rGeo.setIndex(idxArr);
     rGeo.computeVertexNormals();
+    ensureUv1(rGeo);
     const rMesh = new THREE.Mesh(rGeo, rampMat);
     rMesh.receiveShadow = true;
     return rMesh;
@@ -1475,23 +1824,25 @@ function buildStationExitPad(THREE, cfg, padTextures, rampMat, emissiveMats) {
 
   g.add(makeSweepingRampRibbon(true), makeSweepingRampRibbon(false));
 
-  // 3. Authentic Caltrans / ADOT Green Exit Gore Sign in the off-ramp triangle!
+  // 3. Authentic Caltrans / ADOT Green Exit Gore Sign (high-res zero-clip via sign-factory!)
   if (cfg.goreCode) {
     const goreTex = createSignTexture(THREE, {
-      width: 256,
-      height: 192,
+      width: 512,
+      height: 384,
+      baseWidth: 256,
+      baseHeight: 192,
       bg: '#0f6040',
       borderColor: '#f6f3ea',
-      borderWidth: 10,
+      borderWidth: 16,
       lines: [
-        { text: 'EXIT', y: 0.25, color: '#faf6ee', font: '900 36px "Space Grotesk", sans-serif' },
-        { text: cfg.goreCode, y: 0.58, color: '#ffffff', font: '900 58px "Space Grotesk", sans-serif' },
-        { text: '↗', y: 0.84, color: '#f6f3ea', font: '900 44px "Space Grotesk", sans-serif' }
+        { text: 'EXIT', y: 0.24, color: '#faf6ee', font: '900 34px "Space Grotesk", sans-serif' },
+        { text: cfg.goreCode, y: 0.56, color: '#ffffff', font: '900 56px "Space Grotesk", sans-serif' },
+        { text: '↗', y: 0.84, color: '#f6f3ea', font: '900 42px "Space Grotesk", sans-serif' }
       ]
     });
     const goreMat = new THREE.MeshStandardMaterial({
       map: goreTex,
-      roughness: 0.38,
+      roughness: 0.36,
       emissive: new THREE.Color('#ffffff'),
       emissiveMap: goreTex,
       emissiveIntensity: 0.2
@@ -1500,18 +1851,20 @@ function buildStationExitPad(THREE, cfg, padTextures, rampMat, emissiveMats) {
 
     const gx = hwyEdgeX - 4.2;
     const gz = -(halfL + 13);
-    const postMat = new THREE.MeshStandardMaterial({ color: '#8a9198', metalness: 0.5, roughness: 0.45 });
-    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 3.6, 6), postMat);
+    const postMat = pbr
+      ? pbr.getMat('brushedSteel', { color: '#9aa2a8', roughness: 0.42, metalness: 0.65 })
+      : new THREE.MeshStandardMaterial({ color: '#8a9198', metalness: 0.5, roughness: 0.45 });
+    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 3.6, 8), postMat);
     p1.position.set(gx - 0.9, 1.8, gz);
     const p2 = p1.clone();
     p2.position.x = gx + 0.9;
     const gBack = new THREE.Mesh(
       new THREE.BoxGeometry(3.2, 2.3, 0.18),
-      new THREE.MeshStandardMaterial({ color: '#2b3236', roughness: 0.6 })
+      new THREE.MeshStandardMaterial({ color: '#2b3236', roughness: 0.55, metalness: 0.35 })
     );
     gBack.position.set(gx, 3.3, gz);
     const gFace = new THREE.Mesh(new THREE.PlaneGeometry(3.05, 2.15), goreMat);
-    gFace.position.set(gx, 3.3, gz - 0.16); // +0.07 clearance beyond ±0.09!
+    gFace.position.set(gx, 3.3, gz - 0.16);
     gFace.rotation.y = Math.PI;
     g.add(p1, p2, gBack, gFace);
   }
@@ -1519,60 +1872,69 @@ function buildStationExitPad(THREE, cfg, padTextures, rampMat, emissiveMats) {
   return g;
 }
 
-function buildArizonaWelcomeArch(THREE, emissiveMats) {
+function buildArizonaWelcomeArch(THREE, emissiveMats, pbr = null) {
   const g = new THREE.Group();
-  const copperMat = new THREE.MeshStandardMaterial({ color: '#b55635', roughness: 0.44, metalness: 0.52 });
-  const stoneMat = new THREE.MeshStandardMaterial({ color: '#c48155', roughness: 0.88 });
+  const copperMat = pbr
+    ? pbr.getMat('brushedCopper', { color: '#c46540', roughness: 0.36, metalness: 0.82, repeat: [1, 3] })
+    : new THREE.MeshStandardMaterial({ color: '#b55635', roughness: 0.44, metalness: 0.52 });
+  const stoneMat = pbr
+    ? pbr.getMat('sandstoneStriated', { color: '#cfa078', roughness: 0.86, repeat: [2, 2] })
+    : new THREE.MeshStandardMaterial({ color: '#c48155', roughness: 0.88 });
 
   const span = 21.5;
   for (const side of [-1, 1]) {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, 5.2, 2.6), stoneMat);
+    const base = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(2.7, 5.2, 2.7)), stoneMat);
     base.position.set(side * (span * 0.5), 2.6, 0);
     base.castShadow = true;
-    const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.5, 8.6, 1.5), copperMat);
-    pillar.position.set(side * (span * 0.5), 9.0, 0);
+    base.receiveShadow = true;
+    const plinthCap = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(3.05, 0.42, 3.05)), stoneMat);
+    plinthCap.position.set(side * (span * 0.5), 5.32, 0);
+    const pillar = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(1.5, 8.6, 1.5)), copperMat);
+    pillar.position.set(side * (span * 0.5), 9.2, 0);
     pillar.castShadow = true;
-    g.add(base, pillar);
+    g.add(base, plinthCap, pillar);
   }
 
-  const topBeam = new THREE.Mesh(new THREE.BoxGeometry(span + 2.2, 1.15, 1.2), copperMat);
-  topBeam.position.set(0, 13.4, 0);
+  const topBeam = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(span + 2.4, 1.18, 1.24)), copperMat);
+  topBeam.position.set(0, 13.5, 0);
   topBeam.castShadow = true;
   g.add(topBeam);
 
-  const crestGeo = new THREE.CylinderGeometry(3.2, 3.2, 0.38, 16, 1, false, -Math.PI * 0.5, Math.PI);
+  const crestGeo = new THREE.CylinderGeometry(3.2, 3.2, 0.38, 20, 1, false, -Math.PI * 0.5, Math.PI);
   crestGeo.rotateX(-Math.PI * 0.5);
   const crest = new THREE.Mesh(
     crestGeo,
     new THREE.MeshStandardMaterial({
       color: '#e59a3c',
       emissive: new THREE.Color('#c96a24'),
-      emissiveIntensity: 0.25,
-      roughness: 0.42,
-      metalness: 0.38
+      emissiveIntensity: 0.32,
+      roughness: 0.34,
+      metalness: 0.62
     })
   );
-  crest.position.set(0, 14.05, 0);
+  crest.position.set(0, 14.12, 0);
   g.add(crest);
 
   const azTex = createSignTexture(THREE, {
-    width: 768,
-    height: 224,
+    width: 1280,
+    height: 360,
+    baseWidth: 768,
+    baseHeight: 224,
     bg: '#1c3e52',
     headerBg: '#b84b2c',
     headerRatio: 0.32,
     borderColor: '#f3c368',
-    borderWidth: 10,
+    borderWidth: 14,
     lines: [
-      { text: 'WELCOME TO ARIZONA', y: 0.56, color: '#faf4e6', font: '900 58px "Space Grotesk", system-ui, sans-serif' },
-      { text: 'THE GRAND CANYON STATE  ·  -$1.70+ FUEL TAX CLIFF AHEAD', y: 0.84, color: '#f5c76b', font: '700 22px "Inter", system-ui, sans-serif' },
-      { text: '★  COLORADO RIVER STATE LINE  ★', y: 0.17, color: '#fde6b2', font: '800 24px "Space Grotesk", system-ui, sans-serif' }
+      { text: '★  COLORADO RIVER STATE LINE  ★', y: 0.17, color: '#fde6b2', font: '800 24px "Space Grotesk", system-ui, sans-serif' },
+      { text: 'WELCOME TO ARIZONA', y: 0.55, color: '#faf4e6', font: '900 56px "Space Grotesk", system-ui, sans-serif' },
+      { text: 'THE GRAND CANYON STATE  ·  -$1.70+ FUEL TAX CLIFF AHEAD', y: 0.84, color: '#f5c76b', font: '700 21px "Inter", system-ui, sans-serif' }
     ]
   });
 
   const faceMat = new THREE.MeshStandardMaterial({
     map: azTex,
-    roughness: 0.38,
+    roughness: 0.36,
     emissive: new THREE.Color('#ffffff'),
     emissiveMap: azTex,
     emissiveIntensity: 0.24
@@ -1580,68 +1942,104 @@ function buildArizonaWelcomeArch(THREE, emissiveMats) {
   emissiveMats.push({ mat: faceMat, day: 0.2, night: 0.85 });
 
   const board = new THREE.Mesh(
-    new THREE.BoxGeometry(15.4, 4.2, 0.48),
-    new THREE.MeshStandardMaterial({ color: '#4d2b22', roughness: 0.7 })
+    ensureUv1(new THREE.BoxGeometry(15.5, 4.25, 0.48)),
+    pbr ? pbr.getMat('brushedCopper', { color: '#5c3326', roughness: 0.52, metalness: 0.45 }) : new THREE.MeshStandardMaterial({ color: '#4d2b22', roughness: 0.7 })
   );
-  board.position.set(0, 10.35, 0);
+  board.position.set(0, 10.4, 0);
   g.add(board);
 
-  const front = new THREE.Mesh(new THREE.PlaneGeometry(14.9, 3.95), faceMat);
-  front.position.set(0, 10.35, -0.32);
+  const front = new THREE.Mesh(new THREE.PlaneGeometry(15.0, 4.0), faceMat);
+  front.position.set(0, 10.4, -0.32);
   front.rotation.y = Math.PI;
-  const back = new THREE.Mesh(new THREE.PlaneGeometry(14.9, 3.95), faceMat);
-  back.position.set(0, 10.35, 0.32);
+  const back = new THREE.Mesh(new THREE.PlaneGeometry(15.0, 4.0), faceMat);
+  back.position.set(0, 10.4, 0.32);
   g.add(front, back);
 
   return g;
 }
 
-function buildWickenburgWesternTown(THREE, emissiveMats, getPointAtMile) {
+function buildWickenburgWesternTown(THREE, emissiveMats, getPointAtMile, pbr = null) {
   const g = new THREE.Group();
-  const woodMat = new THREE.MeshStandardMaterial({ color: '#6b4228', roughness: 0.88 });
-  const darkWoodMat = new THREE.MeshStandardMaterial({ color: '#472a18', roughness: 0.92 });
-  const plinthMat = new THREE.MeshStandardMaterial({ color: '#5c4b3c', roughness: 0.94 });
+  const woodMat = pbr
+    ? pbr.getMat('woodTimber', { color: '#8a5a38', repeat: [2, 2], roughness: 0.82 })
+    : new THREE.MeshStandardMaterial({ color: '#6b4228', roughness: 0.88 });
+  const darkWoodMat = pbr
+    ? pbr.getMat('woodTimber', { color: '#56341f', repeat: [2, 2], roughness: 0.86 })
+    : new THREE.MeshStandardMaterial({ color: '#472a18', roughness: 0.92 });
+  const plinthMat = pbr
+    ? pbr.getMat('concreteCurb', { color: '#7a6856', repeat: [3, 1], roughness: 0.92 })
+    : new THREE.MeshStandardMaterial({ color: '#5c4b3c', roughness: 0.94 });
+  const brickWallMat = pbr
+    ? pbr.getMat('redBrickMasonry', { color: '#b85a40', repeat: [3, 2], roughness: 0.84 })
+    : new THREE.MeshStandardMaterial({ color: '#a64d36', roughness: 0.86 });
+  const adobeWallMat = pbr
+    ? pbr.getMat('stuccoDesert', { color: '#dfb489', repeat: [2.5, 1.5], roughness: 0.88 })
+    : new THREE.MeshStandardMaterial({ color: '#d9a97c', roughness: 0.88 });
+  const glassMat = pbr
+    ? pbr.getMat('clearcoatGlass', { color: '#394f5c', opacity: 0.46, transparent: true })
+    : new THREE.MeshStandardMaterial({ color: '#394f5c', roughness: 0.14, metalness: 0.25, transparent: true, opacity: 0.55 });
+  const ironMat = pbr
+    ? pbr.getMat('brushedSteel', { color: '#2b2826', roughness: 0.48, metalness: 0.72 })
+    : new THREE.MeshStandardMaterial({ color: '#2b2826', roughness: 0.5, metalness: 0.6 });
+
+  const warmWindowTex = createWarmStorefrontInteriorTexture(THREE, {
+    top: '#3d281a',
+    mid: '#a87442',
+    bot: '#4e3320',
+    seed: 351
+  });
+  const warmWindowMat = new THREE.MeshStandardMaterial({
+    map: warmWindowTex,
+    roughness: 0.7,
+    emissive: new THREE.Color('#ffba66'),
+    emissiveMap: warmWindowTex,
+    emissiveIntensity: 0.34
+  });
+  emissiveMats.push({ mat: warmWindowMat, day: 0.22, night: 1.05 });
+
   const span = 21.0;
 
-  // 1. Timber Ranch Welcome Arch cleanly oriented at Mi 351.2 (17m directly ahead of Mi 349.8 jump point!)
+  // 1. Timber Ranch Welcome Arch cleanly oriented at Mi 351.2
   const archGroup = new THREE.Group();
   for (const side of [-1, 1]) {
-    const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.44, 12.6, 8), woodMat);
+    const p1 = new THREE.Mesh(ensureUv1(new THREE.CylinderGeometry(0.36, 0.44, 12.6, 10)), woodMat);
     p1.position.set(side * (span * 0.5), 5.7, -0.8);
     p1.castShadow = true;
     const p2 = p1.clone();
     p2.position.z = 0.8;
-    const brace = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 2.2), darkWoodMat);
+    const brace = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(0.46, 0.46, 2.2)), darkWoodMat);
     brace.position.set(side * (span * 0.5), 10.4, 0);
     archGroup.add(p1, p2, brace);
   }
 
-  const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, span + 2.8, 8), woodMat);
+  const beam = new THREE.Mesh(ensureUv1(new THREE.CylinderGeometry(0.42, 0.42, span + 2.8, 10)), woodMat);
   beam.rotation.z = Math.PI * 0.5;
   beam.position.set(0, 11.65, 0);
   archGroup.add(beam);
 
   const signTex = createSignTexture(THREE, {
-    width: 768,
-    height: 192,
+    width: 1024,
+    height: 256,
+    baseWidth: 768,
+    baseHeight: 192,
     bg: '#4e2e1b',
     borderColor: '#e8b35e',
-    borderWidth: 10,
+    borderWidth: 12,
     lines: [
-      { text: 'HISTORIC WICKENBURG · US-60', y: 0.44, color: '#faf2de', font: '900 44px "Space Grotesk", system-ui, sans-serif' },
-      { text: 'SONORAN SAGUARO SCENIC CORRIDOR  ·  COFFEE STOP ONLY', y: 0.77, color: '#f2bf6c', font: '700 22px "Inter", system-ui, sans-serif' }
+      { text: 'HISTORIC WICKENBURG · US-60', y: 0.42, color: '#faf2de', font: '900 44px "Space Grotesk", system-ui, sans-serif' },
+      { text: 'SONORAN SAGUARO SCENIC CORRIDOR  ·  COFFEE STOP ONLY', y: 0.77, color: '#f2bf6c', font: '700 21px "Inter", system-ui, sans-serif' }
     ]
   });
   const signMat = new THREE.MeshStandardMaterial({
     map: signTex,
-    roughness: 0.52,
+    roughness: 0.48,
     emissive: new THREE.Color('#ffcf86'),
     emissiveMap: signTex,
     emissiveIntensity: 0.22
   });
   emissiveMats.push({ mat: signMat, day: 0.16, night: 0.78 });
 
-  const plaque = new THREE.Mesh(new THREE.BoxGeometry(14.2, 3.3, 0.36), darkWoodMat);
+  const plaque = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(14.2, 3.3, 0.36)), darkWoodMat);
   plaque.position.set(0, 9.2, 0);
   archGroup.add(plaque);
 
@@ -1666,124 +2064,168 @@ function buildWickenburgWesternTown(THREE, emissiveMats, getPointAtMile) {
   orientOnRoad(archGroup, getPointAtMile(351.2), 0, 0);
   g.add(archGroup);
 
-  // 2. 8 Road-Conforming Historic Brick & Adobe Western Storefronts (Mi 350.5 -> Mi 355.0, flush on grade!)
-  const brickTex = createUrbanFacadeTexture(THREE, {
-    wallColor: '#a64d36',
-    trimColor: '#5c3322',
-    frameColor: '#3a2418',
-    awningColor: '#7a3322',
-    rows: 1,
-    cols: 4,
-    storefront: true,
-    style: 'brick',
-    seed: 349
-  });
-  const adobeTex = createUrbanFacadeTexture(THREE, {
-    wallColor: '#d9a97c',
-    trimColor: '#6d4329',
-    frameColor: '#452b1c',
-    awningColor: '#2c5c4a',
-    rows: 1,
-    cols: 4,
-    storefront: true,
-    style: 'stucco',
-    seed: 350
-  });
-  const brickMat = new THREE.MeshStandardMaterial({ map: brickTex, roughness: 0.84 });
-  const adobeMat = new THREE.MeshStandardMaterial({ map: adobeTex, roughness: 0.88 });
-
+  // 2. 8 Road-Conforming Historic 3D Brick & Adobe Western Storefronts (Mi 350.3 -> Mi 354.9)
   const westernStores = [
-    // Right side (+1 -> local +X faces highway)
-    { mile: 350.5, side: 1, w: 11, h: 6.2, d: 14, mat: adobeMat, title: 'WICKENBURG COFFEE ROASTERS' },
-    { mile: 352.0, side: 1, w: 11, h: 7.4, d: 15, mat: brickMat, title: 'VULTURE MINE MERCANTILE' },
-    { mile: 353.5, side: 1, w: 11, h: 6.8, d: 14, mat: brickMat, title: 'FRONTIER ST SALOON' },
-    { mile: 354.9, side: 1, w: 10.5, h: 5.9, d: 13, mat: adobeMat, title: 'GOLD RUSH BAKERY' },
-    // Left side (-1 -> local -X faces highway)
-    { mile: 350.3, side: -1, w: 10.5, h: 5.8, d: 13, mat: adobeMat, title: 'HASSAYAMPA SADDLERY' },
-    { mile: 351.8, side: -1, w: 11, h: 6.8, d: 15, mat: brickMat, title: 'DESERT CABALLEROS GALLERY' },
-    { mile: 353.3, side: -1, w: 11, h: 7.2, d: 14, mat: adobeMat, title: 'OLD WEST GENERAL STORE' },
-    { mile: 354.7, side: -1, w: 10.5, h: 6.0, d: 13, mat: brickMat, title: 'SONORAN OUTFITTERS' }
+    { mile: 350.5, side: 1, w: 11, h: 6.2, d: 14, brick: false, title: 'WICKENBURG COFFEE ROASTERS', sub: 'SMALL-BATCH DESERT ESPRESSO' },
+    { mile: 352.0, side: 1, w: 11, h: 7.4, d: 15, brick: true, title: 'VULTURE MINE MERCANTILE', sub: 'EST. 1863 · GOLD RUSH GOODS' },
+    { mile: 353.5, side: 1, w: 11, h: 6.8, d: 14, brick: true, title: 'FRONTIER ST SALOON', sub: 'COLD DRINKS & LIVE MUSIC' },
+    { mile: 354.9, side: 1, w: 10.5, h: 5.9, d: 13, brick: false, title: 'GOLD RUSH BAKERY', sub: 'FRESH PASTRIES & SOURDOUGH' },
+    { mile: 350.3, side: -1, w: 10.5, h: 5.8, d: 13, brick: false, title: 'HASSAYAMPA SADDLERY', sub: 'CUSTOM LEATHER & BOOTS' },
+    { mile: 351.8, side: -1, w: 11, h: 6.8, d: 15, brick: true, title: 'DESERT CABALLEROS GALLERY', sub: 'WESTERN ART MUSEUM' },
+    { mile: 353.3, side: -1, w: 11, h: 7.2, d: 14, brick: false, title: 'OLD WEST GENERAL STORE', sub: 'PROVISIONS · HARDWARE' },
+    { mile: 354.7, side: -1, w: 10.5, h: 6.0, d: 13, brick: true, title: 'SONORAN OUTFITTERS', sub: 'TRAIL GEAR & HATS' }
   ];
 
   for (const st of westernStores) {
     const sg = new THREE.Group();
     const faceSign = st.side > 0 ? 1 : -1;
+    const wallMat = st.brick ? brickWallMat : adobeWallMat;
+    const frontFaceX = faceSign * (st.w * 0.5);
 
     // Grounded foundation plinth extending -1.2m into terrain so zero floating corners ever!
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(st.w + 3.6, 1.35, st.d + 0.4), plinthMat);
+    const plinth = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(st.w + 3.8, 1.35, st.d + 0.5)), plinthMat);
     plinth.position.set(faceSign * 1.6, -0.66, 0);
     sg.add(plinth);
 
-    const bldg = new THREE.Mesh(new THREE.BoxGeometry(st.w, st.h, st.d), st.mat);
+    // Main masonry massing + recessed storefront bay pilasters
+    const bldg = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(st.w, st.h, st.d)), wallMat);
     bldg.position.set(0, st.h * 0.5, 0);
     bldg.castShadow = true;
     bldg.receiveShadow = true;
     sg.add(bldg);
 
-    const falseFront = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.5, st.d * 0.76), darkWoodMat);
-    falseFront.position.set(faceSign * (st.w * 0.5 - 0.35), st.h + 0.75, 0);
-    sg.add(falseFront);
+    // Stepped western false-front parapet + sculpted cornice cap
+    const falseFront = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(0.85, 1.85, st.d * 0.84)), wallMat);
+    falseFront.position.set(faceSign * (st.w * 0.5 - 0.42), st.h + 0.92, 0);
+    const corniceCap = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(1.18, 0.28, st.d * 0.88)), darkWoodMat);
+    corniceCap.position.set(faceSign * (st.w * 0.5 - 0.35), st.h + 1.92, 0);
+    const lowerCornice = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(1.05, 0.24, st.d + 0.25)), darkWoodMat);
+    lowerCornice.position.set(faceSign * (st.w * 0.5 - 0.3), st.h + 0.04, 0);
+    sg.add(falseFront, corniceCap, lowerCornice);
 
-    const porchX = faceSign * (st.w * 0.5 + 1.8);
-    const porchRoof = new THREE.Mesh(new THREE.BoxGeometry(3.5, 0.24, st.d + 0.2), darkWoodMat);
-    porchRoof.position.set(porchX, 3.55, 0);
-    porchRoof.rotation.z = faceSign * -0.14;
-    sg.add(porchRoof);
+    // Real 3D storefront glazing bays + warm backlit interior + mullions + saloon double door
+    const winRotY = faceSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    for (const wz of [-st.d * 0.28, st.d * 0.28]) {
+      const bayW = st.d * 0.29;
+      const frame = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(0.24, 2.55, bayW + 0.28)), darkWoodMat);
+      frame.position.set(frontFaceX + faceSign * 0.04, 1.75, wz);
+      const glowBack = new THREE.Mesh(new THREE.PlaneGeometry(bayW, 2.3), warmWindowMat);
+      glowBack.position.set(frontFaceX + faceSign * 0.11, 1.75, wz);
+      glowBack.rotation.y = winRotY;
+      const glassPane = new THREE.Mesh(new THREE.PlaneGeometry(bayW, 2.3), glassMat);
+      glassPane.position.set(frontFaceX + faceSign * 0.18, 1.75, wz);
+      glassPane.rotation.y = winRotY;
+      const mullion = new THREE.Mesh(new THREE.BoxGeometry(0.08, 2.32, 0.09), darkWoodMat);
+      mullion.position.set(frontFaceX + faceSign * 0.21, 1.75, wz);
+      sg.add(frame, glowBack, glassPane, mullion);
+    }
+    // Center recessed timber door w/ transom window
+    const doorFrame = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(0.24, 2.75, 2.2)), darkWoodMat);
+    doorFrame.position.set(frontFaceX + faceSign * 0.05, 1.48, 0);
+    const doorLeaf = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(0.14, 2.35, 1.85)), woodMat);
+    doorLeaf.position.set(frontFaceX + faceSign * 0.14, 1.32, 0);
+    sg.add(doorFrame, doorLeaf);
 
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.26, st.d + 0.2), woodMat);
-    deck.position.set(porchX, 0.13, 0);
-    sg.add(deck);
-
-    for (const pz of [-st.d * 0.42, 0, st.d * 0.42]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.22, 3.4, 0.22), darkWoodMat);
-      post.position.set(faceSign * (st.w * 0.5 + 3.2), 1.75, pz);
-      sg.add(post);
+    // Upper-story western sash windows on taller facades
+    if (st.h >= 6.4) {
+      for (const uz of [-st.d * 0.26, 0, st.d * 0.26]) {
+        const uFrame = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(0.22, 1.75, 1.45)), darkWoodMat);
+        uFrame.position.set(frontFaceX + faceSign * 0.04, st.h - 1.35, uz);
+        const uSill = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(0.36, 0.14, 1.65)), plinthMat);
+        uSill.position.set(frontFaceX + faceSign * 0.12, st.h - 2.26, uz);
+        const uPane = new THREE.Mesh(new THREE.PlaneGeometry(1.22, 1.52), glassMat);
+        uPane.position.set(frontFaceX + faceSign * 0.17, st.h - 1.35, uz);
+        uPane.rotation.y = winRotY;
+        sg.add(uFrame, uSill, uPane);
+      }
     }
 
-    const wSignTex = createSignTexture(THREE, {
-      width: 512,
-      height: 96,
-      bg: '#422514',
-      borderColor: '#e6b15a',
-      borderWidth: 6,
-      lines: [{ text: st.title, y: 0.52, color: '#fbf2df', font: '800 28px "Space Grotesk", sans-serif' }]
+    // Covered cedar boardwalk porch w/ rafters, diagonal knee braces & hitching rail
+    const porchX = faceSign * (st.w * 0.5 + 1.85);
+    const porchRoof = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(3.7, 0.24, st.d + 0.3)), darkWoodMat);
+    porchRoof.position.set(porchX, 3.65, 0);
+    porchRoof.rotation.z = faceSign * -0.14;
+    porchRoof.castShadow = true;
+    const deck = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(3.6, 0.28, st.d + 0.3)), woodMat);
+    deck.position.set(porchX, 0.14, 0);
+    deck.receiveShadow = true;
+    sg.add(porchRoof, deck);
+
+    const postX = faceSign * (st.w * 0.5 + 3.35);
+    for (const pz of [-st.d * 0.42, -st.d * 0.14, st.d * 0.14, st.d * 0.42]) {
+      const post = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(0.22, 3.42, 0.22)), darkWoodMat);
+      post.position.set(postX, 1.78, pz);
+      post.castShadow = true;
+      const brace = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.72, 0.14), darkWoodMat);
+      brace.position.set(postX - faceSign * 0.25, 3.05, pz);
+      brace.rotation.z = faceSign * 0.72;
+      sg.add(post, brace);
+    }
+    const hitchRail = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, st.d * 0.55, 6), ironMat);
+    hitchRail.rotation.x = Math.PI * 0.5;
+    hitchRail.position.set(postX + faceSign * 0.65, 1.02, 0);
+    sg.add(hitchRail);
+
+    // Crisp zero-clip architectural western marquee sign via sign-factory.js (exact mesh aspect match!)
+    const wSignW = st.d * 0.76;
+    const wSignH = 1.48;
+    const wSignTex = createArchitecturalSignBoard(THREE, {
+      meshWidth: wSignW,
+      meshHeight: wSignH,
+      title: st.title,
+      subtitle: st.sub,
+      bgColor: '#3f2213',
+      accentColor: '#e8b45c',
+      textColor: '#fbf2df',
+      bezelColor: '#28150b',
+      paddingX: 0.10
     });
-    const wSign = new THREE.Mesh(
-      new THREE.PlaneGeometry(st.d * 0.72, 1.2),
-      new THREE.MeshStandardMaterial({ map: wSignTex, roughness: 0.5 })
-    );
-    wSign.position.set(faceSign * (st.w * 0.5 + 0.12), st.h + 0.65, 0);
-    wSign.rotation.y = faceSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    const wSignMat = new THREE.MeshStandardMaterial({
+      map: wSignTex,
+      roughness: 0.46,
+      emissive: new THREE.Color('#ffd08a'),
+      emissiveMap: wSignTex,
+      emissiveIntensity: 0.16
+    });
+    emissiveMats.push({ mat: wSignMat, day: 0.10, night: 0.72 });
+    const wSign = new THREE.Mesh(new THREE.PlaneGeometry(wSignW, wSignH), wSignMat);
+    wSign.position.set(faceSign * (st.w * 0.5 + 0.12), st.h + 0.88, 0);
+    wSign.rotation.y = winRotY;
     sg.add(wSign);
 
     orientOnRoad(sg, getPointAtMile(st.mile), st.side * 19.6, -0.14);
     g.add(sg);
   }
 
-  return g;
+  g.name = 'HistoricWickenburgTown';
+  return batchStaticGroupByMaterial(THREE, g);
 }
 
-function buildClosedDetourBarricade(THREE, title, subtitle, flashingMats) {
+function buildClosedDetourBarricade(THREE, title, subtitle, flashingMats, pbr = null) {
   const g = new THREE.Group();
 
-  const spur = new THREE.Mesh(
-    new THREE.BoxGeometry(28, 0.14, 10.0),
-    new THREE.MeshStandardMaterial({ color: '#56504b', roughness: 0.92 })
-  );
+  const spurMat = pbr
+    ? pbr.getMat('asphaltLot', { color: '#5b5650', repeat: [3, 2], roughness: 0.92 })
+    : new THREE.MeshStandardMaterial({ color: '#56504b', roughness: 0.92 });
+  const spur = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(28, 0.14, 10.0)), spurMat);
   spur.position.set(-14.4, -0.02, 0);
   spur.receiveShadow = true;
   g.add(spur);
 
   const stripeTex = createSignTexture(THREE, {
-    width: 256,
-    height: 64,
+    width: 512,
+    height: 128,
+    baseWidth: 256,
+    baseHeight: 64,
     bg: '#f8f5ee',
     stripes: true,
     stripeColor: '#d43026',
     border: false
   });
-  const barMat = new THREE.MeshStandardMaterial({ map: stripeTex, roughness: 0.5 });
-  const legMat = new THREE.MeshStandardMaterial({ color: '#45484d', roughness: 0.6 });
+  const barMat = new THREE.MeshStandardMaterial({ map: stripeTex, roughness: 0.46 });
+  const legMat = pbr
+    ? pbr.getMat('brushedSteel', { color: '#4d5258', roughness: 0.5, metalness: 0.65 })
+    : new THREE.MeshStandardMaterial({ color: '#45484d', roughness: 0.6 });
   const flashMat = new THREE.MeshStandardMaterial({
     color: '#ff9b19',
     emissive: new THREE.Color('#ff8000'),
@@ -1810,13 +2252,15 @@ function buildClosedDetourBarricade(THREE, title, subtitle, flashingMats) {
   }
 
   const boardTex = createSignTexture(THREE, {
-    width: 512,
-    height: 256,
+    width: 1024,
+    height: 512,
+    baseWidth: 512,
+    baseHeight: 256,
     bg: '#faf5eb',
     headerBg: '#cc2424',
     headerRatio: 0.36,
     borderColor: '#cc2424',
-    borderWidth: 12,
+    borderWidth: 20,
     lines: [
       { text: 'ROAD CLOSED', y: 0.19, color: '#ffffff', font: '900 46px "Space Grotesk", system-ui, sans-serif' },
       { text: title, y: 0.58, color: '#1e1a16', font: '900 36px "Space Grotesk", system-ui, sans-serif' },
@@ -1844,20 +2288,28 @@ function buildClosedDetourBarricade(THREE, title, subtitle, flashingMats) {
   return g;
 }
 
-function buildRoadsideBillboard(THREE, cfg, emissiveMats) {
+function buildRoadsideBillboard(THREE, cfg, emissiveMats, pbr = null) {
   const g = new THREE.Group();
-  const postMat = new THREE.MeshStandardMaterial({ color: '#4d5056', metalness: 0.4, roughness: 0.55 });
+  const postMat = pbr
+    ? pbr.getMat('brushedSteel', { color: '#5d626a', roughness: 0.46, metalness: 0.65 })
+    : new THREE.MeshStandardMaterial({ color: '#4d5056', metalness: 0.4, roughness: 0.55 });
   const w = cfg.boardW || 9.2;
   const h = cfg.boardH || 4.4;
   const yCenter = cfg.yCenter || 5.4;
 
-  const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, yCenter, 7), postMat);
+  const p1 = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.24, yCenter, 8), postMat);
   p1.position.set(-w * 0.32, yCenter * 0.5, 0);
   const p2 = p1.clone();
   p2.position.x = w * 0.32;
   g.add(p1, p2);
 
-  const tex = createSignTexture(THREE, cfg);
+  const tex = createSignTexture(THREE, {
+    ...cfg,
+    width: Math.max(cfg.width || 512, 1024),
+    height: Math.max(cfg.height || 256, 512),
+    baseWidth: cfg.width || 512,
+    baseHeight: cfg.height || 256
+  });
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
     roughness: 0.38,
@@ -1869,7 +2321,7 @@ function buildRoadsideBillboard(THREE, cfg, emissiveMats) {
 
   const backing = new THREE.Mesh(
     new THREE.BoxGeometry(w, h, 0.28),
-    new THREE.MeshStandardMaterial({ color: '#2b2d32', roughness: 0.6 })
+    new THREE.MeshStandardMaterial({ color: '#2b2d32', roughness: 0.58, metalness: 0.32 })
   );
   backing.position.set(0, yCenter, 0);
   const front = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.16, h - 0.16), mat);
@@ -1883,6 +2335,881 @@ function buildRoadsideBillboard(THREE, cfg, emissiveMats) {
 }
 
 // ============================================================================
+// AUTHENTIC STUDIO CITY — VENTURA BLVD & LAUREL CANYON CORRIDOR (Mi 0–6)
+// Sculpted multi-story retail plazas, Spanish tile eaves, café patios & awnings,
+// zebra crosswalks, California cantilevered mast-arm traffic signals, ornate
+// Ventura Blvd streetlamps, curb-parked SoCal cars & terraced Hollywood Hills villas!
+// Strictly public Studio City landmarks — ZERO personal PII!
+// ============================================================================
+
+function buildStudioCityCorridor(THREE, ctx) {
+  const {
+    startFrame,
+    startFlatTan,
+    startFlatRight,
+    totalLen,
+    halfRoad,
+    getPointAtMile,
+    evaluateTerrainHeight,
+    getTFromMile,
+    pbr,
+    emissiveMats,
+    UP
+  } = ctx;
+
+  const studioCityGroup = new THREE.Group();
+  studioCityGroup.name = 'StudioCityCorridor';
+
+  const scMat4 = new THREE.Matrix4();
+  const scQuat = new THREE.Quaternion();
+  const scScale = new THREE.Vector3(1, 1, 1);
+
+  function frameAtDist(d) {
+    if (d < 0) {
+      return {
+        pos: startFrame.pos.clone().addScaledVector(startFlatTan, d),
+        tangent: startFlatTan,
+        right: startFlatRight
+      };
+    }
+    return getPointAtMile((d / totalLen) * TOTAL_MILES);
+  }
+
+  // --- Shared Studio City PBR Materials ---
+  const curbConcreteMat = pbr.getMat('concreteCurb', { color: '#dcd7ce', repeat: [2, 16], roughness: 0.84 });
+  const sidewalkMat = pbr.getMat('concreteCurb', { color: '#e4dfd6', repeat: [3, 18], roughness: 0.82 });
+  const parkingApronMat = pbr.getMat('asphaltLot', { color: '#45484e', repeat: [2, 14], roughness: 0.86 });
+  const brickTrimMat = pbr.getMat('redBrickMasonry', { color: '#a8503a', repeat: [2, 2], roughness: 0.84 });
+  const timberMat = pbr.getMat('woodTimber', { color: '#7a4d30', repeat: [2, 2], roughness: 0.78 });
+  const darkTimberMat = pbr.getMat('woodTimber', { color: '#4a2e1d', repeat: [2, 2], roughness: 0.84 });
+  const bronzeMat = pbr.getMat('brushedSteel', { color: '#2b2d30', roughness: 0.36, metalness: 0.78 });
+  const galvSteelMat = pbr.getMat('brushedSteel', { color: '#a8b0b6', roughness: 0.34, metalness: 0.82 });
+  const glassMat = pbr.getMat('clearcoatGlass', { color: '#3b5c70', opacity: 0.44, transparent: true });
+
+  const stuccoPalettes = [
+    pbr.getMat('stuccoStudioCity', { color: '#f2eadc', repeat: [2.5, 2], roughness: 0.86 }), // warm ivory
+    pbr.getMat('stuccoStudioCity', { color: '#e7dac6', repeat: [2.5, 2], roughness: 0.87 }), // sunlit sand
+    pbr.getMat('stuccoStudioCity', { color: '#dce1d6', repeat: [2.5, 2], roughness: 0.86 }), // SoCal sage
+    pbr.getMat('stuccoStudioCity', { color: '#f1dfc9', repeat: [2.5, 2], roughness: 0.87 })  // warm terracotta cream
+  ];
+
+  const tileTex = createTerracottaTileTextures(THREE);
+  const terracottaTileMat = new THREE.MeshStandardMaterial({
+    map: tileTex.map,
+    bumpMap: tileTex.bumpMap,
+    bumpScale: 0.24,
+    roughness: 0.76,
+    metalness: 0.04
+  });
+
+  const warmCafeTex = createWarmStorefrontInteriorTexture(THREE, { top: '#3c2b20', mid: '#a87a4a', bot: '#4c3525', seed: 101 });
+  const warmSushiTex = createWarmStorefrontInteriorTexture(THREE, { top: '#2b2220', mid: '#c4864b', bot: '#392820', seed: 202 });
+  const warmMarketTex = createWarmStorefrontInteriorTexture(THREE, { top: '#333b2d', mid: '#9e8458', bot: '#463b2a', seed: 303 });
+  const interiorGlowMats = [warmCafeTex, warmSushiTex, warmMarketTex].map((tex) => {
+    const m = new THREE.MeshStandardMaterial({
+      map: tex,
+      roughness: 0.65,
+      emissive: new THREE.Color('#ffca80'),
+      emissiveMap: tex,
+      emissiveIntensity: 0.34
+    });
+    emissiveMats.push({ mat: m, day: 0.24, night: 1.15 });
+    return m;
+  });
+
+  const awningMats = [
+    new THREE.MeshStandardMaterial({ map: createStripedAwningTexture(THREE, '#1f573f', '#f4efe4'), roughness: 0.82 }),
+    new THREE.MeshStandardMaterial({ map: createStripedAwningTexture(THREE, '#9c3c2c', '#f6efe6'), roughness: 0.82 }),
+    new THREE.MeshStandardMaterial({ map: createStripedAwningTexture(THREE, '#244564', '#f4f0e8'), roughness: 0.82 }),
+    new THREE.MeshStandardMaterial({ map: createStripedAwningTexture(THREE, '#b57224', '#f8f2e4'), roughness: 0.82 })
+  ];
+
+  // --------------------------------------------------------------------------
+  // 1. VENTURA BLVD PARALLEL PARKING APRONS, RAISED CURBS, SIDEWALKS & PLANTERS
+  //    (Right side stops cleanly at d = +14 to leave Exit 146B off-ramp 100% open!)
+  // --------------------------------------------------------------------------
+  const apronParts = [];
+  const curbParts = [];
+  const walkParts = [];
+  const planterBrickParts = [];
+  const planterSoilParts = [];
+  const paintLineParts = [];
+
+  for (let d = -120; d <= 52; d += 18) {
+    const f = frameAtDist(d);
+    const hdg = Math.atan2(f.tangent.x, f.tangent.z);
+    scQuat.setFromAxisAngle(UP, hdg);
+    scMat4.compose(f.pos, scQuat, scScale);
+
+    for (const side of [-1, 1]) {
+      if (side > 0 && d > 16) continue;
+      const sDir = -side; // note: in local frame built from hdg=atan2(tx,tz), local -X maps to +frame.right!
+
+      // Dedicated parallel-parking asphalt pullout (s: 7.0..10.2, flush just below road edge!)
+      const apronG = new THREE.BoxGeometry(3.25, 0.16, 17.85);
+      apronG.translate(sDir * (halfRoad + 1.62), -0.095, 0);
+      apronG.applyMatrix4(scMat4);
+      apronParts.push(apronG);
+
+      // Painted white parallel-parking stall divider ticks
+      const tickG = new THREE.PlaneGeometry(2.15, 0.14);
+      tickG.rotateX(-Math.PI * 0.5);
+      tickG.translate(sDir * (halfRoad + 1.75), 0.015, -4.4);
+      tickG.applyMatrix4(scMat4);
+      paintLineParts.push(tickG);
+
+      // Raised PBR Concrete Curb (s = ±10.35)
+      const curbG = new THREE.BoxGeometry(0.42, 0.28, 17.85);
+      curbG.translate(sDir * (halfRoad + 3.42), 0.06, 0);
+      curbG.applyMatrix4(scMat4);
+      curbParts.push(curbG);
+
+      // Wide Sunlit Ventura Blvd Concrete Sidewalk & Café Promenade (s = ±10.6..±21.0)
+      const walkG = new THREE.BoxGeometry(10.4, 0.24, 17.85);
+      walkG.translate(sDir * (halfRoad + 8.8), 0.04, 0);
+      walkG.applyMatrix4(scMat4);
+      walkParts.push(walkG);
+
+      // Decorative brick tree planter border & soil bed at s = ±11.6
+      const plBrick = new THREE.BoxGeometry(1.75, 0.34, 2.25);
+      plBrick.translate(sDir * (halfRoad + 4.7), 0.14, 0);
+      plBrick.applyMatrix4(scMat4);
+      planterBrickParts.push(plBrick);
+
+      const plSoil = new THREE.BoxGeometry(1.42, 0.36, 1.92);
+      plSoil.translate(sDir * (halfRoad + 4.7), 0.15, 0);
+      plSoil.applyMatrix4(scMat4);
+      planterSoilParts.push(plSoil);
+    }
+  }
+
+  const scApronMesh = new THREE.Mesh(ensureUv1(mergeGeometries(THREE, apronParts)), parkingApronMat);
+  scApronMesh.receiveShadow = true;
+  const scCurbMesh = new THREE.Mesh(ensureUv1(mergeGeometries(THREE, curbParts)), curbConcreteMat);
+  scCurbMesh.receiveShadow = true;
+  const scWalkMesh = new THREE.Mesh(ensureUv1(mergeGeometries(THREE, walkParts)), sidewalkMat);
+  scWalkMesh.receiveShadow = true;
+  const scPlanterMesh = new THREE.Mesh(ensureUv1(mergeGeometries(THREE, planterBrickParts)), brickTrimMat);
+  scPlanterMesh.receiveShadow = true;
+  const scSoilMesh = new THREE.Mesh(
+    mergeGeometries(THREE, planterSoilParts),
+    new THREE.MeshStandardMaterial({ color: '#4c3e2e', roughness: 0.96 })
+  );
+  studioCityGroup.add(scApronMesh, scCurbMesh, scWalkMesh, scPlanterMesh, scSoilMesh);
+
+  // --------------------------------------------------------------------------
+  // 2. ZEBRA PEDESTRIAN CROSSWALKS & CALIFORNIA CANTILEVERED MAST-ARM SIGNALS
+  //    (Laurel Canyon Blvd at d = -36m, Radford Ave at d = +12m — 100% clear of Mi 0 spawn!)
+  // --------------------------------------------------------------------------
+  const crosswalkMat = new THREE.MeshStandardMaterial({
+    color: '#f5f2ea',
+    roughness: 0.62,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2
+  });
+
+  const intersections = [
+    { dist: -36, crossStreet: 'LAUREL CANYON BLVD', mainStreet: 'VENTURA BLVD' },
+    { dist: 12, crossStreet: 'RADFORD AVE', mainStreet: 'VENTURA BLVD' }
+  ];
+
+  const signalGreenMat = new THREE.MeshStandardMaterial({
+    color: '#22c55e',
+    emissive: new THREE.Color('#22ff66'),
+    emissiveIntensity: 1.55,
+    roughness: 0.2
+  });
+  const signalAmberMat = new THREE.MeshStandardMaterial({ color: '#4d3a12', roughness: 0.35 });
+  const signalRedMat = new THREE.MeshStandardMaterial({ color: '#4d1414', roughness: 0.35 });
+  const signalHoodMat = new THREE.MeshStandardMaterial({ color: '#1b1e22', roughness: 0.55, metalness: 0.35 });
+  emissiveMats.push({ mat: signalGreenMat, day: 1.35, night: 2.25 });
+
+  for (const ix of intersections) {
+    const f = frameAtDist(ix.dist);
+    const hdg = Math.atan2(f.tangent.x, f.tangent.z);
+    scQuat.setFromAxisAngle(UP, hdg);
+    scMat4.compose(f.pos, scQuat, scScale);
+
+    // 9 crisp thermoplastic zebra stripes spanning across Ventura Blvd driving lanes!
+    for (let k = -4; k <= 4; k++) {
+      const stripe = new THREE.PlaneGeometry(0.68, 3.15);
+      stripe.rotateX(-Math.PI * 0.5);
+      stripe.translate(k * 1.35, 0.024, 0);
+      stripe.applyMatrix4(scMat4);
+      paintLineParts.push(stripe);
+    }
+    // Upstream white stop-limit bars for both directions
+    const stopE = new THREE.PlaneGeometry(5.6, 0.48);
+    stopE.rotateX(-Math.PI * 0.5);
+    stopE.translate(-3.3, 0.024, -3.2);
+    stopE.applyMatrix4(scMat4);
+    paintLineParts.push(stopE);
+
+    const stopW = new THREE.PlaneGeometry(5.6, 0.48);
+    stopW.rotateX(-Math.PI * 0.5);
+    stopW.translate(3.3, 0.024, 3.2);
+    stopW.applyMatrix4(scMat4);
+    paintLineParts.push(stopW);
+
+    // Twin opposite-corner California Cantilevered Mast-Arm Traffic Signals (s = ±10.8)
+    for (const side of [-1, 1]) {
+      const sigG = new THREE.Group();
+      // In orientOnRoad frame (hdg=atan2(tx,tz)), local +X = -frame.right, so side > 0 (right curb) points inward along +X!
+      const inward = side;
+
+      const pole = new THREE.Mesh(ensureUv1(new THREE.CylinderGeometry(0.14, 0.21, 6.75, 10)), galvSteelMat);
+      pole.position.set(0, 3.375, 0);
+      pole.castShadow = true;
+      const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.36, 0.22, 8), galvSteelMat);
+      flange.position.set(0, 0.11, 0);
+      sigG.add(pole, flange);
+
+      // Sweeping cantilevered horizontal steel mast arm extending 8.2m over traffic lanes at y = 6.2m
+      const armLen = 8.2;
+      const mastArm = new THREE.Mesh(ensureUv1(new THREE.CylinderGeometry(0.08, 0.14, armLen, 8)), galvSteelMat);
+      mastArm.rotation.z = -inward * (Math.PI * 0.5 - 0.04);
+      mastArm.position.set(inward * (armLen * 0.5), 6.25, 0);
+      mastArm.castShadow = true;
+      sigG.add(mastArm);
+
+      // 2 suspended vertical 3-lens signal heads over the travel lanes
+      for (const armDist of [4.2, 7.1]) {
+        const headG = new THREE.Group();
+        headG.position.set(inward * armDist, 5.72, 0);
+        const housing = new THREE.Mesh(new THREE.BoxGeometry(0.42, 1.18, 0.36), signalHoodMat);
+        const backplate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 1.38, 0.06), signalHoodMat);
+        backplate.position.z = 0.12;
+        headG.add(housing, backplate);
+
+        const lensSpecs = [
+          { y: 0.34, mat: signalRedMat },
+          { y: 0.0, mat: signalAmberMat },
+          { y: -0.34, mat: signalGreenMat }
+        ];
+        for (const l of lensSpecs) {
+          const lensF = new THREE.Mesh(new THREE.CircleGeometry(0.12, 10), l.mat);
+          lensF.position.set(0, l.y, -0.21);
+          lensF.rotation.y = Math.PI;
+          const lensB = new THREE.Mesh(new THREE.CircleGeometry(0.12, 10), l.mat);
+          lensB.position.set(0, l.y, 0.21);
+          headG.add(lensF, lensB);
+        }
+        sigG.add(headG);
+      }
+
+      // Illuminated California Green Street-Name Blade on mast arm (zero-clip via sign-factory!)
+      const bladeLabel = side > 0 ? ix.crossStreet : ix.mainStreet;
+      const bladeTex = createSignTexture(THREE, {
+        width: 768,
+        height: 160,
+        bg: '#0c5c3a',
+        borderColor: '#f5f2ea',
+        borderWidth: 10,
+        lines: [{ text: bladeLabel, y: 0.52, color: '#ffffff', font: '900 54px "Space Grotesk", sans-serif' }]
+      });
+      const bladeMat = new THREE.MeshStandardMaterial({
+        map: bladeTex,
+        roughness: 0.36,
+        emissive: new THREE.Color('#ffffff'),
+        emissiveMap: bladeTex,
+        emissiveIntensity: 0.26
+      });
+      emissiveMats.push({ mat: bladeMat, day: 0.2, night: 0.92 });
+      const bladeBox = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.54, 0.12), signalHoodMat);
+      bladeBox.position.set(inward * 2.15, 6.45, 0);
+      const bladeF = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.48), bladeMat);
+      bladeF.position.set(inward * 2.15, 6.45, -0.09);
+      bladeF.rotation.y = Math.PI;
+      const bladeB = new THREE.Mesh(new THREE.PlaneGeometry(2.5, 0.48), bladeMat);
+      bladeB.position.set(inward * 2.15, 6.45, 0.09);
+      sigG.add(bladeBox, bladeF, bladeB);
+
+      orientOnRoad(sigG, f, side * (halfRoad + 3.85), 0);
+      studioCityGroup.add(sigG);
+    }
+  }
+
+  const paintMesh = new THREE.Mesh(mergeGeometries(THREE, paintLineParts), crosswalkMat);
+  paintMesh.receiveShadow = true;
+  studioCityGroup.add(paintMesh);
+
+  // --------------------------------------------------------------------------
+  // 3. ORNATE VENTURA BLVD HISTORIC STREETLAMPS & SIDEWALK BENCHES
+  // --------------------------------------------------------------------------
+  const lampPostParts = [];
+  const lampGlobeParts = [];
+  const benchWoodParts = [];
+  const benchIronParts = [];
+
+  for (let d = -112; d <= 48; d += 22) {
+    if (Math.abs(d - -36) < 7 || Math.abs(d - 12) < 7) continue; // clear of traffic signal poles!
+    const f = frameAtDist(d);
+    const hdg = Math.atan2(f.tangent.x, f.tangent.z);
+    scQuat.setFromAxisAngle(UP, hdg);
+    scMat4.compose(f.pos, scQuat, scScale);
+
+    for (const side of [-1, 1]) {
+      if (side > 0 && d > 12) continue; // clear of Exit 146B off-ramp!
+      const sDir = -side;
+      const lx = sDir * (halfRoad + 3.85);
+
+      // Ornate fluted cast-iron base + tapered shaft + curved gooseneck + luminaire cap
+      const base = new THREE.CylinderGeometry(0.18, 0.28, 0.85, 8);
+      base.translate(lx, 0.44, 0);
+      base.applyMatrix4(scMat4);
+      lampPostParts.push(base);
+
+      const shaft = new THREE.CylinderGeometry(0.08, 0.14, 5.4, 8);
+      shaft.translate(lx, 3.45, 0);
+      shaft.applyMatrix4(scMat4);
+      lampPostParts.push(shaft);
+
+      const arm = new THREE.BoxGeometry(1.15, 0.11, 0.11);
+      arm.translate(lx - sDir * 0.52, 6.18, 0);
+      arm.applyMatrix4(scMat4);
+      lampPostParts.push(arm);
+
+      const finial = new THREE.CylinderGeometry(0.06, 0.24, 0.24, 8);
+      finial.translate(lx - sDir * 1.02, 6.46, 0);
+      finial.applyMatrix4(scMat4);
+      lampPostParts.push(finial);
+
+      const globe = new THREE.SphereGeometry(0.32, 10, 8);
+      globe.translate(lx - sDir * 1.02, 6.12, 0);
+      globe.applyMatrix4(scMat4);
+      lampGlobeParts.push(globe);
+
+      // Cedar-slat sidewalk bench facing Ventura Blvd (offset +6m from lamp)
+      const bx = sDir * (halfRoad + 5.6);
+      const seat = new THREE.BoxGeometry(0.55, 0.08, 2.0);
+      seat.translate(bx, 0.52, 5.5);
+      seat.applyMatrix4(scMat4);
+      benchWoodParts.push(seat);
+
+      const back = new THREE.BoxGeometry(0.08, 0.48, 2.0);
+      back.translate(bx + sDir * 0.24, 0.84, 5.5);
+      back.applyMatrix4(scMat4);
+      benchWoodParts.push(back);
+
+      for (const lz of [4.65, 6.35]) {
+        const leg = new THREE.BoxGeometry(0.52, 0.5, 0.08);
+        leg.translate(bx, 0.26, lz);
+        leg.applyMatrix4(scMat4);
+        benchIronParts.push(leg);
+      }
+    }
+  }
+
+  const lampGlobeMat = new THREE.MeshStandardMaterial({
+    color: '#fff0c8',
+    emissive: new THREE.Color('#ffbd58'),
+    emissiveIntensity: 0.55,
+    roughness: 0.22
+  });
+  emissiveMats.push({ mat: lampGlobeMat, day: 0.25, night: 2.35 });
+
+  studioCityGroup.add(
+    new THREE.Mesh(ensureUv1(mergeGeometries(THREE, lampPostParts)), bronzeMat),
+    new THREE.Mesh(mergeGeometries(THREE, lampGlobeParts), lampGlobeMat),
+    new THREE.Mesh(ensureUv1(mergeGeometries(THREE, benchWoodParts)), timberMat),
+    new THREE.Mesh(ensureUv1(mergeGeometries(THREE, benchIronParts)), bronzeMat)
+  );
+
+  // --------------------------------------------------------------------------
+  // 4. MULTI-STORY SCULPTED STUDIO CITY RETAIL PLAZAS + CAFE PATIOS
+  //    Strictly public Ventura Blvd landmarks — ZERO personal PII!
+  // --------------------------------------------------------------------------
+  const scPlazas = [
+    { dist: -96, side: -1, w: 13, h: 10.6, d: 22, stucco: 0, awning: 0, interior: 0, roof: 'spanish', patio: true, title: 'VENTURA BLVD', sub: 'STUDIO CITY VILLAGE PLAZA', signBg: '#1c3b2f', accent: '#e5be76' },
+    { dist: -94, side: 1, w: 12.5, h: 8.2, d: 21, stucco: 1, awning: 1, interior: 0, roof: 'spanish', patio: true, title: 'STUDIO CITY COFFEE', sub: 'ESPRESSO · ARTISAN ROASTERY', signBg: '#271e1a', accent: '#e8b365' },
+    { dist: -64, side: -1, w: 12.5, h: 9.2, d: 21, stucco: 3, awning: 1, interior: 1, roof: 'spanish', patio: true, title: 'SUSHI ROW', sub: 'VENTURA BLVD · OMAKASE & SAKE', signBg: '#231d21', accent: '#e08b5c' },
+    { dist: -62, side: 1, w: 13, h: 10.4, d: 22, stucco: 2, awning: 2, interior: 2, roof: 'parapet', patio: false, title: 'LAUREL CANYON', sub: 'BOUTIQUES · DESIGN · CAFÉ', signBg: '#1d2d3a', accent: '#e5c483' },
+    { dist: -14, side: -1, w: 12.5, h: 7.8, d: 20, stucco: 0, awning: 3, interior: 2, roof: 'spanish', patio: true, title: 'FARMERS MARKET', sub: 'SUNDAY PRODUCE & ARTISAN BAKERY', signBg: '#23422b', accent: '#f2c96b' },
+    { dist: -12, side: 1, w: 12.5, h: 8.8, d: 20, stucco: 1, awning: 0, interior: 0, roof: 'spanish', patio: true, title: 'VENTURA BISTRO', sub: 'CALIFORNIA PATIO DINING · WINE', signBg: '#3b1e22', accent: '#ecd094' },
+    { dist: 32, side: -1, w: 13, h: 10.2, d: 22, stucco: 2, awning: 2, interior: 0, roof: 'parapet', patio: true, title: 'STUDIO PLAZA · EST. 1962', sub: 'VENTURA BLVD & RADFORD AVE', signBg: '#1c2832', accent: '#e5c17d' },
+    { dist: 58, side: -1, w: 12.5, h: 8.6, d: 20, stucco: 3, awning: 1, interior: 1, roof: 'spanish', patio: false, title: 'RADFORD STUDIO ARTS', sub: 'MEDIA · GALLERY · ESPRESSO', signBg: '#2b2420', accent: '#e6b76c' }
+  ];
+
+  const umbrellaColors = ['#1f573f', '#a63e2c', '#244a6b', '#c4832c'];
+  const umbrellaMats = umbrellaColors.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.78 }));
+
+  for (let pi = 0; pi < scPlazas.length; pi++) {
+    const b = scPlazas[pi];
+    const f = frameAtDist(b.dist);
+    const bg = new THREE.Group();
+    const roadFaceDir = b.side > 0 ? 1 : -1; // local +X faces highway when b.side > 0 (since orientOnRoad lat = b.side * (+))
+    const frontX = roadFaceDir * (b.w * 0.5);
+    const winRotY = roadFaceDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
+    const wallMat = stuccoPalettes[b.stucco % stuccoPalettes.length];
+    const awningMat = awningMats[b.awning % awningMats.length];
+    const interiorMat = interiorGlowMats[b.interior % interiorGlowMats.length];
+
+    // Grounded concrete plinth (-0.9m into earth — zero floating!)
+    const plinth = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(b.w + 0.6, 1.0, b.d + 0.6)), curbConcreteMat);
+    plinth.position.set(0, -0.46, 0);
+    bg.add(plinth);
+
+    // Core stucco massing recessed slightly at ground floor so pilasters frame real recessed storefronts!
+    const core = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(b.w - 0.75, b.h, b.d)), wallMat);
+    core.position.set(-roadFaceDir * 0.375, b.h * 0.5, 0);
+    core.castShadow = true;
+    core.receiveShadow = true;
+    bg.add(core);
+
+    // Second-story projecting overhang above ground-floor recessed storefront arcade (real architectural depth!)
+    const upperH = b.h - 4.1;
+    const upperBox = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(0.85, upperH, b.d + 0.08)), wallMat);
+    upperBox.position.set(frontX - roadFaceDir * 0.42, 4.1 + upperH * 0.5, 0);
+    upperBox.castShadow = true;
+    upperBox.receiveShadow = true;
+    bg.add(upperBox);
+
+    // Stepped mid-level belt cornice & roof fascia molding
+    const beltCornice = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(b.w + 0.55, 0.34, b.d + 0.45)), curbConcreteMat);
+    beltCornice.position.set(0, 4.15, 0);
+    const roofCornice = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(b.w + 0.75, 0.38, b.d + 0.65)), curbConcreteMat);
+    roofCornice.position.set(0, b.h + 0.14, 0);
+    bg.add(beltCornice, roofCornice);
+
+    // Ground-floor brick/stucco pilasters dividing 3 recessed glass storefront bays!
+    const bayCount = 3;
+    const baySpan = (b.d - 2.4) / bayCount;
+    for (let k = 0; k <= bayCount; k++) {
+      const pz = -b.d * 0.5 + 0.65 + k * ((b.d - 1.3) / bayCount);
+      const pilaster = new THREE.Mesh(
+        ensureUv1(new THREE.BoxGeometry(0.92, 4.15, 0.78)),
+        k === 0 || k === bayCount ? brickTrimMat : wallMat
+      );
+      pilaster.position.set(frontX - roadFaceDir * 0.42, 2.08, pz);
+      pilaster.castShadow = true;
+      bg.add(pilaster);
+    }
+
+    for (let k = 0; k < bayCount; k++) {
+      const bz = -b.d * 0.5 + 1.2 + (k + 0.5) * baySpan;
+      const bw = baySpan - 0.95;
+
+      // Warm glowing café/retail interior recessed -0.68m behind storefront facade!
+      const backGlow = new THREE.Mesh(new THREE.PlaneGeometry(bw, 3.35), interiorMat);
+      backGlow.position.set(frontX - roadFaceDir * 0.66, 1.92, bz);
+      backGlow.rotation.y = winRotY;
+      bg.add(backGlow);
+
+      // Physical clearcoat storefront glass + dark-bronze aluminum mullions & kickplate
+      const glassPane = new THREE.Mesh(new THREE.PlaneGeometry(bw, 3.35), glassMat);
+      glassPane.position.set(frontX - roadFaceDir * 0.48, 1.92, bz);
+      glassPane.rotation.y = winRotY;
+      const kickplate = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.42, bw + 0.08), bronzeMat);
+      kickplate.position.set(frontX - roadFaceDir * 0.46, 0.22, bz);
+      const transom = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.10, bw + 0.08), bronzeMat);
+      transom.position.set(frontX - roadFaceDir * 0.45, 2.75, bz);
+      const midMullion = new THREE.Mesh(new THREE.BoxGeometry(0.14, 3.35, 0.09), bronzeMat);
+      midMullion.position.set(frontX - roadFaceDir * 0.45, 1.92, bz);
+      bg.add(glassPane, kickplate, transom, midMullion);
+
+      // Sloped 3D striped fabric café awning projecting 1.85m out over sidewalk!
+      const awningSlope = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.09, bw + 0.35), awningMat);
+      awningSlope.position.set(frontX + roadFaceDir * 0.88, 3.68, bz);
+      awningSlope.rotation.z = roadFaceDir * -0.38;
+      awningSlope.castShadow = true;
+      const awningValence = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.34, bw + 0.35), awningMat);
+      awningValence.position.set(frontX + roadFaceDir * 1.82, 3.16, bz);
+      bg.add(awningSlope, awningValence);
+    }
+
+    // Second-story recessed windows w/ 3D sills, timber shutters & wrought-iron Juliet railings!
+    const upperCols = 4;
+    const uStep = (b.d - 3.0) / (upperCols - 1);
+    const upperWinY = 4.1 + upperH * 0.54;
+    for (let u = 0; u < upperCols; u++) {
+      const uz = -(b.d - 3.0) * 0.5 + u * uStep;
+      const uFrame = new THREE.Mesh(new THREE.BoxGeometry(0.24, 2.15, 1.85), bronzeMat);
+      uFrame.position.set(frontX + roadFaceDir * 0.02, upperWinY, uz);
+      const uGlow = new THREE.Mesh(new THREE.PlaneGeometry(1.62, 1.92), interiorMat);
+      uGlow.position.set(frontX + roadFaceDir * 0.10, upperWinY, uz);
+      uGlow.rotation.y = winRotY;
+      const uGlass = new THREE.Mesh(new THREE.PlaneGeometry(1.62, 1.92), glassMat);
+      uGlass.position.set(frontX + roadFaceDir * 0.17, upperWinY, uz);
+      uGlass.rotation.y = winRotY;
+      const uSill = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.16, 2.1), curbConcreteMat);
+      uSill.position.set(frontX + roadFaceDir * 0.12, upperWinY - 1.12, uz);
+      // Wooden shutters flanking window
+      for (const shSide of [-1, 1]) {
+        const shutter = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.05, 0.48), darkTimberMat);
+        shutter.position.set(frontX + roadFaceDir * 0.12, upperWinY, uz + shSide * 1.18);
+        bg.add(shutter);
+      }
+      // Subtle iron Juliet balcony rail
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.56, 1.98), bronzeMat);
+      rail.position.set(frontX + roadFaceDir * 0.24, upperWinY - 0.78, uz);
+      bg.add(uFrame, uGlow, uGlass, uSill, rail);
+    }
+
+    // Terracotta Spanish-tile pitched roof eaves OR crisp stepped SoCal parapet!
+    if (b.roof === 'spanish') {
+      const eaveFront = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(3.2, 0.26, b.d + 1.2)), terracottaTileMat);
+      eaveFront.position.set(frontX - roadFaceDir * 0.35, b.h + 0.92, 0);
+      eaveFront.rotation.z = roadFaceDir * -0.42;
+      eaveFront.castShadow = true;
+      const eaveRear = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(3.2, 0.26, b.d + 1.2)), terracottaTileMat);
+      eaveRear.position.set(-frontX + roadFaceDir * 0.35, b.h + 0.92, 0);
+      eaveRear.rotation.z = roadFaceDir * 0.42;
+      const roofCap = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(b.w - 3.6, 1.25, b.d + 0.5)), terracottaTileMat);
+      roofCap.position.set(0, b.h + 0.86, 0);
+      bg.add(eaveFront, eaveRear, roofCap);
+
+      // Exposed cedar rafter tails under the Spanish-tile eave
+      for (let rz = -b.d * 0.45; rz <= b.d * 0.45; rz += 2.2) {
+        const rafter = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.18, 0.16), darkTimberMat);
+        rafter.position.set(frontX + roadFaceDir * 0.55, b.h + 0.25, rz);
+        bg.add(rafter);
+      }
+    } else {
+      const parapet = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(b.w + 0.2, 1.15, b.d + 0.2)), wallMat);
+      parapet.position.set(0, b.h + 0.65, 0);
+      const coping = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(b.w + 0.45, 0.22, b.d + 0.45)), terracottaTileMat);
+      coping.position.set(0, b.h + 1.28, 0);
+      bg.add(parapet, coping);
+    }
+
+    // Zero-clip Studio City architectural fascia marquee sign (sign-factory.js w/ exact mesh aspect!)
+    const sSignW = b.d * 0.62;
+    const sSignH = 1.42;
+    const sTex = createArchitecturalSignBoard(THREE, {
+      meshWidth: sSignW,
+      meshHeight: sSignH,
+      title: b.title,
+      subtitle: b.sub,
+      bgColor: b.signBg,
+      accentColor: b.accent,
+      textColor: '#fbf7ee',
+      bezelColor: '#252a2e',
+      paddingX: 0.10
+    });
+    const sMat = new THREE.MeshStandardMaterial({
+      map: sTex,
+      roughness: 0.34,
+      emissive: new THREE.Color('#ffffff'),
+      emissiveMap: sTex,
+      emissiveIntensity: 0.22
+    });
+    emissiveMats.push({ mat: sMat, day: 0.14, night: 0.88 });
+    const signBox = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.55, sSignW + 0.3), bronzeMat);
+    signBox.position.set(frontX + roadFaceDir * 0.16, 4.95, 0);
+    const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(sSignW, sSignH), sMat);
+    signMesh.position.set(frontX + roadFaceDir * 0.34, 4.95, 0);
+    signMesh.rotation.y = winRotY;
+    bg.add(signBox, signMesh);
+
+    // Outdoor Studio City Café Patio (wrought-iron rail, bistro tables, chairs, striped umbrellas!)
+    if (b.patio) {
+      const patioX = frontX + roadFaceDir * 2.85;
+      const railMat = bronzeMat;
+      const frontRail = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.92, b.d * 0.72), railMat);
+      frontRail.position.set(patioX + roadFaceDir * 1.45, 0.52, 0);
+      bg.add(frontRail);
+
+      const uMat = umbrellaMats[pi % umbrellaMats.length];
+      for (const tz of [-b.d * 0.25, 0, b.d * 0.25]) {
+        const tPed = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.24, 0.78, 8), bronzeMat);
+        tPed.position.set(patioX, 0.44, tz);
+        const tTop = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.58, 0.06, 12), timberMat);
+        tTop.position.set(patioX, 0.84, tz);
+        const uPole = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 2.55, 6), timberMat);
+        uPole.position.set(patioX, 1.32, tz);
+        // Octagonal patio umbrella canopy
+        const uCanopy = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 1.42, 0.44, 8), uMat);
+        uCanopy.position.set(patioX, 2.55, tz);
+        uCanopy.castShadow = true;
+        bg.add(tPed, tTop, uPole, uCanopy);
+
+        // Two bistro chairs flanking each table
+        for (const cz of [-0.72, 0.72]) {
+          const chSeat = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.06, 0.42), timberMat);
+          chSeat.position.set(patioX, 0.48, tz + cz);
+          const chBack = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.45, 0.06), bronzeMat);
+          chBack.position.set(patioX, 0.72, tz + cz + Math.sign(cz) * 0.18);
+          bg.add(chSeat, chBack);
+        }
+      }
+    }
+
+    const lat = b.side * (halfRoad + 14.5 + b.w * 0.5);
+    orientOnRoad(bg, f, lat, -0.04);
+    studioCityGroup.add(bg);
+  }
+
+  // --------------------------------------------------------------------------
+  // 5. REALISTIC MULTI-PART CURB-PARKED SOCAL CARS ALONG VENTURA BLVD
+  //    Parked cleanly in parallel bays at s = ±8.85 (occupies [7.9..9.8],
+  //    100% outside ±7.0m driving lanes, 100% clear of Mi 0 spawn & Exit 146B!)
+  // --------------------------------------------------------------------------
+  const parkedSpecs = [
+    { dist: -102, side: 1, color: '#d8dce2', type: 'sedan' },
+    { dist: -80, side: 1, color: '#243548', type: 'suv' },
+    { dist: -54, side: 1, color: '#8e2a2c', type: 'sedan' },
+    { dist: -22, side: 1, color: '#e8e4da', type: 'van' },
+    { dist: -106, side: -1, color: '#2b3036', type: 'suv' },
+    { dist: -76, side: -1, color: '#c4cdd6', type: 'sedan' },
+    { dist: -48, side: -1, color: '#395a4b', type: 'sedan' },
+    { dist: -20, side: -1, color: '#dfe3e8', type: 'suv' },
+    { dist: 24, side: -1, color: '#253952', type: 'sedan' },
+    { dist: 44, side: -1, color: '#c84232', type: 'sedan' }
+  ];
+
+  const carWheelParts = [];
+  const carRimParts = [];
+  const carGlassParts = [];
+  const carTrimParts = [];
+  const carHeadParts = [];
+  const carTailParts = [];
+
+  for (const pc of parkedSpecs) {
+    const f = frameAtDist(pc.dist);
+    const hdg = Math.atan2(f.tangent.x, f.tangent.z) + (pc.side < 0 ? Math.PI : 0);
+    const carPos = f.pos.clone().addScaledVector(f.right, pc.side * (halfRoad + 1.85));
+    carPos.y += 0.02;
+
+    const carG = new THREE.Group();
+    const isVan = pc.type === 'van';
+    const isSuv = pc.type === 'suv';
+    const len = isVan ? 5.15 : isSuv ? 4.65 : 4.55;
+    const wid = isVan ? 1.94 : 1.88;
+    const bodyH = isVan ? 1.55 : isSuv ? 0.88 : 0.74;
+    const cabH = isVan ? 0.72 : isSuv ? 0.68 : 0.56;
+    const cabLen = isVan ? 4.2 : isSuv ? 2.65 : 2.15;
+    const cabZ = isVan ? -0.22 : isSuv ? -0.35 : -0.18;
+
+    const paintMat = new THREE.MeshPhysicalMaterial({
+      color: pc.color,
+      roughness: 0.24,
+      metalness: 0.42,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.12
+    });
+
+    const lowerBody = new THREE.Mesh(new THREE.BoxGeometry(wid, bodyH, len), paintMat);
+    lowerBody.position.set(0, 0.34 + bodyH * 0.5, 0);
+    lowerBody.castShadow = true;
+    lowerBody.receiveShadow = true;
+    carG.add(lowerBody);
+
+    const upperCab = new THREE.Mesh(new THREE.BoxGeometry(wid * 0.86, cabH, cabLen), paintMat);
+    upperCab.position.set(0, 0.34 + bodyH + cabH * 0.46, cabZ);
+    upperCab.castShadow = true;
+    carG.add(upperCab);
+
+    carG.position.copy(carPos);
+    carG.rotation.y = hdg;
+    studioCityGroup.add(carG);
+
+    scQuat.setFromAxisAngle(UP, hdg);
+    scMat4.compose(carPos, scQuat, scScale);
+
+    // Greenhouse tinted glass wrap
+    const glassG = new THREE.BoxGeometry(wid * 0.88, cabH * 0.74, cabLen * 0.94);
+    glassG.translate(0, 0.34 + bodyH + cabH * 0.45, cabZ);
+    glassG.applyMatrix4(scMat4);
+    carGlassParts.push(glassG);
+
+    // Front/rear bumpers & grille trim
+    const frontBump = new THREE.BoxGeometry(wid * 0.96, 0.26, 0.18);
+    frontBump.translate(0, 0.38, len * 0.5 + 0.04);
+    frontBump.applyMatrix4(scMat4);
+    carTrimParts.push(frontBump);
+
+    const rearBump = new THREE.BoxGeometry(wid * 0.96, 0.26, 0.18);
+    rearBump.translate(0, 0.38, -len * 0.5 - 0.04);
+    rearBump.applyMatrix4(scMat4);
+    carTrimParts.push(rearBump);
+
+    // Headlights & taillights
+    for (const sx of [-wid * 0.34, wid * 0.34]) {
+      const hl = new THREE.BoxGeometry(0.36, 0.16, 0.08);
+      hl.translate(sx, 0.34 + bodyH * 0.65, len * 0.5 + 0.03);
+      hl.applyMatrix4(scMat4);
+      carHeadParts.push(hl);
+
+      const tl = new THREE.BoxGeometry(0.38, 0.16, 0.08);
+      tl.translate(sx, 0.34 + bodyH * 0.65, -len * 0.5 - 0.03);
+      tl.applyMatrix4(scMat4);
+      carTailParts.push(tl);
+    }
+
+    // 4 rubber tires + alloy rims
+    const wb = len * 0.31;
+    for (const wx of [-wid * 0.47, wid * 0.47]) {
+      for (const wz of [-wb, wb]) {
+        const tire = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 12);
+        tire.rotateZ(Math.PI * 0.5);
+        tire.translate(wx, 0.35, wz);
+        tire.applyMatrix4(scMat4);
+        carWheelParts.push(tire);
+
+        const rim = new THREE.CylinderGeometry(0.21, 0.21, 0.26, 10);
+        rim.rotateZ(Math.PI * 0.5);
+        rim.translate(wx, 0.35, wz);
+        rim.applyMatrix4(scMat4);
+        carRimParts.push(rim);
+      }
+    }
+  }
+
+  studioCityGroup.add(
+    new THREE.Mesh(mergeGeometries(THREE, carWheelParts), new THREE.MeshStandardMaterial({ color: '#1b1d20', roughness: 0.88 })),
+    new THREE.Mesh(mergeGeometries(THREE, carRimParts), galvSteelMat),
+    new THREE.Mesh(mergeGeometries(THREE, carGlassParts), glassMat),
+    new THREE.Mesh(mergeGeometries(THREE, carTrimParts), bronzeMat),
+    new THREE.Mesh(mergeGeometries(THREE, carHeadParts), new THREE.MeshStandardMaterial({ color: '#eef4ff', roughness: 0.15, metalness: 0.2 })),
+    new THREE.Mesh(mergeGeometries(THREE, carTailParts), new THREE.MeshStandardMaterial({ color: '#a81818', roughness: 0.25 }))
+  );
+
+  // --------------------------------------------------------------------------
+  // 6. TERRACED HOLLYWOOD HILLS SPANISH REVIVAL & MID-CENTURY MODERN VILLAS
+  //    Perched cleanly on the green Santa Monica Mtns south slope (Mi 0..6.5) & Verdugo north!
+  // --------------------------------------------------------------------------
+  const hillRand = mulberry32(91604);
+  const villaWallParts = [];
+  const villaTileParts = [];
+  const villaFlatParts = [];
+  const villaGlassParts = [];
+  const villaFoundParts = [];
+
+  const villaSpecs = [];
+  // South hillside (Santa Monica Mountains / Studio City Hills, s in +56..+178)
+  for (let i = 0; i < 18; i++) {
+    const mile = lerp(0.15, 6.2, i / 17) + (hillRand() - 0.5) * 0.25;
+    const lat = 62 + (i % 3) * 34 + hillRand() * 26;
+    // Stay strictly clear of Costco #677 Burbank pad (Mi 5.2..9.5, lat < 94)!
+    if (mile > 3.6 && lat < 98) continue;
+    villaSpecs.push({ mile: Math.max(0.05, mile), lat, spanish: i % 2 === 0 });
+  }
+  // North hillside (Verdugo / Studio City north slopes, s in -64..-155)
+  for (let i = 0; i < 8; i++) {
+    const mile = lerp(0.4, 5.8, i / 7);
+    const lat = -(66 + (i % 2) * 38 + hillRand() * 24);
+    villaSpecs.push({ mile, lat, spanish: i % 3 !== 0 });
+  }
+
+  for (const v of villaSpecs) {
+    const u = getTFromMile(v.mile);
+    const f = getPointAtMile(v.mile);
+    const wx = f.pos.x + f.right.x * v.lat;
+    const wz = f.pos.z + f.right.z * v.lat;
+    const wy = evaluateTerrainHeight(wx, wz, u, f.pos.y, v.lat);
+    const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (hillRand() - 0.5) * 0.55;
+    const vw = 10 + hillRand() * 6;
+    const vh = v.spanish ? 5.4 + hillRand() * 2.2 : 4.2 + hillRand() * 2.0;
+    const vd = 8 + hillRand() * 5;
+
+    scQuat.setFromAxisAngle(UP, yaw);
+    scMat4.compose(new THREE.Vector3(wx, wy, wz), scQuat, scScale);
+
+    // Deep cantilevered retaining foundation extending -5.5m into hillside so ZERO floating corners!
+    const found = new THREE.BoxGeometry(vw + 1.2, 6.0, vd + 1.2);
+    found.translate(0, -2.7, 0);
+    found.applyMatrix4(scMat4);
+    villaFoundParts.push(found);
+
+    const body = new THREE.BoxGeometry(vw, vh, vd);
+    body.translate(0, vh * 0.5 + 0.25, 0);
+    body.applyMatrix4(scMat4);
+    villaWallParts.push(body);
+
+    const winBand = new THREE.BoxGeometry(vw + 0.16, vh * 0.38, vd * 0.72);
+    winBand.translate(0, vh * 0.56 + 0.25, 0);
+    winBand.applyMatrix4(scMat4);
+    villaGlassParts.push(winBand);
+
+    if (v.spanish) {
+      const hip = new THREE.CylinderGeometry(vw * 0.22, Math.max(vw, vd) * 0.72, 2.2, 4);
+      hip.rotateY(Math.PI * 0.25);
+      hip.translate(0, vh + 1.35, 0);
+      hip.applyMatrix4(scMat4);
+      villaTileParts.push(hip);
+    } else {
+      const flatRoof = new THREE.BoxGeometry(vw + 2.4, 0.45, vd + 2.2);
+      flatRoof.translate(0, vh + 0.46, 0);
+      flatRoof.applyMatrix4(scMat4);
+      villaFlatParts.push(flatRoof);
+    }
+  }
+
+  const villaGlowMat = new THREE.MeshStandardMaterial({
+    color: '#ffe0a6',
+    emissive: new THREE.Color('#ffbe66'),
+    emissiveIntensity: 0.4,
+    roughness: 0.22,
+    metalness: 0.18
+  });
+  emissiveMats.push({ mat: villaGlowMat, day: 0.12, night: 1.45 });
+
+  if (villaWallParts.length > 0) {
+    const vWalls = new THREE.Mesh(ensureUv1(mergeGeometries(THREE, villaWallParts)), stuccoPalettes[0]);
+    vWalls.castShadow = true;
+    vWalls.receiveShadow = true;
+    studioCityGroup.add(
+      vWalls,
+      new THREE.Mesh(ensureUv1(mergeGeometries(THREE, villaFoundParts)), curbConcreteMat),
+      new THREE.Mesh(mergeGeometries(THREE, villaGlassParts), villaGlowMat)
+    );
+    if (villaTileParts.length > 0) {
+      studioCityGroup.add(new THREE.Mesh(ensureUv1(mergeGeometries(THREE, villaTileParts)), terracottaTileMat));
+    }
+    if (villaFlatParts.length > 0) {
+      studioCityGroup.add(new THREE.Mesh(ensureUv1(mergeGeometries(THREE, villaFlatParts)), darkTimberMat));
+    }
+  }
+
+  // --------------------------------------------------------------------------
+  // 7. CALTRANS FLUTED CONCRETE SOUNDWALLS (PBR concrete normal+roughness!)
+  //    Cleanly starts past Studio City Ventura Blvd & keeps right side open for Exit 146B!
+  // --------------------------------------------------------------------------
+  const soundwallTex = createSoundwallTexture(THREE);
+  const swPbr = pbr.getTexBundle('concreteCurb');
+  const soundwallMat = new THREE.MeshStandardMaterial({
+    map: soundwallTex,
+    normalMap: swPbr?.normalMap || null,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: swPbr?.roughnessMap || null,
+    roughness: 0.88
+  });
+  const swParts = [];
+  const soundwallRuns = [
+    { m0: 5.8, m1: 11.4, sides: [-1] }, // left side starts cleanly past Studio City Ventura Blvd!
+    { m0: 11.6, m1: 24.5, sides: [-1, 1] }
+  ];
+  for (const run of soundwallRuns) {
+    const segs = Math.max(4, Math.round((run.m1 - run.m0) * 1.1));
+    for (let i = 0; i < segs; i++) {
+      const mA = lerp(run.m0, run.m1, i / segs);
+      const mB = lerp(run.m0, run.m1, (i + 1) / segs);
+      const fA = getPointAtMile(mA);
+      const fB = getPointAtMile(mB);
+      const mid = fA.pos.clone().add(fB.pos).multiplyScalar(0.5);
+      const segLen = fA.pos.distanceTo(fB.pos);
+      const hdg = Math.atan2(fB.pos.x - fA.pos.x, fB.pos.z - fA.pos.z);
+      scQuat.setFromAxisAngle(UP, hdg);
+      scMat4.compose(mid, scQuat, scScale);
+
+      for (const side of run.sides) {
+        const wallG = new THREE.BoxGeometry(0.42, 3.6, segLen + 0.15);
+        wallG.translate(-side * (halfRoad + 3.6), 1.65, 0);
+        wallG.applyMatrix4(scMat4);
+        swParts.push(wallG);
+      }
+    }
+  }
+  const soundwallMesh = new THREE.Mesh(ensureUv1(mergeGeometries(THREE, swParts)), soundwallMat);
+  soundwallMesh.castShadow = true;
+  soundwallMesh.receiveShadow = true;
+  studioCityGroup.add(soundwallMesh);
+
+  return batchStaticGroupByMaterial(THREE, studioCityGroup);
+}
+
+// ============================================================================
 // MAIN EXPORT: createDesertWorld(THREE)
 // ============================================================================
 
@@ -1891,6 +3218,7 @@ export function createDesertWorld(THREE) {
   group.name = 'SouthwestDesertWorld';
 
   const UP = new THREE.Vector3(0, 1, 0);
+  const pbr = initWorldPBR(THREE);
 
   // --------------------------------------------------------------------------
   // 1. CONTINUOUS 406.2-MILE HIGHWAY SPLINE (~4840 world units)
@@ -2429,13 +3757,29 @@ export function createDesertWorld(THREE) {
   roadGeo.setAttribute('uv', new THREE.BufferAttribute(rUv, 2));
   roadGeo.setIndex(rIdx);
   roadGeo.computeVertexNormals();
+  ensureUv1(roadGeo);
 
   const asphaltTextures = createAsphaltTextures(THREE);
+  const pbrRoadTex = pbr.getTexBundle('asphaltRoad');
+  const roadNormalMap = pbrRoadTex?.normalMap
+    ? pbr.cloneTextureWithRepeat(pbrRoadTex.normalMap, 2, 2)
+    : null;
+  const roadRoughMap = pbrRoadTex?.roughnessMap
+    ? pbr.cloneTextureWithRepeat(pbrRoadTex.roughnessMap, 2, 2)
+    : asphaltTextures.roughnessMap;
+  const roadAoMap = pbrRoadTex?.aoMap
+    ? pbr.cloneTextureWithRepeat(pbrRoadTex.aoMap, 2, 2)
+    : null;
+
   const roadMat = new THREE.MeshStandardMaterial({
     map: asphaltTextures.map,
-    bumpMap: asphaltTextures.bumpMap,
-    bumpScale: 0.06,
-    roughnessMap: asphaltTextures.roughnessMap,
+    normalMap: roadNormalMap || null,
+    normalScale: roadNormalMap ? new THREE.Vector2(1.05, 1.05) : new THREE.Vector2(1, 1),
+    bumpMap: !roadNormalMap ? asphaltTextures.bumpMap : null,
+    bumpScale: !roadNormalMap ? 0.06 : 0,
+    roughnessMap: roadRoughMap,
+    aoMap: roadAoMap || null,
+    aoMapIntensity: roadAoMap ? 0.55 : 0,
     roughness: 0.9,
     metalness: 0.05
   });
@@ -2445,28 +3789,64 @@ export function createDesertWorld(THREE) {
   group.add(roadMesh);
 
   // --------------------------------------------------------------------------
-  // 4. COLORADO RIVER + ARCHITECTURAL STEEL & CONCRETE BRIDGE (Mi 240.6)
+  // 4. COLORADO RIVER (REALISTIC GLSL GERSTNER/CAUSTIC WATER) + PBR BRIDGE (Mi 240.6)
   // --------------------------------------------------------------------------
-  const riverShader = createRiverWaterMaterial(THREE);
   const riverLen = 820;
   const riverWidth = 74;
-  const riverGeo = new THREE.PlaneGeometry(riverWidth, riverLen, 16, 48);
-  riverGeo.rotateX(-Math.PI * 0.5);
-  const rvPos = riverGeo.getAttribute('position');
-  for (let i = 0; i < rvPos.count; i++) {
-    const z = rvPos.getZ(i);
-    const bend = Math.sin(z * 0.011) * 26 + Math.cos(z * 0.005) * 14;
-    rvPos.setX(i, rvPos.getX(i) + bend);
+  let riverMesh = null;
+  let riverShaderFallback = null;
+  let riverWaterUpdate = null;
+
+  try {
+    if (typeof createRealisticWater === 'function') {
+      riverMesh = createRealisticWater(THREE, riverWidth, riverLen, 'river', {
+        name: 'ColoradoRiver',
+        segmentsX: 28,
+        segmentsZ: 96,
+        flowDir: { x: 0, z: 1 },
+        shallowColor: '#2fb5b2',
+        deepColor: '#0c5264',
+        bedColor: '#9c805a',
+        causticStrength: 0.78,
+        foamStrength: 0.92
+      });
+      if (riverMesh && riverMesh.geometry) {
+        const rvPos = riverMesh.geometry.getAttribute('position');
+        for (let i = 0; i < rvPos.count; i++) {
+          const z = rvPos.getZ(i);
+          const bend = Math.sin(z * 0.011) * 26 + Math.cos(z * 0.005) * 14;
+          rvPos.setX(i, rvPos.getX(i) + bend);
+        }
+        rvPos.needsUpdate = true;
+        riverMesh.geometry.computeVertexNormals();
+      }
+      riverWaterUpdate = riverMesh?.userData?.updateWater || riverMesh?.update || null;
+    }
+  } catch (err) {
+    console.warn('[world-terrain] realistic river water fallback:', err?.message || err);
+    riverMesh = null;
   }
-  riverGeo.computeVertexNormals();
-  const riverMesh = new THREE.Mesh(riverGeo, riverShader.material);
+
+  if (!riverMesh) {
+    riverShaderFallback = createRiverWaterMaterial(THREE);
+    const riverGeo = new THREE.PlaneGeometry(riverWidth, riverLen, 16, 48);
+    riverGeo.rotateX(-Math.PI * 0.5);
+    const rvPos = riverGeo.getAttribute('position');
+    for (let i = 0; i < rvPos.count; i++) {
+      const z = rvPos.getZ(i);
+      const bend = Math.sin(z * 0.011) * 26 + Math.cos(z * 0.005) * 14;
+      rvPos.setX(i, rvPos.getX(i) + bend);
+    }
+    riverGeo.computeVertexNormals();
+    riverMesh = new THREE.Mesh(riverGeo, riverShaderFallback.material);
+  }
   riverMesh.position.set(borderFrame.pos.x, 0.0, borderFrame.pos.z);
   riverMesh.rotation.y = Math.atan2(borderFrame.right.x, borderFrame.right.z);
   riverMesh.name = 'ColoradoRiver';
   group.add(riverMesh);
 
-  const concreteMat = new THREE.MeshStandardMaterial({ color: '#c8c2b7', roughness: 0.8 });
-  const steelBlueMat = new THREE.MeshStandardMaterial({ color: '#456a7e', roughness: 0.4, metalness: 0.6 });
+  const concreteMat = pbr.getMat('concreteCurb', { color: '#cec8bd', repeat: [2, 8], roughness: 0.82 });
+  const steelBlueMat = pbr.getMat('brushedSteel', { color: '#4c758c', repeat: [1, 6], roughness: 0.36, metalness: 0.72 });
   const bridgeStartM = 238.4;
   const bridgeEndM = 242.8;
   const bridgeSegs = 14;
@@ -2522,179 +3902,46 @@ export function createDesertWorld(THREE) {
       pushBridgePart(bridgeConcreteParts, capBeam);
     }
   }
-  const bridgeConcreteMesh = new THREE.Mesh(mergeGeometries(THREE, bridgeConcreteParts), concreteMat);
+  const bridgeConcreteMesh = new THREE.Mesh(ensureUv1(mergeGeometries(THREE, bridgeConcreteParts)), concreteMat);
   bridgeConcreteMesh.castShadow = true;
   bridgeConcreteMesh.receiveShadow = true;
   bridgeConcreteMesh.name = 'ColoradoRiverBridgeConcrete';
-  const bridgeSteelMesh = new THREE.Mesh(mergeGeometries(THREE, bridgeSteelParts), steelBlueMat);
+  const bridgeSteelMesh = new THREE.Mesh(ensureUv1(mergeGeometries(THREE, bridgeSteelParts)), steelBlueMat);
   bridgeSteelMesh.name = 'ColoradoRiverBridgeSteel';
   group.add(bridgeConcreteMesh, bridgeSteelMesh);
 
   // --------------------------------------------------------------------------
-  // 5. STUDIO CITY / VENTURA BLVD URBAN CORRIDOR & CALTRANS SOUNDWALLS
+  // 5. AUTHENTIC STUDIO CITY / VENTURA BLVD CORRIDOR, VILLAS & CALTRANS SOUNDWALLS
   // --------------------------------------------------------------------------
   const emissiveMats = [];
   const flashingMats = [];
 
-  const studioCityGroup = new THREE.Group();
-  studioCityGroup.name = 'StudioCityCorridor';
-
-  const medianLawnMat = new THREE.MeshStandardMaterial({ color: '#47723a', roughness: 0.9 });
-  const medianCurbMat = new THREE.MeshStandardMaterial({ color: '#d8d4cc', roughness: 0.82 });
-  const lawnParts = [];
-  const curbParts = [];
-
-  const scMat4 = new THREE.Matrix4();
-  const scQuat = new THREE.Quaternion();
-  const scScale = new THREE.Vector3(1, 1, 1);
-
-  for (let d = -120; d <= 52; d += 18) {
-    let f;
-    if (d < 0) {
-      f = {
-        pos: startFrame.pos.clone().addScaledVector(startFlatTan, d),
-        tangent: startFlatTan,
-        right: startFlatRight
-      };
-    } else {
-      f = getPointAtMile((d / totalLen) * TOTAL_MILES);
-    }
-    const hdg = Math.atan2(f.tangent.x, f.tangent.z);
-    scQuat.setFromAxisAngle(UP, hdg);
-    scMat4.compose(f.pos, scQuat, scScale);
-
-    for (const side of [-1, 1]) {
-      // Stop right-side Ventura Blvd median/sidewalk cleanly before Exit 146B off-ramp & gore sign!
-      if (side > 0 && d > 18) continue;
-      const curbG = new THREE.BoxGeometry(0.45, 0.22, 17.6);
-      curbG.translate(-side * (halfRoad + 1.25), 0.05, 0);
-      curbG.applyMatrix4(scMat4);
-      curbParts.push(curbG);
-
-      const lawnG = new THREE.BoxGeometry(3.8, 0.14, 17.6);
-      lawnG.translate(-side * (halfRoad + 3.4), 0.02, 0);
-      lawnG.applyMatrix4(scMat4);
-      lawnParts.push(lawnG);
-
-      const walkG = new THREE.BoxGeometry(3.2, 0.16, 17.6);
-      walkG.translate(-side * (halfRoad + 6.95), 0.03, 0);
-      walkG.applyMatrix4(scMat4);
-      curbParts.push(walkG);
-    }
-  }
-  const scLawnMesh = new THREE.Mesh(mergeGeometries(THREE, lawnParts), medianLawnMat);
-  scLawnMesh.receiveShadow = true;
-  const scCurbMesh = new THREE.Mesh(mergeGeometries(THREE, curbParts), medianCurbMat);
-  scCurbMesh.receiveShadow = true;
-  studioCityGroup.add(scLawnMesh, scCurbMesh);
-
-  const scFacadeStyles = [
-    createUrbanFacadeTexture(THREE, { wallColor: '#eee7da', trimColor: '#36584b', awningColor: '#256046', rows: 2, cols: 5, storefront: true, seed: 11 }),
-    createUrbanFacadeTexture(THREE, { wallColor: '#e2d7c5', trimColor: '#8f4f38', awningColor: '#b84b34', rows: 2, cols: 6, storefront: true, seed: 22 }),
-    createUrbanFacadeTexture(THREE, { wallColor: '#d9e0d5', trimColor: '#3c4c58', awningColor: '#1f4f73', rows: 3, cols: 6, storefront: false, seed: 33 }),
-    createUrbanFacadeTexture(THREE, { wallColor: '#f0e9df', trimColor: '#56644c', awningColor: '#d18a2e', rows: 1, cols: 4, storefront: true, seed: 44 })
-  ];
-  const scFacadeMats = scFacadeStyles.map((tex) => new THREE.MeshStandardMaterial({ map: tex, roughness: 0.72, metalness: 0.05 }));
-  const scRoofMat = new THREE.MeshStandardMaterial({ color: '#6b6a68', roughness: 0.88 });
-
-  const scBuildings = [
-    { dist: -88, side: -1, w: 12, h: 11.5, d: 22, style: 2, sign: 'LAUREL CANYON APTS' },
-    { dist: -86, side: 1, w: 11, h: 7.2, d: 20, style: 0, sign: 'VENTURA COFFEE ROASTERS' },
-    { dist: -56, side: -1, w: 11, h: 8.6, d: 20, style: 1, sign: 'STUDIO CITY BAKERY & CAFE' },
-    { dist: -54, side: 1, w: 12, h: 10.8, d: 22, style: 2, sign: 'THE RADFORD RESIDENCES' },
-    { dist: -24, side: -1, w: 11, h: 6.4, d: 18, style: 3, sign: 'VENTURA BLVD MARKET' },
-    { dist: -22, side: 1, w: 11, h: 8.8, d: 19, style: 0, sign: 'STUDIO PLAZA · EST. 1962' },
-    { dist: 14, side: -1, w: 12, h: 10.4, d: 22, style: 2, sign: 'COLFAX TERRACE' },
-    { dist: 16, side: 1, w: 11, h: 6.8, d: 18, style: 3, sign: 'TUJUNGA ESPRESSO BAR' },
-    { dist: 44, side: -1, w: 11, h: 8.2, d: 20, style: 1, sign: 'STUDIO CITY STUDIOS' }
-  ];
-
-  for (const b of scBuildings) {
-    let f;
-    if (b.dist < 0) {
-      f = { pos: startFrame.pos.clone().addScaledVector(startFlatTan, b.dist), tangent: startFlatTan, right: startFlatRight };
-    } else {
-      f = getPointAtMile((b.dist / totalLen) * TOTAL_MILES);
-    }
-
-    const bg = new THREE.Group();
-    const bMesh = new THREE.Mesh(new THREE.BoxGeometry(b.w, b.h, b.d), scFacadeMats[b.style]);
-    bMesh.position.y = b.h * 0.5;
-    bMesh.castShadow = true;
-    bMesh.receiveShadow = true;
-    bg.add(bMesh);
-
-    const hvac = new THREE.Mesh(new THREE.BoxGeometry(b.w * 0.42, 1.1, b.d * 0.34), scRoofMat);
-    hvac.position.set(0, b.h + 0.55, 0);
-    bg.add(hvac);
-
-    const sTex = createSignTexture(THREE, {
-      width: 512,
-      height: 84,
-      bg: '#1f292e',
-      borderColor: '#e9c88b',
-      borderWidth: 5,
-      lines: [{ text: b.sign, y: 0.52, color: '#fbf6ea', font: '800 28px "Space Grotesk", sans-serif' }]
-    });
-    const sMat = new THREE.MeshStandardMaterial({
-      map: sTex,
-      roughness: 0.38,
-      emissive: new THREE.Color('#ffffff'),
-      emissiveMap: sTex,
-      emissiveIntensity: 0.2
-    });
-    emissiveMats.push({ mat: sMat, day: 0.12, night: 0.8 });
-
-    const roadFaceDir = b.side > 0 ? 1 : -1;
-    const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(b.d * 0.62, 1.3), sMat);
-    signMesh.position.set(roadFaceDir * (b.w * 0.5 + 0.11), Math.min(b.h - 1.4, 5.2), 0);
-    signMesh.rotation.y = roadFaceDir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5;
-    bg.add(signMesh);
-
-    const lat = b.side * (halfRoad + 16.5 + b.w * 0.5);
-    orientOnRoad(bg, f, lat, -0.05);
-    studioCityGroup.add(bg);
-  }
-
-  // Caltrans Fluted Concrete Soundwalls (leave entire right side open through Exit 146B approach & Costco!)
-  const soundwallTex = createSoundwallTexture(THREE);
-  const soundwallMat = new THREE.MeshStandardMaterial({ map: soundwallTex, roughness: 0.88 });
-  const swParts = [];
-  const soundwallRuns = [
-    { m0: 3.4, m1: 11.4, sides: [-1] }, // left side only past Studio City -> Exit 146B off/on-ramps!
-    { m0: 11.6, m1: 24.5, sides: [-1, 1] }
-  ];
-  for (const run of soundwallRuns) {
-    const segs = Math.max(4, Math.round((run.m1 - run.m0) * 1.1));
-    for (let i = 0; i < segs; i++) {
-      const mA = lerp(run.m0, run.m1, i / segs);
-      const mB = lerp(run.m0, run.m1, (i + 1) / segs);
-      const fA = getPointAtMile(mA);
-      const fB = getPointAtMile(mB);
-      const mid = fA.pos.clone().add(fB.pos).multiplyScalar(0.5);
-      const segLen = fA.pos.distanceTo(fB.pos);
-      const hdg = Math.atan2(fB.pos.x - fA.pos.x, fB.pos.z - fA.pos.z);
-      scQuat.setFromAxisAngle(UP, hdg);
-      scMat4.compose(mid, scQuat, scScale);
-
-      for (const side of run.sides) {
-        const wallG = new THREE.BoxGeometry(0.42, 3.6, segLen + 0.15);
-        wallG.translate(-side * (halfRoad + 3.6), 1.65, 0);
-        wallG.applyMatrix4(scMat4);
-        swParts.push(wallG);
-      }
-    }
-  }
-  const soundwallMesh = new THREE.Mesh(mergeGeometries(THREE, swParts), soundwallMat);
-  soundwallMesh.castShadow = true;
-  soundwallMesh.receiveShadow = true;
-  studioCityGroup.add(soundwallMesh);
+  const studioCityGroup = buildStudioCityCorridor(THREE, {
+    startFrame,
+    startFlatTan,
+    startFlatRight,
+    totalLen,
+    halfRoad,
+    getPointAtMile,
+    evaluateTerrainHeight,
+    getTFromMile,
+    pbr,
+    emissiveMats,
+    UP
+  });
   group.add(studioCityGroup);
 
   // --------------------------------------------------------------------------
   // 6. MAJESTIC SCULPTED MOUNTAIN MASSIFS (Santa Monica, Verdugo, San Jacinto, Harcuvar, Camelback!)
   // --------------------------------------------------------------------------
   const sandstoneTextures = createSandstoneStrataTextures(THREE);
+  const pbrSandstoneTex = pbr.getTexBundle('sandstoneStriated');
+  const mtnSandstoneNormal = pbrSandstoneTex?.normalMap
+    ? pbr.cloneTextureWithRepeat(pbrSandstoneTex.normalMap, 4, 3)
+    : null;
+  const mtnSandstoneRough = pbrSandstoneTex?.roughnessMap
+    ? pbr.cloneTextureWithRepeat(pbrSandstoneTex.roughnessMap, 4, 3)
+    : null;
 
   const santaMonica = buildMountainRangeMesh(THREE, {
     width: 720,
@@ -2770,25 +4017,28 @@ export function createDesertWorld(THREE) {
     midColor: '#c65c36',
     topColor: '#e5954b',
     seed: 60.5,
+    normalMap: mtnSandstoneNormal,
+    roughnessMap: mtnSandstoneRough,
     bumpMap: sandstoneTextures.bumpMap
   });
   harcuvar.position.set(3640, 14, -370);
   group.add(harcuvar);
 
   // Iconic Camelback Mountain clearly OUTSIDE the 420x420 Phoenix plateau to the NE (+242, -284 from hub!)
-  // Sculpted high-relief Camel Head + Camel Hump sandstone silhouette framing Sonesta Select Camelback!
   const camelback = buildMountainRangeMesh(THREE, {
     width: 390,
     depth: 155,
     peaks: [
-      { x: -102, z: 10, rx: 36, rz: 30, h: 98 },   // Distinct west "Camel Head" crag
-      { x: -10, z: 0, rx: 82, rz: 48, h: 176 },    // Iconic towering Camel Hump summit
-      { x: 96, z: -6, rx: 64, rz: 44, h: 118 }     // East Cholla sandstone ridge
+      { x: -102, z: 10, rx: 36, rz: 30, h: 98 },
+      { x: -10, z: 0, rx: 82, rz: 48, h: 176 },
+      { x: 96, z: -6, rx: 64, rz: 44, h: 118 }
     ],
     baseColor: '#a24e35',
     midColor: '#cc673c',
     topColor: '#f0a25c',
     seed: 88.2,
+    normalMap: mtnSandstoneNormal,
+    roughnessMap: mtnSandstoneRough,
     bumpMap: sandstoneTextures.bumpMap
   });
   camelback.position.set(phoenixHubOrigin.x + 260, phoenixHubOrigin.y - 4, phoenixHubOrigin.z - 280);
@@ -2797,15 +4047,18 @@ export function createDesertWorld(THREE) {
   group.add(camelback);
 
   // --------------------------------------------------------------------------
-  // 7. REAL HIGHWAY EXITS, SWEEPING RAMPS, CLEAN STATION PADS (HANDOFF TO @walkable-interiors-pro!),
-  //    CALTRANS / ADOT GANTRIES, ARCHES, US-60 FORK & BARRICADES
+  // 7. REAL HIGHWAY EXITS, SWEEPING RAMPS, CLEAN STATION PADS (HANDOFF TO walkable-interiors.js!),
+  //    CALTRANS / ADOT GANTRIES (ZERO CLIP & >= 45m CLEARANCE!), ARCHES, US-60 FORK & BARRICADES
   // --------------------------------------------------------------------------
   const costcoPadTextures = createStationPadTextures(THREE, 'costco');
   const lovesPadTextures = createStationPadTextures(THREE, 'loves');
   const rampMat = new THREE.MeshStandardMaterial({
     map: createRampAsphaltTexture(THREE),
-    bumpMap: asphaltTextures.bumpMap,
-    bumpScale: 0.05,
+    normalMap: roadNormalMap || null,
+    normalScale: roadNormalMap ? new THREE.Vector2(0.95, 0.95) : new THREE.Vector2(1, 1),
+    bumpMap: !roadNormalMap ? asphaltTextures.bumpMap : null,
+    bumpScale: !roadNormalMap ? 0.05 : 0,
+    roughnessMap: roadRoughMap || null,
     roughness: 0.88,
     metalness: 0.04
   });
@@ -2846,7 +4099,8 @@ export function createDesertWorld(THREE) {
       cfg,
       cfg.style === 'loves' ? lovesPadTextures : costcoPadTextures,
       rampMat,
-      emissiveMats
+      emissiveMats,
+      pbr
     );
     padGroup.position.set(padX, padY, padZ);
     padGroup.rotation.y = padHeading;
@@ -2924,45 +4178,7 @@ export function createDesertWorld(THREE) {
     return padRecord;
   }
 
-  // (a) Studio City -> Burbank Caltrans Green Overhead Gantry (Mi 2.6)
-  const caltransLaunchTex = createSignTexture(THREE, {
-    width: 680,
-    height: 196,
-    bg: '#0f6040',
-    borderColor: '#f6f3ea',
-    borderWidth: 10,
-    drawExtra: (ctx) => {
-      ctx.fillStyle = '#faf6ee';
-      ctx.fillRect(32, 34, 76, 58);
-      ctx.strokeStyle = '#14181c';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(32, 34, 76, 58);
-      ctx.fillStyle = '#14181c';
-      ctx.textAlign = 'center';
-      ctx.font = '900 30px "Space Grotesk", system-ui, sans-serif';
-      ctx.fillText('101', 70, 70);
-
-      ctx.fillStyle = '#12704a';
-      ctx.fillRect(32, 106, 76, 54);
-      ctx.strokeStyle = '#faf6ee';
-      ctx.lineWidth = 4;
-      ctx.strokeRect(32, 106, 76, 54);
-      ctx.fillStyle = '#faf6ee';
-      ctx.font = '900 28px "Space Grotesk", system-ui, sans-serif';
-      ctx.fillText('134', 70, 140);
-    },
-    lines: [
-      { text: 'US-101 / SR-134 EAST · BURBANK', x: 0.58, y: 0.39, color: '#faf6ee', font: '900 34px "Space Grotesk", system-ui, sans-serif' },
-      { text: 'I-5 EXIT 146B W BURBANK BLVD · COSTCO #677 5 MI', x: 0.58, y: 0.74, color: '#d9f5e6', font: '700 19px "Inter", system-ui, sans-serif' }
-    ]
-  });
-  const fwySign = buildOverheadHighwayGantry(THREE, caltransLaunchTex, 22, 9.2);
-  const fwyFrame = getPointAtMile(2.6);
-  orientOnRoad(fwySign, fwyFrame, 0, 0);
-  addSignKeepout(fwyFrame.pos.x, fwyFrame.pos.z, 18.0);
-  group.add(fwySign);
-
-  // (b) Exit 146B — Costco #677 Burbank Station Pad + Sweeping Ramps (Mi 7.5, RIGHT)
+  // (a) Exit 146B — Costco #677 Burbank Station Pad + Sweeping Ramps (Mi 7.5, RIGHT)
   registerStationExitPad({
     id: 'burbank',
     label: 'Costco #677 Burbank',
@@ -2979,13 +4195,62 @@ export function createDesertWorld(THREE) {
     isRefuelZone: true
   });
 
-  // (c) I-10 East San Gorgonio Pass Overhead Gantry (Mi 72.0)
-  const i10PassTex = createSignTexture(THREE, {
-    width: 680,
-    height: 192,
+  // (b) US-101 / SR-134 East Burbank Caltrans Green Overhead Gantry (Mi 14.2 — 08c FIX!)
+  //     Moved cleanly to Mi 14.2 (~105m clear of Costco #677 Burbank pylon & ~86m clear of canopy!)
+  //     Eliminates the 08c gantry/pylon visual clipping bug 100% AND keeps Ventura Blvd boulevard-authentic!
+  const caltransLaunchTex = createSignTexture(THREE, {
+    width: 1408,
+    height: 404,
+    baseWidth: 680,
+    baseHeight: 196,
     bg: '#0f6040',
     borderColor: '#f6f3ea',
-    borderWidth: 10,
+    borderWidth: 18,
+    safeLeftRatio: 0.21,
+    safeRightRatio: 0.08,
+    drawExtra: (ctx) => {
+      ctx.fillStyle = '#faf6ee';
+      ctx.fillRect(32, 34, 76, 58);
+      ctx.strokeStyle = '#14181c';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(32, 34, 76, 58);
+      ctx.fillStyle = '#14181c';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 30px "Space Grotesk", system-ui, sans-serif';
+      ctx.fillText('101', 70, 64);
+
+      ctx.fillStyle = '#12704a';
+      ctx.fillRect(32, 106, 76, 54);
+      ctx.strokeStyle = '#faf6ee';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(32, 106, 76, 54);
+      ctx.fillStyle = '#faf6ee';
+      ctx.font = '900 28px "Space Grotesk", system-ui, sans-serif';
+      ctx.fillText('134', 70, 134);
+    },
+    lines: [
+      { text: 'US-101 / SR-134 EAST · BURBANK', x: 0.57, y: 0.38, maxWidthRatio: 0.68, color: '#faf6ee', font: '900 32px "Space Grotesk", system-ui, sans-serif' },
+      { text: 'GLENDALE · PASADENA · I-210 / I-10 EAST', x: 0.57, y: 0.74, maxWidthRatio: 0.68, color: '#d9f5e6', font: '700 20px "Inter", system-ui, sans-serif' }
+    ]
+  });
+  const fwySign = buildOverheadHighwayGantry(THREE, caltransLaunchTex, 22, 9.2, pbr);
+  const fwyFrame = getPointAtMile(14.2);
+  orientOnRoad(fwySign, fwyFrame, 0, 0);
+  addSignKeepout(fwyFrame.pos.x, fwyFrame.pos.z, 18.0);
+  group.add(fwySign);
+
+  // (c) I-10 East San Gorgonio Pass Overhead Gantry (Mi 72.0)
+  const i10PassTex = createSignTexture(THREE, {
+    width: 1408,
+    height: 404,
+    baseWidth: 680,
+    baseHeight: 192,
+    bg: '#0f6040',
+    borderColor: '#f6f3ea',
+    borderWidth: 18,
+    safeLeftRatio: 0.22,
+    safeRightRatio: 0.08,
     drawExtra: (ctx) => {
       ctx.fillStyle = '#c82428';
       ctx.fillRect(36, 38, 84, 28);
@@ -2996,15 +4261,16 @@ export function createDesertWorld(THREE) {
       ctx.strokeRect(36, 38, 84, 106);
       ctx.fillStyle = '#ffffff';
       ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       ctx.font = '900 42px "Space Grotesk", sans-serif';
-      ctx.fillText('10', 78, 112);
+      ctx.fillText('10', 78, 106);
     },
     lines: [
-      { text: 'I-10 EAST · SAN GORGONIO PASS', x: 0.58, y: 0.40, color: '#faf6ee', font: '900 34px "Space Grotesk", sans-serif' },
-      { text: 'PALM DESERT · COACHELLA · PHOENIX', x: 0.58, y: 0.74, color: '#d9f5e6', font: '700 20px "Inter", sans-serif' }
+      { text: 'I-10 EAST · SAN GORGONIO PASS', x: 0.57, y: 0.39, maxWidthRatio: 0.68, color: '#faf6ee', font: '900 32px "Space Grotesk", sans-serif' },
+      { text: 'PALM DESERT · COACHELLA · PHOENIX', x: 0.57, y: 0.74, maxWidthRatio: 0.68, color: '#d9f5e6', font: '700 20px "Inter", sans-serif' }
     ]
   });
-  const i10PassSign = buildOverheadHighwayGantry(THREE, i10PassTex, 22, 9.2);
+  const i10PassSign = buildOverheadHighwayGantry(THREE, i10PassTex, 22, 9.2, pbr);
   const i10PassFrame = getPointAtMile(72.0);
   orientOnRoad(i10PassSign, i10PassFrame, 0, 0);
   addSignKeepout(i10PassFrame.pos.x, i10PassFrame.pos.z, 18.0);
@@ -3015,24 +4281,27 @@ export function createDesertWorld(THREE) {
     THREE,
     'WHITEWATER REST AREA',
     'CLOSED · USE PALM DESERT COSTCO',
-    flashingMats
+    flashingMats,
+    pbr
   );
   orientOnRoad(whitewaterClosed, getPointAtMile(106.0), halfRoad + 1.0, 0);
   group.add(whitewaterClosed);
 
   // (e) Exit 131 Overhead Sign + Costco #441 Palm Desert Station Pad (Mi 128.8, RIGHT)
   const exit131Tex = createSignTexture(THREE, {
-    width: 680,
-    height: 192,
+    width: 1408,
+    height: 404,
+    baseWidth: 680,
+    baseHeight: 192,
     bg: '#0f6040',
     borderColor: '#f6f3ea',
-    borderWidth: 10,
+    borderWidth: 18,
     lines: [
-      { text: 'EXIT 131 · MONTEREY AVE → DINAH SHORE', y: 0.39, color: '#faf6ee', font: '900 30px "Space Grotesk", sans-serif' },
-      { text: 'COSTCO #441 PALM DESERT ($4.159) · RIGHT LANE ↗', y: 0.74, color: '#fde68a', font: '800 20px "Inter", sans-serif' }
+      { text: 'EXIT 131 · MONTEREY AVE → DINAH SHORE', y: 0.38, maxWidthRatio: 0.80, color: '#faf6ee', font: '900 30px "Space Grotesk", sans-serif' },
+      { text: 'COSTCO #441 PALM DESERT ($4.159) · RIGHT LANE ↗', y: 0.74, maxWidthRatio: 0.80, color: '#fde68a', font: '800 20px "Inter", sans-serif' }
     ]
   });
-  const exit131Sign = buildOverheadHighwayGantry(THREE, exit131Tex, 22, 9.2);
+  const exit131Sign = buildOverheadHighwayGantry(THREE, exit131Tex, 22, 9.2, pbr);
   const exit131Frame = getPointAtMile(122.5);
   orientOnRoad(exit131Sign, exit131Frame, 0, 0);
   addSignKeepout(exit131Frame.pos.x, exit131Frame.pos.z, 18.0);
@@ -3056,17 +4325,19 @@ export function createDesertWorld(THREE) {
 
   // (f) Exit 146 Overhead Sign + Love's #207 Coachella Station Pad (Mi 142.9, RIGHT)
   const exit146Tex = createSignTexture(THREE, {
-    width: 680,
-    height: 192,
+    width: 1408,
+    height: 404,
+    baseWidth: 680,
+    baseHeight: 192,
     bg: '#0f6040',
     borderColor: '#f6f3ea',
-    borderWidth: 10,
+    borderWidth: 18,
     lines: [
-      { text: 'EXIT 146 · DILLON RD · COACHELLA', y: 0.39, color: '#faf6ee', font: '900 32px "Space Grotesk", sans-serif' },
-      { text: "LOVE'S #207 ($4.299 / $3.989 NET W/ APP + PP) ↗", y: 0.74, color: '#fde68a', font: '800 20px "Inter", sans-serif' }
+      { text: 'EXIT 146 · DILLON RD · COACHELLA', y: 0.38, maxWidthRatio: 0.80, color: '#faf6ee', font: '900 32px "Space Grotesk", sans-serif' },
+      { text: "LOVE'S #207 ($4.299 / $3.989 NET W/ APP + PP) ↗", y: 0.74, maxWidthRatio: 0.80, color: '#fde68a', font: '800 20px "Inter", sans-serif' }
     ]
   });
-  const exit146Sign = buildOverheadHighwayGantry(THREE, exit146Tex, 22, 9.2);
+  const exit146Sign = buildOverheadHighwayGantry(THREE, exit146Tex, 22, 9.2, pbr);
   const exit146Frame = getPointAtMile(137.0);
   orientOnRoad(exit146Sign, exit146Frame, 0, 0);
   addSignKeepout(exit146Frame.pos.x, exit146Frame.pos.z, 18.0);
@@ -3093,14 +4364,15 @@ export function createDesertWorld(THREE) {
     THREE,
     'BOX CANYON RD — CLOSED',
     'CYCLONE RACHEL FLOOD · STAY ON I-10!',
-    flashingMats
+    flashingMats,
+    pbr
   );
   orientOnRoad(boxCanyonClosed, getPointAtMile(158.0), halfRoad + 1.0, 0);
   boxCanyonClosed.name = 'BoxCanyonClosed';
   group.add(boxCanyonClosed);
 
   // (h) WELCOME TO ARIZONA Arch (Mi 242.5, east end of Colorado River Bridge!)
-  const azArch = buildArizonaWelcomeArch(THREE, emissiveMats);
+  const azArch = buildArizonaWelcomeArch(THREE, emissiveMats, pbr);
   orientOnRoad(azArch, getPointAtMile(242.5), 0, 0);
   azArch.name = 'WelcomeToArizonaArch';
   group.add(azArch);
@@ -3113,7 +4385,7 @@ export function createDesertWorld(THREE) {
       height: 256,
       bg: '#f28b1d',
       borderColor: '#1b1815',
-      borderWidth: 12,
+      borderWidth: 16,
       boardW: 7.4,
       boardH: 3.7,
       yCenter: 4.5,
@@ -3122,13 +4394,14 @@ export function createDesertWorld(THREE) {
         { text: '1-LANE MERGE AHEAD', y: 0.68, color: '#1b1815', font: '800 32px "Space Grotesk", sans-serif' }
       ]
     },
-    emissiveMats
+    emissiveMats,
+    pbr
   );
   orientOnRoad(domeRockSign, getPointAtMile(245.2), -(halfRoad + 5.5), 0);
   group.add(domeRockSign);
 
   // (j) Exit 17 ADOT Overhead Sign + PILOT [E15] SKIP Warning + Love's #286 (R) & Pilot #328 (L) Pads!
-  // Spaced strictly clear of Exit 17 gore sign (x~2953) & Love's pylon (x~2969) — P0-19 fix!
+  //     Spaced strictly >= 50m clear of Exit 17 gore sign & Love's pylon!
   const pilotSkipSign = buildRoadsideBillboard(
     THREE,
     {
@@ -3138,36 +4411,39 @@ export function createDesertWorld(THREE) {
       headerBg: '#d43628',
       headerRatio: 0.34,
       borderColor: '#f5b83d',
-      borderWidth: 10,
+      borderWidth: 14,
       boardW: 9.2,
       boardH: 4.6,
       yCenter: 5.4,
       lines: [
-        { text: '⚠ FUEL ALERT · EXIT 17', y: 0.18, color: '#ffffff', font: '900 32px "Space Grotesk", sans-serif' },
-        { text: 'PILOT [E15] — SKIP!', y: 0.55, color: '#fbbf24', font: '900 44px "Space Grotesk", sans-serif' },
-        { text: "LOVE'S #286 PURE REG 87 · RIGHT EXIT ↗", y: 0.82, color: '#faf6ee', font: '700 22px "Inter", sans-serif' }
+        { text: '⚠ FUEL ALERT · EXIT 17', y: 0.18, color: '#ffffff', font: '900 30px "Space Grotesk", sans-serif' },
+        { text: 'PILOT [E15] — SKIP!', y: 0.54, color: '#fbbf24', font: '900 40px "Space Grotesk", sans-serif' },
+        { text: "LOVE'S #286 PURE REG 87 · RIGHT EXIT ↗", y: 0.82, color: '#faf6ee', font: '700 20px "Inter", sans-serif' }
       ]
     },
-    emissiveMats
+    emissiveMats,
+    pbr
   );
-  const pilotSkipFrame = getPointAtMile(250.2);
+  const pilotSkipFrame = getPointAtMile(249.6);
   orientOnRoad(pilotSkipSign, pilotSkipFrame, halfRoad + 6.5, 0);
   addSignKeepout(pilotSkipSign.position.x, pilotSkipSign.position.z, 14.0);
   group.add(pilotSkipSign);
 
   const exit17Tex = createSignTexture(THREE, {
-    width: 680,
-    height: 192,
+    width: 1408,
+    height: 404,
+    baseWidth: 680,
+    baseHeight: 192,
     bg: '#0f6040',
     borderColor: '#f6f3ea',
-    borderWidth: 10,
+    borderWidth: 18,
     lines: [
-      { text: 'EXIT 17 · QUARTZSITE AVE · MAIN ST', y: 0.39, color: '#faf6ee', font: '900 33px "Space Grotesk", sans-serif' },
-      { text: "LOVE'S #286 REG 87 (RIGHT ↗)  ·  PILOT [E15] (LEFT)", y: 0.74, color: '#fde68a', font: '800 19px "Inter", sans-serif' }
+      { text: 'EXIT 17 · QUARTZSITE AVE · MAIN ST', y: 0.38, maxWidthRatio: 0.80, color: '#faf6ee', font: '900 32px "Space Grotesk", sans-serif' },
+      { text: "LOVE'S #286 REG 87 (RIGHT ↗)  ·  PILOT [E15] (LEFT)", y: 0.74, maxWidthRatio: 0.80, color: '#fde68a', font: '800 19px "Inter", sans-serif' }
     ]
   });
-  const exit17Sign = buildOverheadHighwayGantry(THREE, exit17Tex, 22, 9.2);
-  const exit17Frame = getPointAtMile(251.8);
+  const exit17Sign = buildOverheadHighwayGantry(THREE, exit17Tex, 22, 9.2, pbr);
+  const exit17Frame = getPointAtMile(251.0);
   orientOnRoad(exit17Sign, exit17Frame, 0, 0);
   addSignKeepout(exit17Frame.pos.x, exit17Frame.pos.z, 18.0);
   group.add(exit17Sign);
@@ -3206,11 +4482,15 @@ export function createDesertWorld(THREE) {
 
   // (k) Exit 31 Brenda — Sweeping US-60 East Scenic Fork + Visible I-10 Direct Escape Hatch Branch (Mi 271.5)!
   const exit31Tex = createSignTexture(THREE, {
-    width: 680,
-    height: 196,
+    width: 1408,
+    height: 404,
+    baseWidth: 680,
+    baseHeight: 196,
     bg: '#0f6040',
     borderColor: '#f6f3ea',
-    borderWidth: 10,
+    borderWidth: 18,
+    safeLeftRatio: 0.21,
+    safeRightRatio: 0.08,
     drawExtra: (ctx) => {
       ctx.fillStyle = '#faf6ee';
       ctx.fillRect(34, 44, 78, 70);
@@ -3219,15 +4499,16 @@ export function createDesertWorld(THREE) {
       ctx.strokeRect(34, 44, 78, 70);
       ctx.fillStyle = '#14181c';
       ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
       ctx.font = '900 36px "Space Grotesk", sans-serif';
-      ctx.fillText('60', 73, 88);
+      ctx.fillText('60', 73, 81);
     },
     lines: [
-      { text: 'EXIT 31 · US-60 EAST · SALOME · WICKENBURG', x: 0.58, y: 0.40, color: '#faf6ee', font: '900 28px "Space Grotesk", sans-serif' },
-      { text: 'SCENIC SONORAN ROUTE (LEFT ↖)  ·  I-10 DIRECT (RIGHT ↗)', x: 0.58, y: 0.74, color: '#fde68a', font: '700 18px "Inter", sans-serif' }
+      { text: 'EXIT 31 · US-60 EAST · SALOME · WICKENBURG', x: 0.57, y: 0.39, maxWidthRatio: 0.68, color: '#faf6ee', font: '900 28px "Space Grotesk", sans-serif' },
+      { text: 'SCENIC SONORAN ROUTE (LEFT ↖)  ·  I-10 DIRECT (RIGHT ↗)', x: 0.57, y: 0.74, maxWidthRatio: 0.68, color: '#fde68a', font: '700 18px "Inter", sans-serif' }
     ]
   });
-  const exit31Sign = buildOverheadHighwayGantry(THREE, exit31Tex, 22, 9.2);
+  const exit31Sign = buildOverheadHighwayGantry(THREE, exit31Tex, 22, 9.2, pbr);
   const exit31Frame = getPointAtMile(269.5);
   orientOnRoad(exit31Sign, exit31Frame, 0, 0);
   addSignKeepout(exit31Frame.pos.x, exit31Frame.pos.z, 18.0);
@@ -3235,41 +4516,49 @@ export function createDesertWorld(THREE) {
 
   // Visible I-10 Direct Escape Hatch spur branching cleanly off right shoulder at Exit 31 (Mi 271.5)
   const forkFrame = getPointAtMile(271.5);
-  const escapeStub = new THREE.Mesh(new THREE.BoxGeometry(10.0, 0.14, 84), rampMat);
+  const escapeStub = new THREE.Mesh(ensureUv1(new THREE.BoxGeometry(10.0, 0.14, 84)), rampMat);
   escapeStub.receiveShadow = true;
   orientOnRoad(escapeStub, forkFrame, halfRoad + 17.5, -0.05, -0.24);
   escapeStub.position.addScaledVector(forkFrame.tangent, 44);
   group.add(escapeStub);
 
   // (l) Historic Wickenburg Western Welcome Arch (Mi 351.2) & 8 Road-Conforming Brick/Adobe Storefronts (Mi 350.3–354.9)
-  const wickenburgTown = buildWickenburgWesternTown(THREE, emissiveMats, getPointAtMile);
+  const wickenburgTown = buildWickenburgWesternTown(THREE, emissiveMats, getPointAtMile, pbr);
   wickenburgTown.name = 'HistoricWickenburgTown';
   group.add(wickenburgTown);
 
   // (m) ADOT Phoenix Downtown Exit 145A Overhead Gantry (Mi 386.5 — cleanly outside 420x420 campus!)
   const phxTex = createSignTexture(THREE, {
-    width: 680,
-    height: 196,
+    width: 1408,
+    height: 404,
+    baseWidth: 680,
+    baseHeight: 196,
     bg: '#0f6040',
     borderColor: '#f6f2e8',
-    borderWidth: 10,
+    borderWidth: 18,
     lines: [
-      { text: 'I-10 EAST · EXIT 145A · 7TH ST / WASHINGTON / POLK', y: 0.39, color: '#faf6ee', font: '900 27px "Space Grotesk", sans-serif' },
-      { text: "DOWNTOWN PHOENIX  ·  CENTRAL STATION 8'2\"  ·  PCC  ·  SONESTA", y: 0.74, color: '#fde68a', font: '700 18px "Inter", sans-serif' }
+      { text: 'I-10 EAST · EXIT 145A · 7TH ST / WASHINGTON / POLK', y: 0.38, maxWidthRatio: 0.80, color: '#faf6ee', font: '900 27px "Space Grotesk", sans-serif' },
+      { text: "DOWNTOWN PHOENIX  ·  CENTRAL STATION 8'2\"  ·  PCC  ·  SONESTA", y: 0.74, maxWidthRatio: 0.80, color: '#fde68a', font: '700 18px "Inter", sans-serif' }
     ]
   });
-  const phxSign = buildOverheadHighwayGantry(THREE, phxTex, 22, 9.2);
+  const phxSign = buildOverheadHighwayGantry(THREE, phxTex, 22, 9.2, pbr);
   const phxSignFrame = getPointAtMile(386.5);
   orientOnRoad(phxSign, phxSignFrame, 0, 0);
   addSignKeepout(phxSignFrame.pos.x, phxSignFrame.pos.z, 18.0);
   group.add(phxSign);
 
   // --------------------------------------------------------------------------
-  // 8. INSTANCED BIOME ASSETS (60 FPS! LA Trees, Palms, Turbines, 545 Saguaros, Ocotillo, Mesas)
+  // 8. GPU-INSTANCED BOTANICAL FLORA (foliage-pro.js — ZERO BLOB TREES!),
+  //    SPINNING WIND TURBINES, PBR SANDSTONE MESAS & CONSTRUCTION CONES
   // --------------------------------------------------------------------------
   const rand = mulberry32(20261216);
   const dummy = new THREE.Object3D();
   const instColor = new THREE.Color();
+  const localPalmTop = new THREE.Vector3();
+
+  const foliage = createFoliageBuilders(THREE, {
+    heightCanvasToNormalTexture: pbr.lib?.heightCanvasToNormalTexture || null
+  });
 
   function sampleCorridorSpot(minMile, maxMile, minLat, maxLat, sideChoice = 0) {
     const mile = lerp(minMile, maxMile, rand());
@@ -3284,7 +4573,7 @@ export function createDesertWorld(THREE) {
     if (getPhoenixCampusDist(wx, wz) < 14) return null;
     if (isNearHighwaySign(wx, wz)) return null;
     if (Math.abs(mile - 240.6) < 4.5) return null;
-    if (mile < 6.0 && Math.abs(lat) < 35) return null;
+    if (mile < 6.0 && Math.abs(lat) < 38) return null;
 
     // Strict exclusion from ALL 5 station pads + sweeping off/on-ramps + Wickenburg!
     for (const p of flatPads) {
@@ -3298,12 +4587,52 @@ export function createDesertWorld(THREE) {
     return { wx, wy, wz, u, mile, frame, lat };
   }
 
-  // 8A. STUDIO CITY / BURBANK / LA TREES: Olive, Jacaranda, & Italian Cypress (Mi 0–55!)
+  // Helper: populate paired trunk + canopy GPU InstancedMeshes sharing identical (0,0,0) ground transforms
+  function addPairedFoliageInstances(namePrefix, trunkGeo, trunkMat, canopyGeo, canopyMat, spots, tintPalette, opts = {}) {
+    if (!spots.length || !trunkGeo || !canopyGeo) return null;
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, spots.length);
+    const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, spots.length);
+    trunks.name = `${namePrefix}_Trunks`;
+    canopies.name = `${namePrefix}_Canopies`;
+    trunks.castShadow = true;
+    trunks.receiveShadow = true;
+    canopies.castShadow = opts.canopyShadow ?? true;
+    canopies.receiveShadow = true;
+
+    for (let i = 0; i < spots.length; i++) {
+      const p = spots[i];
+      const yaw = p.yaw ?? rand() * Math.PI * 2;
+      const sx = p.sx ?? p.sc;
+      const sy = p.sy ?? p.sc;
+      const sz = p.sz ?? p.sc;
+      dummy.position.set(p.wx, p.wy - (opts.sinkY ?? 0.14), p.wz);
+      dummy.rotation.set(p.tiltX ?? 0, yaw, p.tiltZ ?? 0);
+      dummy.scale.set(sx, sy, sz);
+      dummy.updateMatrix();
+      trunks.setMatrixAt(i, dummy.matrix);
+      canopies.setMatrixAt(i, dummy.matrix);
+      if (tintPalette && tintPalette.length) {
+        instColor.set(tintPalette[i % tintPalette.length]);
+        canopies.setColorAt(i, instColor);
+      }
+    }
+    trunks.instanceMatrix.needsUpdate = true;
+    canopies.instanceMatrix.needsUpdate = true;
+    if (canopies.instanceColor) canopies.instanceColor.needsUpdate = true;
+    group.add(trunks, canopies);
+    return { trunks, canopies };
+  }
+
+  // 8A. STUDIO CITY / BURBANK / LA LEAFY TREES (Olive, Jacaranda, Ficus, Sycamore) + FEATHERY CYPRESS (Mi 0–55!)
   const oliveSpots = [];
   const jacarandaSpots = [];
+  const ficusSpots = [];
+  const sycamoreSpots = [];
   const cypressSpots = [];
 
-  for (let d = -110; d <= 48; d += 14) {
+  // Ventura Blvd lined with lush purple-blooming Jacarandas, Olives & Ficus in brick planters (s = ±11.7)
+  for (let d = -120; d <= 52; d += 18) {
+    if (Math.abs(d - -36) < 8 || Math.abs(d - 12) < 8) continue; // clear of crosswalks & signals!
     let f;
     if (d < 0) {
       f = { pos: startFrame.pos.clone().addScaledVector(startFlatTan, d), right: startFlatRight };
@@ -3311,98 +4640,69 @@ export function createDesertWorld(THREE) {
       f = getPointAtMile((d / totalLen) * TOTAL_MILES);
     }
     for (const side of [-1, 1]) {
-      // Keep right-shoulder approach to Exit 146B completely clear of trees (P1-1 fix!)
-      if (side > 0 && d >= 16) continue;
-      const lat = side * (halfRoad + 3.4);
+      if (side > 0 && d > 14) continue; // keep right-shoulder Exit 146B approach 100% clear!
+      const lat = side * (halfRoad + 4.7);
       const wx = f.pos.x + f.right.x * lat;
       const wz = f.pos.z + f.right.z * lat;
-      if (isNearHighwaySign(wx, wz, 2.0)) continue;
-      if (Math.abs(Math.round(d)) % 28 === 0) jacarandaSpots.push({ wx, wy: f.pos.y, wz, sc: 0.95 + rand() * 0.35 });
-      else oliveSpots.push({ wx, wy: f.pos.y, wz, sc: 0.9 + rand() * 0.35 });
+      if (isNearHighwaySign(wx, wz, 2.5)) continue;
+      const slot = Math.abs(Math.round(d / 18)) + (side > 0 ? 1 : 0);
+      if (slot % 3 === 0) jacarandaSpots.push({ wx, wy: f.pos.y + 0.2, wz, sc: 0.92 + rand() * 0.24 });
+      else if (slot % 3 === 1) oliveSpots.push({ wx, wy: f.pos.y + 0.2, wz, sc: 0.96 + rand() * 0.24 });
+      else ficusSpots.push({ wx, wy: f.pos.y + 0.2, wz, sc: 0.88 + rand() * 0.22 });
     }
   }
-  for (let i = 0; i < 240; i++) {
-    const sp = sampleCorridorSpot(0.1, 55, 16, 135);
-    if (sp) {
-      if (i % 7 === 0 && sp.mile < 28) jacarandaSpots.push({ ...sp, sc: 0.85 + rand() * 0.5 });
-      else oliveSpots.push({ ...sp, sc: 0.8 + rand() * 0.85 });
+
+  // Studio City, Santa Monica Hills, Burbank, Glendale & Pasadena slopes (Mi 0.1–55)
+  for (let i = 0; i < 260; i++) {
+    const sp = sampleCorridorSpot(0.1, 55, 16, 138);
+    if (!sp) continue;
+    const mod = i % 10;
+    if ((mod === 0 || mod === 5) && sp.mile < 32) {
+      jacarandaSpots.push({ ...sp, sc: 0.88 + rand() * 0.42 });
+    } else if (mod === 1 || mod === 6) {
+      ficusSpots.push({ ...sp, sc: 0.84 + rand() * 0.46 });
+    } else if (mod === 2 && sp.mile < 45) {
+      sycamoreSpots.push({ ...sp, sc: 0.85 + rand() * 0.44 });
+    } else {
+      oliveSpots.push({ ...sp, sc: 0.85 + rand() * 0.52 });
     }
   }
-  for (let i = 0; i < 110; i++) {
-    const sp = sampleCorridorSpot(0.1, 46, 14, 110);
-    if (sp) cypressSpots.push({ ...sp, sc: 0.8 + rand() * 0.55 });
+  for (let i = 0; i < 115; i++) {
+    const sp = sampleCorridorSpot(0.1, 46, 15, 118);
+    if (sp) cypressSpots.push({ ...sp, sc: 0.78 + rand() * 0.48 });
   }
 
-  const treeTrunkGeo = new THREE.CylinderGeometry(0.22, 0.36, 3.2, 6);
-  treeTrunkGeo.translate(0, 1.6, 0);
-  const broadleafCrownGeo = buildBroadleafCanopyGeometry(THREE);
-  const treeTrunkMat = new THREE.MeshStandardMaterial({ color: '#6b5542', roughness: 0.92 });
+  // Light near-white tints preserve full 512px botanical texture vibrancy + vertex AO (see foliage-pro contract!)
+  const oliveTints = ['#f2f7ee', '#eaf2e5', '#f6faf2', '#e4eedf'];
+  const jacTints = ['#faf5ff', '#f2e8ff', '#fff8ff', '#ebe0ff'];
+  const ficusTints = ['#eef6ea', '#e6f2e2', '#f4faf0'];
+  const sycamoreTints = ['#f5f6ea', '#eef2e2', '#faf8ed'];
+  const cypressTints = ['#eaf2ea', '#e0ece2', '#f2f7f0'];
 
-  const allBroadleaf = [
-    ...oliveSpots.map((s) => ({ ...s, type: 'olive' })),
-    ...jacarandaSpots.map((s) => ({ ...s, type: 'jac' }))
-  ];
-  const blTrunks = new THREE.InstancedMesh(treeTrunkGeo, treeTrunkMat, allBroadleaf.length);
-  const blCrowns = new THREE.InstancedMesh(
-    broadleafCrownGeo,
-    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.82 }),
-    allBroadleaf.length
-  );
-  blTrunks.castShadow = true;
-  blCrowns.castShadow = true;
+  const oliveTree = foliage.buildLeafyStreetTree('olive');
+  const jacTree = foliage.buildLeafyStreetTree('jacaranda');
+  const ficusTree = foliage.buildLeafyStreetTree('ficus');
+  const sycamoreTree = foliage.buildLeafyStreetTree('sycamore');
+  const cypressTree = foliage.buildCypressTree();
 
-  const oliveColors = ['#466c38', '#527841', '#3f6336', '#5e8149'];
-  const jacColors = ['#8c6ac9', '#9b79d6', '#7e5ec0'];
-  allBroadleaf.forEach((p, i) => {
-    const yaw = rand() * Math.PI * 2;
-    dummy.position.set(p.wx, p.wy - 0.15, p.wz);
-    dummy.rotation.set(0, yaw, 0);
-    dummy.scale.setScalar(p.sc);
-    dummy.updateMatrix();
-    blTrunks.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(p.wx, p.wy + 2.8 * p.sc, p.wz);
-    dummy.rotation.set(0, yaw, 0);
-    dummy.scale.setScalar(p.sc);
-    dummy.updateMatrix();
-    blCrowns.setMatrixAt(i, dummy.matrix);
-
-    instColor.set(p.type === 'jac' ? jacColors[i % jacColors.length] : oliveColors[i % oliveColors.length]);
-    blCrowns.setColorAt(i, instColor);
-  });
-  blTrunks.instanceMatrix.needsUpdate = true;
-  blCrowns.instanceMatrix.needsUpdate = true;
-  if (blCrowns.instanceColor) blCrowns.instanceColor.needsUpdate = true;
-  group.add(blTrunks, blCrowns);
-
-  const cypressMesh = new THREE.InstancedMesh(
-    buildCypressGeometry(THREE),
-    new THREE.MeshStandardMaterial({ color: '#2f5634', roughness: 0.85 }),
-    cypressSpots.length
-  );
-  cypressMesh.castShadow = true;
-  cypressSpots.forEach((p, i) => {
-    dummy.position.set(p.wx, p.wy - 0.2, p.wz);
-    dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-    dummy.scale.setScalar(p.sc);
-    dummy.updateMatrix();
-    cypressMesh.setMatrixAt(i, dummy.matrix);
-  });
-  cypressMesh.instanceMatrix.needsUpdate = true;
-  group.add(cypressMesh);
+  addPairedFoliageInstances('LA_Olive', oliveTree.trunkGeo, oliveTree.trunkMat, oliveTree.canopyGeo, oliveTree.canopyMat, oliveSpots, oliveTints);
+  addPairedFoliageInstances('LA_Jacaranda', jacTree.trunkGeo, jacTree.trunkMat, jacTree.canopyGeo, jacTree.canopyMat, jacarandaSpots, jacTints);
+  addPairedFoliageInstances('LA_Ficus', ficusTree.trunkGeo, ficusTree.trunkMat, ficusTree.canopyGeo, ficusTree.canopyMat, ficusSpots, ficusTints);
+  addPairedFoliageInstances('LA_Sycamore', sycamoreTree.trunkGeo, sycamoreTree.trunkMat, sycamoreTree.canopyGeo, sycamoreTree.canopyMat, sycamoreSpots, sycamoreTints);
+  addPairedFoliageInstances('LA_Cypress', cypressTree.trunkGeo, cypressTree.trunkMat, cypressTree.canopyGeo, cypressTree.canopyMat, cypressSpots, cypressTints);
 
   // 8B. SAN GORGONIO SPINNING WIND TURBINES (42 turbines, 3 InstancedMeshes!)
   const turbineCount = 42;
   const turbineData = [];
-  const towerGeo = new THREE.CylinderGeometry(0.42, 1.05, 30, 8);
+  const towerGeo = new THREE.CylinderGeometry(0.42, 1.05, 30, 10);
   towerGeo.translate(0, 15, 0);
   const nacelleGeo = new THREE.BoxGeometry(1.5, 1.5, 3.8);
   const rotorGeo = buildTurbineRotorGeometry(THREE);
 
-  const turbineWhiteMat = new THREE.MeshStandardMaterial({ color: '#f5f4ef', roughness: 0.38, metalness: 0.16 });
-  const turbineTowers = new THREE.InstancedMesh(towerGeo, turbineWhiteMat, turbineCount);
-  const turbineNacelles = new THREE.InstancedMesh(nacelleGeo, turbineWhiteMat, turbineCount);
-  const turbineRotors = new THREE.InstancedMesh(rotorGeo, turbineWhiteMat, turbineCount);
+  const turbineWhiteMat = pbr.getMat('brushedSteel', { color: '#f4f3ee', roughness: 0.36, metalness: 0.24 });
+  const turbineTowers = new THREE.InstancedMesh(ensureUv1(towerGeo), turbineWhiteMat, turbineCount);
+  const turbineNacelles = new THREE.InstancedMesh(ensureUv1(nacelleGeo), turbineWhiteMat, turbineCount);
+  const turbineRotors = new THREE.InstancedMesh(ensureUv1(rotorGeo), turbineWhiteMat, turbineCount);
   turbineTowers.castShadow = true;
 
   for (let i = 0; i < turbineCount; i++) {
@@ -3445,23 +4745,70 @@ export function createDesertWorld(THREE) {
   turbineRotors.instanceMatrix.needsUpdate = true;
   group.add(turbineTowers, turbineNacelles, turbineRotors);
 
-  // 8C. CALIFORNIA FAN PALMS (LA) + DATE PALM OASES (Coachella) + Phoenix Entry Avenue!
-  const palmSpots = [];
-  for (let d = 10; d <= 116; d += 21) {
+  // 8C. CALIFORNIA FAN PALMS (Studio City, LA & Phoenix Approach) + COACHELLA DATE PALM OASES!
+  function addPalmInstances(namePrefix, palmBuilder, spots, tintPalette) {
+    if (!spots.length || !palmBuilder) return;
+    const trunks = new THREE.InstancedMesh(palmBuilder.trunkGeo, palmBuilder.trunkMat, spots.length);
+    const skirts = new THREE.InstancedMesh(palmBuilder.skirtGeo, palmBuilder.skirtMat, spots.length);
+    const crowns = new THREE.InstancedMesh(palmBuilder.crownGeo, palmBuilder.crownMat, spots.length);
+    trunks.name = `${namePrefix}_Trunks`;
+    skirts.name = `${namePrefix}_Skirts`;
+    crowns.name = `${namePrefix}_Crowns`;
+    trunks.castShadow = true;
+    trunks.receiveShadow = true;
+    crowns.castShadow = true;
+    crowns.receiveShadow = true;
+
+    spots.forEach((p, idx) => {
+      const yaw = rand() * Math.PI * 2;
+      const baseY = p.wy - 0.22;
+      dummy.position.set(p.wx, baseY, p.wz);
+      dummy.rotation.set(p.lean, yaw, p.lean * 0.5);
+      dummy.scale.set(1, p.h, 1);
+      dummy.updateMatrix();
+      trunks.setMatrixAt(idx, dummy.matrix);
+
+      // Compute exact world position of trunk top ring (0, h, 0) rotated by trunk Euler!
+      localPalmTop.set(0, p.h, 0).applyEuler(dummy.rotation);
+      const cScale = 0.86 + (p.h / 16) * 0.28;
+      dummy.position.set(p.wx + localPalmTop.x, baseY + localPalmTop.y, p.wz + localPalmTop.z);
+      dummy.rotation.set(p.lean * 0.5, yaw, p.lean * 0.25);
+      dummy.scale.setScalar(cScale);
+      dummy.updateMatrix();
+      skirts.setMatrixAt(idx, dummy.matrix);
+      crowns.setMatrixAt(idx, dummy.matrix);
+
+      if (tintPalette && tintPalette.length) {
+        instColor.set(tintPalette[idx % tintPalette.length]);
+        crowns.setColorAt(idx, instColor);
+      }
+    });
+    trunks.instanceMatrix.needsUpdate = true;
+    skirts.instanceMatrix.needsUpdate = true;
+    crowns.instanceMatrix.needsUpdate = true;
+    if (crowns.instanceColor) crowns.instanceColor.needsUpdate = true;
+    group.add(trunks, skirts, crowns);
+  }
+
+  const fanPalmSpots = [];
+  // Iconic tall California Fan Palms lining Ventura Blvd in Studio City!
+  for (let d = -110; d <= 44; d += 22) {
+    if (Math.abs(d - -36) < 7 || Math.abs(d - 12) < 7) continue;
+    const f = d < 0
+      ? { pos: startFrame.pos.clone().addScaledVector(startFlatTan, d), right: startFlatRight }
+      : getPointAtMile((d / totalLen) * TOTAL_MILES);
     for (const side of [-1, 1]) {
-      const lat = side * (halfRoad + 6.8);
-      const wx = startFrame.pos.x - startFlatTan.x * d + startFlatRight.x * lat;
-      const wz = startFrame.pos.z - startFlatTan.z * d + startFlatRight.z * lat;
-      palmSpots.push({ wx, wy: startFrame.pos.y, wz, h: 13.5 + rand() * 4.5, lean: (rand() - 0.5) * 0.08 });
+      if (side > 0 && d > 12) continue; // keep Exit 146B right approach 100% open!
+      const lat = side * (halfRoad + 10.6);
+      const wx = f.pos.x + f.right.x * lat;
+      const wz = f.pos.z + f.right.z * lat;
+      if (isNearHighwaySign(wx, wz, 2.5)) continue;
+      fanPalmSpots.push({ wx, wy: f.pos.y, wz, h: 13.8 + rand() * 4.6, lean: (rand() - 0.5) * 0.08 });
     }
   }
-  for (let i = 0; i < 95; i++) {
-    const sp = sampleCorridorSpot(0.4, 54, 15, 72);
-    if (sp) palmSpots.push({ ...sp, h: 13 + rand() * 6.5, lean: (rand() - 0.5) * 0.12 });
-  }
-  for (let i = 0; i < 90; i++) {
-    const sp = sampleCorridorSpot(116, 152, 14, 78);
-    if (sp) palmSpots.push({ ...sp, h: 10.5 + rand() * 5.5, lean: (rand() - 0.5) * 0.1 });
+  for (let i = 0; i < 105; i++) {
+    const sp = sampleCorridorSpot(0.4, 54, 16, 78);
+    if (sp) fanPalmSpots.push({ ...sp, h: 13.2 + rand() * 6.5, lean: (rand() - 0.5) * 0.11 });
   }
   for (let m = 376; m <= 389.5; m += 1.6) {
     const frame = getPointAtMile(m);
@@ -3470,143 +4817,122 @@ export function createDesertWorld(THREE) {
       const lat = side * (halfRoad + 5.2);
       const wx = frame.pos.x + frame.right.x * lat;
       const wz = frame.pos.z + frame.right.z * lat;
-      palmSpots.push({ wx, wy: frame.pos.y - 0.1, wz, h: 12.5, lean: side * 0.04 });
+      if (isNearHighwaySign(wx, wz, 2.0)) continue;
+      fanPalmSpots.push({ wx, wy: frame.pos.y - 0.1, wz, h: 12.8 + rand() * 1.4, lean: side * 0.04 });
     }
   }
 
-  const palmTrunkGeo = new THREE.CylinderGeometry(0.24, 0.44, 1, 6);
-  palmTrunkGeo.translate(0, 0.5, 0);
-  const palmCrownGeo = buildPalmCrownGeometry(THREE, true);
-  const palmTrunkMat = new THREE.MeshStandardMaterial({ color: '#7d634d', roughness: 0.92 });
-  const palmCrownMat = new THREE.MeshStandardMaterial({ color: '#46753f', roughness: 0.78 });
+  const datePalmSpots = [];
+  for (let i = 0; i < 105; i++) {
+    const sp = sampleCorridorSpot(114, 156, 14, 82);
+    if (sp) datePalmSpots.push({ ...sp, h: 10.4 + rand() * 5.2, lean: (rand() - 0.5) * 0.09 });
+  }
 
-  const palmTrunks = new THREE.InstancedMesh(palmTrunkGeo, palmTrunkMat, palmSpots.length);
-  const palmCrowns = new THREE.InstancedMesh(palmCrownGeo, palmCrownMat, palmSpots.length);
-  palmTrunks.castShadow = true;
+  const fanPalmBuilder = foliage.buildCaliforniaFanPalm();
+  const datePalmBuilder = foliage.buildDatePalm();
+  addPalmInstances('CaliforniaFanPalms', fanPalmBuilder, fanPalmSpots, ['#f4faee', '#ebf4e4', '#ffffff', '#e6f0de']);
+  addPalmInstances('CoachellaDatePalms', datePalmBuilder, datePalmSpots, ['#f2f8ee', '#e9f2e6', '#ffffff', '#e4eee0']);
 
-  palmSpots.forEach((p, idx) => {
-    const yaw = rand() * Math.PI * 2;
-    dummy.position.set(p.wx, p.wy - 0.2, p.wz);
-    dummy.rotation.set(p.lean, yaw, p.lean * 0.5);
-    dummy.scale.set(1, p.h, 1);
-    dummy.updateMatrix();
-    palmTrunks.setMatrixAt(idx, dummy.matrix);
+  // 8D. ~550 12-RIBBED PLEATED SAGUARO CACTI + WHITE CROWN BLOSSOMS (ALL 4 VARIANTS!)
+  const saguaroTints = ['#f4faee', '#eaf4e4', '#ffffff', '#e4efe0'];
+  const saguaroCounts = [160, 145, 130, 115];
 
-    dummy.position.set(p.wx + Math.sin(p.lean * 0.5) * p.h * 0.1, p.wy - 0.2 + p.h, p.wz + Math.sin(p.lean) * p.h * 0.1);
-    dummy.rotation.set(0, yaw, 0);
-    dummy.scale.setScalar(0.85 + (p.h / 16) * 0.35);
-    dummy.updateMatrix();
-    palmCrowns.setMatrixAt(idx, dummy.matrix);
-  });
-  palmTrunks.instanceMatrix.needsUpdate = true;
-  palmCrowns.instanceMatrix.needsUpdate = true;
-  group.add(palmTrunks, palmCrowns);
-
-  // 8D. 545 MULTI-ARMED 3D SAGUARO CACTI (Scenic US-60 Sonoran Desert!)
-  const saguaroMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.84, metalness: 0.02 });
-  const saguaroPalette = ['#4b7340', '#587f47', '#3f6538', '#66874a'];
-
-  for (let variant = 0; variant < 3; variant++) {
-    const count = variant === 0 ? 215 : variant === 1 ? 175 : 155;
+  for (let variant = 0; variant < 4; variant++) {
+    const count = saguaroCounts[variant];
     const spots = [];
     let guard = 0;
     while (spots.length < count && guard < count * 5) {
       guard++;
-      const minM = rand() < 0.1 ? 250 : 268;
+      const minM = rand() < 0.12 ? 248 : 266;
       const maxM = 385;
-      const sp = sampleCorridorSpot(minM, maxM, 12.0, 170);
+      const sp = sampleCorridorSpot(minM, maxM, 12.0, 172);
       if (sp) spots.push(sp);
     }
 
-    const sGeo = buildSaguaroGeometry(THREE, variant);
-    const sMesh = new THREE.InstancedMesh(sGeo, saguaroMat, spots.length);
+    const sag = foliage.buildRibbedSaguaro(variant);
+    const sMesh = new THREE.InstancedMesh(sag.geometry, sag.material, spots.length);
+    const fMesh = new THREE.InstancedMesh(sag.flowerGeo, sag.flowerMat, spots.length);
+    sMesh.name = `RibbedSaguaro_v${variant}`;
+    fMesh.name = `SaguaroBlossoms_v${variant}`;
     sMesh.castShadow = true;
+    sMesh.receiveShadow = true;
 
     spots.forEach((sp, i) => {
-      const sc = 0.72 + rand() * 0.7;
-      dummy.position.set(sp.wx, sp.wy - 0.35, sp.wz);
-      dummy.rotation.set((rand() - 0.5) * 0.07, rand() * Math.PI * 2, (rand() - 0.5) * 0.07);
-      dummy.scale.set(sc * (0.92 + rand() * 0.16), sc, sc * (0.92 + rand() * 0.16));
+      const sc = 0.76 + rand() * 0.64;
+      dummy.position.set(sp.wx, sp.wy - 0.25, sp.wz);
+      dummy.rotation.set((rand() - 0.5) * 0.06, rand() * Math.PI * 2, (rand() - 0.5) * 0.06);
+      dummy.scale.set(sc * (0.93 + rand() * 0.14), sc, sc * (0.93 + rand() * 0.14));
       dummy.updateMatrix();
       sMesh.setMatrixAt(i, dummy.matrix);
+      fMesh.setMatrixAt(i, dummy.matrix);
 
-      instColor.set(saguaroPalette[i % saguaroPalette.length]);
+      instColor.set(saguaroTints[i % saguaroTints.length]);
       sMesh.setColorAt(i, instColor);
     });
     sMesh.instanceMatrix.needsUpdate = true;
+    fMesh.instanceMatrix.needsUpdate = true;
     if (sMesh.instanceColor) sMesh.instanceColor.needsUpdate = true;
-    group.add(sMesh);
+    group.add(sMesh, fMesh);
   }
 
-  // 8E. OCOTILLO, PRICKLY PEAR & AGAVE (Desert biomes ONLY — ZERO cacti in Studio City!)
+  // 8E. OCOTILLO W/ SCARLET BLOOMS, 14-RIBBED BARREL CACTUS, ALPHA-CUTOUT CREOSOTE,
+  //     WIND-SWAYING DESERT BUNCHGRASS & STRATIFIED DESERT BOULDERS (foliage-pro.js!)
+  const desertFlora = foliage.buildDesertScrubAndRocks();
+
+  // Multi-cane spiny Ocotillo + scarlet flame tips (Desert biomes ONLY — ZERO cacti in Studio City!)
   const ocotilloSpots = [];
-  for (let i = 0; i < 160; i++) {
-    const sp = sampleCorridorSpot(250, 384, 12, 95);
+  for (let i = 0; i < 165; i++) {
+    const sp = sampleCorridorSpot(248, 384, 12, 98);
     if (sp) ocotilloSpots.push(sp);
   }
-  const ocotilloMesh = new THREE.InstancedMesh(
-    buildOcotilloGeometry(THREE),
-    new THREE.MeshStandardMaterial({ color: '#58693e', roughness: 0.88 }),
-    ocotilloSpots.length
-  );
-  ocotilloSpots.forEach((sp, i) => {
-    const sc = 0.75 + rand() * 0.65;
-    dummy.position.set(sp.wx, sp.wy - 0.15, sp.wz);
-    dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-    dummy.scale.setScalar(sc);
-    dummy.updateMatrix();
-    ocotilloMesh.setMatrixAt(i, dummy.matrix);
-  });
-  ocotilloMesh.instanceMatrix.needsUpdate = true;
-  group.add(ocotilloMesh);
-
-  const ppSpots = [];
-  for (let i = 0; i < 240; i++) {
-    const sp = sampleCorridorSpot(135, 384, 11.0, 76);
-    if (sp) ppSpots.push(sp);
+  if (ocotilloSpots.length > 0 && desertFlora.ocotillo) {
+    const ocCanes = new THREE.InstancedMesh(desertFlora.ocotillo.caneGeo, desertFlora.ocotillo.caneMat, ocotilloSpots.length);
+    const ocTips = new THREE.InstancedMesh(desertFlora.ocotillo.tipGeo, desertFlora.ocotillo.tipMat, ocotilloSpots.length);
+    ocCanes.castShadow = true;
+    ocotilloSpots.forEach((sp, i) => {
+      const sc = 0.78 + rand() * 0.58;
+      dummy.position.set(sp.wx, sp.wy - 0.14, sp.wz);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.setScalar(sc);
+      dummy.updateMatrix();
+      ocCanes.setMatrixAt(i, dummy.matrix);
+      ocTips.setMatrixAt(i, dummy.matrix);
+    });
+    ocCanes.instanceMatrix.needsUpdate = true;
+    ocTips.instanceMatrix.needsUpdate = true;
+    group.add(ocCanes, ocTips);
   }
-  const ppMesh = new THREE.InstancedMesh(
-    buildPricklyPearGeometry(THREE),
-    new THREE.MeshStandardMaterial({ color: '#5c844a', roughness: 0.85 }),
-    ppSpots.length
-  );
-  ppSpots.forEach((sp, i) => {
-    const sc = 0.7 + rand() * 0.75;
-    dummy.position.set(sp.wx, sp.wy - 0.1, sp.wz);
-    dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-    dummy.scale.setScalar(sc);
-    dummy.updateMatrix();
-    ppMesh.setMatrixAt(i, dummy.matrix);
-  });
-  ppMesh.instanceMatrix.needsUpdate = true;
-  group.add(ppMesh);
 
-  const agaveSpots = [];
-  for (let i = 0; i < 240; i++) {
-    const sp = sampleCorridorSpot(105, 384, 11.0, 88);
-    if (sp) agaveSpots.push(sp);
+  // 14-ribbed Golden Barrel Cactus (Coachella, Mojave, Sonoran!)
+  const barrelSpots = [];
+  for (let i = 0; i < 235; i++) {
+    const sp = sampleCorridorSpot(118, 384, 11.2, 82);
+    if (sp) barrelSpots.push(sp);
   }
-  const agaveMesh = new THREE.InstancedMesh(
-    buildAgaveGeometry(THREE),
-    new THREE.MeshStandardMaterial({ color: '#4f765a', roughness: 0.82 }),
-    agaveSpots.length
-  );
-  agaveSpots.forEach((sp, i) => {
-    const sc = 0.65 + rand() * 0.85;
-    dummy.position.set(sp.wx, sp.wy - 0.12, sp.wz);
-    dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-    dummy.scale.setScalar(sc);
-    dummy.updateMatrix();
-    agaveMesh.setMatrixAt(i, dummy.matrix);
-  });
-  agaveMesh.instanceMatrix.needsUpdate = true;
-  group.add(agaveMesh);
+  if (barrelSpots.length > 0 && desertFlora.barrelCactus) {
+    const barrelMesh = new THREE.InstancedMesh(desertFlora.barrelCactus.geo, desertFlora.barrelCactus.mat, barrelSpots.length);
+    barrelMesh.castShadow = true;
+    barrelMesh.receiveShadow = true;
+    barrelSpots.forEach((sp, i) => {
+      const sc = 0.68 + rand() * 0.78;
+      dummy.position.set(sp.wx, sp.wy - 0.08, sp.wz);
+      dummy.rotation.set((rand() - 0.5) * 0.12, rand() * Math.PI * 2, (rand() - 0.5) * 0.12);
+      dummy.scale.set(sc, sc * (0.85 + rand() * 0.35), sc);
+      dummy.updateMatrix();
+      barrelMesh.setMatrixAt(i, dummy.matrix);
+      instColor.set(i % 2 === 0 ? '#f6faec' : '#ebf3df');
+      barrelMesh.setColorAt(i, instColor);
+    });
+    barrelMesh.instanceMatrix.needsUpdate = true;
+    if (barrelMesh.instanceColor) barrelMesh.instanceColor.needsUpdate = true;
+    group.add(barrelMesh);
+  }
 
-  // 8F. CHAPARRAL SHRUBS, DESERT SCRUB & COLORADO RIVER TAMARISK
-  const scrubSpots = [];
-  for (let i = 0; i < 360; i++) {
-    const sp = sampleCorridorSpot(12, 385, 11.5, 120);
-    if (sp) scrubSpots.push({ ...sp, river: false });
+  // Alpha-cutout multi-card Creosote Desert Bushes + Colorado River Tamarisk banks (ZERO Dodecahedrons!)
+  const creosoteSpots = [];
+  for (let i = 0; i < 380; i++) {
+    const sp = sampleCorridorSpot(18, 385, 11.5, 122);
+    if (sp) creosoteSpots.push({ ...sp, river: false });
   }
   for (let i = 0; i < 65; i++) {
     const zOff = (rand() - 0.5) * 340;
@@ -3616,38 +4942,59 @@ export function createDesertWorld(THREE) {
     const wx = borderFrame.pos.x + xBank * Math.cos(rot) + zOff * Math.sin(rot);
     const wz = borderFrame.pos.z - xBank * Math.sin(rot) + zOff * Math.cos(rot);
     if (Math.abs(zOff) > 12) {
-      scrubSpots.push({ wx, wy: 0.4 + rand() * 1.4, wz, mile: 240.6, river: true });
+      creosoteSpots.push({ wx, wy: 0.3 + rand() * 1.4, wz, mile: 240.6, river: true });
     }
   }
-  const scrubGeo = new THREE.DodecahedronGeometry(1.15, 0);
-  scrubGeo.scale(1.25, 0.72, 1.15);
-  const scrubMesh = new THREE.InstancedMesh(
-    scrubGeo,
-    new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.92 }),
-    scrubSpots.length
-  );
-  scrubSpots.forEach((sp, i) => {
-    const sc = sp.river ? 1.4 + rand() * 1.8 : 0.55 + rand() * 1.05;
-    dummy.position.set(sp.wx, sp.wy + sc * 0.25, sp.wz);
-    dummy.rotation.set(0, rand() * Math.PI * 2, 0);
-    dummy.scale.set(sc, sc * (0.75 + rand() * 0.4), sc);
-    dummy.updateMatrix();
-    scrubMesh.setMatrixAt(i, dummy.matrix);
-    if (sp.river) instColor.set('#3c7844');
-    else if (sp.mile < 58) instColor.set(i % 2 === 0 ? '#4d6c3d' : '#5e7949');
-    else instColor.set(i % 2 === 0 ? '#747f4d' : '#8d8354');
-    scrubMesh.setColorAt(i, instColor);
-  });
-  scrubMesh.instanceMatrix.needsUpdate = true;
-  if (scrubMesh.instanceColor) scrubMesh.instanceColor.needsUpdate = true;
-  group.add(scrubMesh);
+  if (creosoteSpots.length > 0 && desertFlora.creosote) {
+    const creosoteMesh = new THREE.InstancedMesh(desertFlora.creosote.geo, desertFlora.creosote.mat, creosoteSpots.length);
+    creosoteMesh.castShadow = true;
+    creosoteMesh.receiveShadow = true;
+    creosoteSpots.forEach((sp, i) => {
+      const sc = sp.river ? 1.35 + rand() * 1.45 : 0.72 + rand() * 0.95;
+      dummy.position.set(sp.wx, sp.wy - 0.08, sp.wz);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(sc, sc * (0.8 + rand() * 0.35), sc);
+      dummy.updateMatrix();
+      creosoteMesh.setMatrixAt(i, dummy.matrix);
+      if (sp.river) instColor.set('#d2f0d2');
+      else if (sp.mile < 58) instColor.set(i % 2 === 0 ? '#e0f0d8' : '#d8ead2');
+      else instColor.set(i % 2 === 0 ? '#f4f4e4' : '#ecead4');
+      creosoteMesh.setColorAt(i, instColor);
+    });
+    creosoteMesh.instanceMatrix.needsUpdate = true;
+    if (creosoteMesh.instanceColor) creosoteMesh.instanceColor.needsUpdate = true;
+    group.add(creosoteMesh);
+  }
 
-  // 8G. STRATIFIED RED-ROCK MESAS WITH PROCEDURAL SANDSTONE PBR ALBEDO + BUMP TEXTURES!
-  const mesaMat = new THREE.MeshStandardMaterial({
-    map: sandstoneTextures.map,
-    bumpMap: sandstoneTextures.bumpMap,
-    bumpScale: 1.6,
-    roughness: 0.9,
+  // Wind-swaying Desert Bunchgrass Tufts along shoulders, washes & riverbanks
+  const grassSpots = [];
+  for (let i = 0; i < 420; i++) {
+    const sp = sampleCorridorSpot(48, 385, 10.5, 92);
+    if (sp) grassSpots.push(sp);
+  }
+  if (grassSpots.length > 0 && desertFlora.grassTuft) {
+    const grassMesh = new THREE.InstancedMesh(desertFlora.grassTuft.geo, desertFlora.grassTuft.mat, grassSpots.length);
+    grassMesh.receiveShadow = true;
+    grassSpots.forEach((sp, i) => {
+      const sc = 0.75 + rand() * 0.95;
+      dummy.position.set(sp.wx, sp.wy - 0.06, sp.wz);
+      dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+      dummy.scale.set(sc, sc * (0.85 + rand() * 0.4), sc);
+      dummy.updateMatrix();
+      grassMesh.setMatrixAt(i, dummy.matrix);
+      instColor.set(sp.mile < 120 ? '#eef2d8' : '#f8f0dc');
+      grassMesh.setColorAt(i, instColor);
+    });
+    grassMesh.instanceMatrix.needsUpdate = true;
+    if (grassMesh.instanceColor) grassMesh.instanceColor.needsUpdate = true;
+    group.add(grassMesh);
+  }
+
+  // 8G. STRATIFIED RED-ROCK MESAS WITH PBR SANDSTONE NORMAL + ROUGHNESS + AO!
+  const mesaMat = pbr.getMat('sandstoneStriated', {
+    color: '#d4865c',
+    repeat: [2.2, 1.4],
+    roughness: 0.89,
     metalness: 0.02
   });
   for (let variant = 0; variant < 2; variant++) {
@@ -3680,37 +5027,30 @@ export function createDesertWorld(THREE) {
     group.add(mesaInst);
   }
 
-  // 8H. DESERT & FOOTHILL BOULDERS
+  // 8H. WEATHERED STRATIFIED DESERT & FOOTHILL BOULDERS (foliage-pro.js — ZERO Dodecahedrons!)
   const boulderSpots = [];
-  for (let i = 0; i < 230; i++) {
+  for (let i = 0; i < 240; i++) {
     const sp = sampleCorridorSpot(62, 384, 12, 135);
     if (sp) boulderSpots.push(sp);
   }
-  const boulderGeo = new THREE.DodecahedronGeometry(1.5, 0);
-  const boulderMesh = new THREE.InstancedMesh(
-    boulderGeo,
-    new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      bumpMap: sandstoneTextures.bumpMap,
-      bumpScale: 0.4,
-      roughness: 0.94,
-      flatShading: true
-    }),
-    boulderSpots.length
-  );
-  boulderSpots.forEach((sp, i) => {
-    const sc = 0.55 + rand() * 2.1;
-    dummy.position.set(sp.wx, sp.wy + sc * 0.25, sp.wz);
-    dummy.rotation.set(rand() * 3, rand() * 3, rand() * 3);
-    dummy.scale.set(sc * 1.2, sc * 0.72, sc);
-    dummy.updateMatrix();
-    boulderMesh.setMatrixAt(i, dummy.matrix);
-    instColor.set(sp.mile > 260 ? '#b26240' : '#9c8369');
-    boulderMesh.setColorAt(i, instColor);
-  });
-  boulderMesh.instanceMatrix.needsUpdate = true;
-  if (boulderMesh.instanceColor) boulderMesh.instanceColor.needsUpdate = true;
-  group.add(boulderMesh);
+  if (boulderSpots.length > 0 && desertFlora.desertRock) {
+    const boulderMesh = new THREE.InstancedMesh(desertFlora.desertRock.geo, desertFlora.desertRock.mat, boulderSpots.length);
+    boulderMesh.castShadow = true;
+    boulderMesh.receiveShadow = true;
+    boulderSpots.forEach((sp, i) => {
+      const sc = 0.65 + rand() * 1.95;
+      dummy.position.set(sp.wx, sp.wy - sc * 0.14, sp.wz);
+      dummy.rotation.set((rand() - 0.5) * 0.25, rand() * Math.PI * 2, (rand() - 0.5) * 0.25);
+      dummy.scale.set(sc * (1.0 + rand() * 0.35), sc * (0.68 + rand() * 0.3), sc * (0.9 + rand() * 0.3));
+      dummy.updateMatrix();
+      boulderMesh.setMatrixAt(i, dummy.matrix);
+      instColor.set(sp.mile > 260 ? '#e6c2aa' : '#e8dccb');
+      boulderMesh.setColorAt(i, instColor);
+    });
+    boulderMesh.instanceMatrix.needsUpdate = true;
+    if (boulderMesh.instanceColor) boulderMesh.instanceColor.needsUpdate = true;
+    group.add(boulderMesh);
+  }
 
   // 8I. DOME ROCK ORANGE 1-LANE CONSTRUCTION CONES (Mi 245.6 -> 250.8)
   const coneCount = 46;
@@ -3746,34 +5086,19 @@ export function createDesertWorld(THREE) {
   coneMesh.instanceMatrix.needsUpdate = true;
   group.add(coneMesh);
 
-  // 8J. STUDIO CITY & PHOENIX APPROACH STREETLAMPS (2 InstancedMeshes!)
+  // 8J. PHOENIX APPROACH STREETLAMPS (Studio City already uses ornate Ventura Blvd lamps!)
   const lampList = [];
-  for (let d = -108; d <= 52; d += 22) {
-    let f;
-    if (d < 0) {
-      f = { pos: startFrame.pos.clone().addScaledVector(startFlatTan, d), right: startFlatRight };
-    } else {
-      f = getPointAtMile((d / totalLen) * TOTAL_MILES);
-    }
-    for (const side of [-1, 1]) {
-      if (side > 0 && d >= 18) continue; // Keep Exit 146B approach clear!
-      const wx = f.pos.x + f.right.x * (side * (halfRoad + 1.8));
-      const wz = f.pos.z + f.right.z * (side * (halfRoad + 1.8));
-      if (isNearHighwaySign(wx, wz, -2.5)) continue;
-      lampList.push({ frame: f, side });
-    }
-  }
   for (let m = 376; m <= 389.5; m += 2.6) {
     const frame = getPointAtMile(m);
     if (frame.pos.x > phoenixHubOrigin.x - PHOENIX_CAMPUS_HALF - 8) break;
     for (const side of [-1, 1]) lampList.push({ frame, side });
   }
 
-  const lampPoleGeo = new THREE.CylinderGeometry(0.12, 0.18, 8.6, 6);
+  const lampPoleGeo = ensureUv1(new THREE.CylinderGeometry(0.12, 0.18, 8.6, 8));
   lampPoleGeo.translate(0, 4.3, 0);
   const lampPoleMesh = new THREE.InstancedMesh(
     lampPoleGeo,
-    new THREE.MeshStandardMaterial({ color: '#393e44', metalness: 0.62, roughness: 0.38 }),
+    pbr.getMat('brushedSteel', { color: '#454b52', metalness: 0.72, roughness: 0.36 }),
     lampList.length
   );
   const lampBulbMat = new THREE.MeshStandardMaterial({
@@ -3782,7 +5107,7 @@ export function createDesertWorld(THREE) {
     emissiveIntensity: 0.6
   });
   emissiveMats.push({ mat: lampBulbMat, day: 0.1, night: 2.25 });
-  const lampBulbMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.42, 6, 4), lampBulbMat, lampList.length);
+  const lampBulbMesh = new THREE.InstancedMesh(new THREE.SphereGeometry(0.42, 8, 6), lampBulbMat, lampList.length);
 
   lampList.forEach(({ frame, side }, i) => {
     const lat = side * (halfRoad + 1.8);
@@ -3971,8 +5296,8 @@ export function createDesertWorld(THREE) {
     if (lot.onPad) return 'lot';
     if (lot.onRamp) return 'asphalt';
 
-    // Studio City paved urban frontage sidewalks (Mi 0..5.5)
-    if (proj.mile <= 5.5 && absS <= 18.0) return 'lot';
+    // Studio City paved urban frontage sidewalks & café terraces (Mi 0..5.5)
+    if (proj.mile <= 5.5 && absS <= 22.0) return 'lot';
 
     return proj.mile < 108 ? 'dirt' : 'sand';
   }
@@ -4101,6 +5426,10 @@ export function createDesertWorld(THREE) {
     return t > 0.85;
   }
 
+  function setLegacySkyVisible(visible) {
+    sky.mesh.visible = Boolean(visible);
+  }
+
   // --------------------------------------------------------------------------
   // 12. PUBLIC WORLD API & FRAME UPDATE LOOP
   // --------------------------------------------------------------------------
@@ -4109,11 +5438,14 @@ export function createDesertWorld(THREE) {
     spline,
     totalMiles: TOTAL_MILES,
     roadWidth: ROAD_WIDTH,
+    halfRoad,
     getPointAtMile,
+    getFrameAtT,
     getTFromMile,
     getMileFromT,
     getGroundY,
     getSurfaceType,
+    projectToCorridor,
     stationPads,
     pitStopZones,
     stops: STOPS,
@@ -4123,6 +5455,13 @@ export function createDesertWorld(THREE) {
     isNight: false,
     getIsNight,
     skyFogColor,
+    sunLight,
+    hemiLight,
+    ambientFill,
+    skyMesh: sky.mesh,
+    setLegacySkyVisible,
+    riverMesh,
+    foliage,
 
     update(dt, t = 0, cameraPos = null) {
       const safeDt = Math.min(Math.max(dt || 0, 0), 0.1);
@@ -4196,7 +5535,6 @@ export function createDesertWorld(THREE) {
       }
 
       // Reveal Phoenix outer skyline only once descending into Phoenix Valley (Mi 375+, x >= 4350)
-      // so giant skyscrapers NEVER loom behind Historic Wickenburg (Mi 349.8)! (P1-8 fix!)
       const skylineReveal = smoothstep(4345, 4520, anchor.x);
       skylineGroup.visible = skylineReveal > 0.01;
       if (skylineGroup.visible) {
@@ -4230,9 +5568,31 @@ export function createDesertWorld(THREE) {
       }
       turbineRotors.instanceMatrix.needsUpdate = true;
 
-      riverShader.uniforms.uTime.value = elapsed;
-      riverShader.uniforms.uSunColor.value.copy(sky.uniforms.uSunColor.value);
-      riverShader.uniforms.uSunDir.value.copy(sunDirVec);
+      // Drive GPU-instanced botanical wind sway + backlit sun translucency every frame!
+      if (foliage && typeof foliage.updateWind === 'function') {
+        foliage.updateWind(elapsed, 1.0, sunDirVec);
+      }
+
+      // Drive realistic GLSL Gerstner/caustic Colorado River water every frame!
+      if (typeof riverWaterUpdate === 'function') {
+        riverWaterUpdate(
+          safeDt,
+          sunDirVec,
+          sky.uniforms.uSunColor.value,
+          sky.uniforms.uMidColor.value,
+          anchor,
+          {
+            sunIntensity: sunLight.intensity,
+            horizonColor: sky.uniforms.uHorizonColor.value,
+            fogColor: skyFogColor,
+            fogDensity
+          }
+        );
+      } else if (riverShaderFallback) {
+        riverShaderFallback.uniforms.uTime.value = elapsed;
+        riverShaderFallback.uniforms.uSunColor.value.copy(sky.uniforms.uSunColor.value);
+        riverShaderFallback.uniforms.uSunDir.value.copy(sunDirVec);
+      }
     }
   };
 

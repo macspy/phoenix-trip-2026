@@ -1,5 +1,7 @@
 /**
- * Desert Run 3D — v2 Hyper-Real Free-Roam Driving Engine, Real PBR Sky Reflections,
+ * Desert Run 3D — AAA Open-World Driving Engine, HDR EffectComposer + CSM + GTAO + Bloom + SH GI,
+ * Physical Rayleigh/Mie Sky & Volumetric Clouds, First-Class Live Google Earth 3D Tiles Mode,
+ * Living AI Pedestrians & Traffic, 3D HRTF Spatial Audio & Reverb Zones,
  * First-Person 3D Cab Cockpit + Radio, On-Foot Walk Mode (Walkable Gas Stations & All 6 Phoenix Venues),
  * Real-Time Animated 3D Gas Pumping, Interactive 5.4L Triton V8 Under-Hood Inspector,
  * GTA-Style Mini-Map Radar Telemetry, Cinematic Camera Director & Procedural WebAudio Synth.
@@ -12,6 +14,11 @@ import { createCabInterior } from './cab-interior.js';
 import { createEngineBay } from './engine-bay.js';
 import { createWalkableStations } from './walkable-interiors.js';
 import { createVenueInteriors } from './venue-interiors.js';
+import { createAAAPipeline } from './aaa-pipeline.js';
+import { createAtmosphereAndWater } from './atmosphere-water.js';
+import { createPedestrianSystem } from './pedestrians.js';
+import { createAITraffic } from './ai-traffic.js';
+import { createSpatialAudio } from './spatial-audio.js';
 
 const DEFAULT_TOTAL_MILES = 406.2;
 const LA_METRO_REG87_PRICE = 5.255;
@@ -46,6 +53,149 @@ const CORRIDOR_SOFT_LIMIT = 128;
 const CORRIDOR_HARD_LIMIT = 148;
 const DEFAULT_CAMPUS_HALF_SIZE = 198;
 const START_APRON_BACK_LIMIT = 72;
+const REAL3D_SOFT_RADIUS = 520;
+const REAL3D_HARD_RADIUS = 600;
+const DEFAULT_REAL_ATTRIBUTION = '© Google · Photorealistic 3D Tiles';
+
+const VALID_QUALITY_PRESETS = new Set(['ultra', 'high', 'mobile']);
+const VALID_TIME_OF_DAY = new Set(['auto', 'morning', 'noon', 'golden', 'night']);
+
+const QUALITY_OPTION_DEFAULTS = Object.freeze({
+  ultra: Object.freeze({ gtao: true, bloom: true, clouds: true, dof: false, csm: true, grade: true }),
+  high: Object.freeze({ gtao: true, bloom: true, clouds: true, dof: false, csm: true, grade: true }),
+  mobile: Object.freeze({ gtao: false, bloom: true, clouds: true, dof: false, csm: true, grade: true }),
+});
+
+const FALLBACK_REAL_LOCATIONS = Object.freeze([
+  Object.freeze({
+    id: 'studio_city',
+    name: 'Studio City · Ventura Blvd & Laurel Canyon',
+    lat: 34.1431,
+    lon: -118.3965,
+    elev: 192,
+    heading: 90,
+    mile: 0.0,
+    tag: 'STUDIO CITY, CA',
+  }),
+  Object.freeze({
+    id: 'burbank',
+    name: 'Costco #677 Burbank · I-5 Exit 146B',
+    lat: 34.1795,
+    lon: -118.3204,
+    elev: 175,
+    heading: 130,
+    mile: 7.5,
+    tag: 'BURBANK, CA · $4.839',
+  }),
+  Object.freeze({
+    id: 'gorgonio',
+    name: 'San Gorgonio Pass · Wind Farm',
+    lat: 33.9182,
+    lon: -116.5881,
+    elev: 365,
+    heading: 105,
+    mile: 105.0,
+    tag: 'I-10 SAN GORGONIO',
+  }),
+  Object.freeze({
+    id: 'palmdesert',
+    name: 'Costco #441 Palm Desert · Exit 131',
+    lat: 33.7768,
+    lon: -116.3948,
+    elev: 75,
+    heading: 110,
+    mile: 128.8,
+    tag: 'PALM DESERT, CA · $4.159',
+  }),
+  Object.freeze({
+    id: 'coachella',
+    name: "Love's #207 Coachella · Exit 146",
+    lat: 33.7136,
+    lon: -116.1707,
+    elev: -20,
+    heading: 100,
+    mile: 142.9,
+    tag: 'COACHELLA, CA · $3.989*',
+  }),
+  Object.freeze({
+    id: 'quartzsite',
+    name: "Love's #286 Quartzsite · Exit 17",
+    lat: 33.6609,
+    lon: -114.2368,
+    elev: 268,
+    heading: 90,
+    mile: 257.2,
+    tag: 'QUARTZSITE, AZ · $2.849*',
+  }),
+  Object.freeze({
+    id: 'wickenburg',
+    name: 'Historic Wickenburg · US-60 & Frontier St',
+    lat: 33.9686,
+    lon: -112.7296,
+    elev: 635,
+    heading: 145,
+    mile: 349.8,
+    tag: 'WICKENBURG, AZ · US-60',
+  }),
+  Object.freeze({
+    id: 'garage',
+    name: 'Central Station Garage · 300 N Central Ave',
+    lat: 33.4519,
+    lon: -112.0742,
+    elev: 331,
+    heading: 180,
+    mile: 406.2,
+    tag: "CENTRAL STATION · 8'2\" BOOKED",
+  }),
+  Object.freeze({
+    id: 'pcc',
+    name: 'Phoenix Convention Center North · 100 N 3rd St',
+    lat: 33.4496,
+    lon: -112.0710,
+    elev: 331,
+    heading: 90,
+    mile: 406.2,
+    tag: 'AMERICAFEST 2026',
+  }),
+  Object.freeze({
+    id: 'sonesta',
+    name: 'Sonesta Select Camelback · 2101 E Camelback',
+    lat: 33.5089,
+    lon: -112.0380,
+    elev: 365,
+    heading: 45,
+    mile: 406.2,
+    tag: '#1 BASECAMP · CAMELBACK',
+  }),
+  Object.freeze({
+    id: 'hie',
+    name: 'Holiday Inn Express Airport North · 800 N 44th St',
+    lat: 33.4581,
+    lon: -111.9866,
+    elev: 348,
+    heading: 90,
+    mile: 406.2,
+    tag: '#2 BASECAMP · AIRPORT N',
+  }),
+]);
+
+const REAL_LOCATION_ALIASES = Object.freeze({
+  start: 'studio_city',
+  studiocity: 'studio_city',
+  'studio-city': 'studio_city',
+  sangorgonio: 'gorgonio',
+  'san-gorgonio': 'gorgonio',
+  'palm-desert': 'palmdesert',
+  boxcanyon: 'coachella',
+  border: 'quartzsite',
+  phoenix: 'garage',
+  nightlife: 'garage',
+  rally: 'pcc',
+  central_station: 'garage',
+  'central-station': 'garage',
+  camelback: 'sonesta',
+  airport: 'hie',
+});
 
 const COMPASS_DIRS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
 
@@ -255,6 +405,72 @@ function detectMobileDevice() {
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
   const coarse = Boolean(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
   return /iPhone|iPad|iPod|Android/i.test(ua) || coarse || window.innerWidth < 820;
+}
+
+function detectInitialGraphicsQuality(isMobile, renderer) {
+  const maxTex = Number(renderer?.capabilities?.maxTextureSize) || 4096;
+  const isWebGL2 = renderer?.capabilities?.isWebGL2 !== false;
+  const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+  const isPhone = /iPhone|iPod|Android.*Mobile/i.test(ua) || (typeof window !== 'undefined' && window.innerWidth < 680);
+  const isTablet = isMobile && !isPhone && typeof window !== 'undefined' && Math.min(window.innerWidth, window.innerHeight) >= 720;
+  const cores = typeof navigator !== 'undefined' && Number.isFinite(navigator.hardwareConcurrency)
+    ? navigator.hardwareConcurrency
+    : 8;
+  const devMem = typeof navigator !== 'undefined' && Number.isFinite(navigator.deviceMemory)
+    ? navigator.deviceMemory
+    : 8;
+
+  if (!isWebGL2 || maxTex < 4096 || isPhone || devMem <= 2) {
+    return 'mobile';
+  }
+  if (isTablet || isMobile || cores <= 4 || devMem <= 4) {
+    return 'high';
+  }
+  return 'ultra';
+}
+
+/**
+ * Converts a compass bearing in degrees (0°=N(-Z), 90°=E(+X), 180°=S(+Z), 270°=W(-X))
+ * into game-engine heading radians (where forward = (sin(h), 0, cos(h))).
+ */
+function compassDegToHeadingRad(deg) {
+  const rad = ((Number.isFinite(Number(deg)) ? Number(deg) : 90) * Math.PI) / 180;
+  return normalizeAngle(Math.PI - rad);
+}
+
+function resolveRealLocationRecord(locOrId, locationsList = FALLBACK_REAL_LOCATIONS, fallbackId = 'studio_city') {
+  const list = Array.isArray(locationsList) && locationsList.length > 0 ? locationsList : FALLBACK_REAL_LOCATIONS;
+  const fallback = list.find((l) => l.id === fallbackId) || list[0];
+  if (typeof locOrId === 'string') {
+    const raw = locOrId.trim().toLowerCase();
+    const mapped = REAL_LOCATION_ALIASES[raw] || raw;
+    return list.find((l) => l.id === mapped) || fallback;
+  }
+  if (locOrId && typeof locOrId === 'object' && typeof locOrId.id === 'string') {
+    return resolveRealLocationRecord(locOrId.id, list, fallbackId);
+  }
+  return fallback;
+}
+
+function findClosestRealLocationForContext(mile, activeVenueId, locationsList = FALLBACK_REAL_LOCATIONS) {
+  const list = Array.isArray(locationsList) && locationsList.length > 0 ? locationsList : FALLBACK_REAL_LOCATIONS;
+  if (activeVenueId && activeVenueId !== 'truck') {
+    const mapped = REAL_LOCATION_ALIASES[String(activeVenueId).toLowerCase()] || String(activeVenueId).toLowerCase();
+    const venueMatch = list.find((l) => l.id === mapped);
+    if (venueMatch) return venueMatch;
+  }
+  const m = Number.isFinite(mile) ? mile : 0;
+  let best = list[0];
+  let bestDist = Infinity;
+  for (let i = 0; i < list.length; i++) {
+    const loc = list[i];
+    const d = Math.abs((Number.isFinite(loc.mile) ? loc.mile : 0) - m);
+    if (d < bestDist) {
+      bestDist = d;
+      best = loc;
+    }
+  }
+  return best || list[0];
 }
 
 /**
@@ -834,6 +1050,12 @@ export function createDesertGame({
   engineBay: injectedEngineBay = null,
   walkableStations: injectedStations = null,
   venueInteriors: injectedVenueInteriors = null,
+  aaaPipeline: injectedAaaPipeline = null,
+  atmosphere: injectedAtmosphere = null,
+  google3DWorld: injectedGoogle3DWorld = null,
+  pedestrians: injectedPedestrians = null,
+  aiTraffic: injectedAiTraffic = null,
+  spatialAudio: injectedSpatialAudio = null,
   onHudUpdate,
   onPitStop,
   onVenueFocus,
@@ -879,13 +1101,63 @@ export function createDesertGame({
   // --- Scene ---
   const scene = new THREE.Scene();
 
-  // --- Real PBR Environment Reflections via PMREMGenerator ---
-  const pbrEnvs = createSouthwestPbrEnvironments(THREE, renderer);
-  if (pbrEnvs) {
-    scene.environment = pbrEnvs.dayTexture;
-    if ('environmentIntensity' in scene) {
-      scene.environmentIntensity = 1.06;
+  // --- Camera & OrbitControls (created early so AAA Pipeline, Sky & Real Earth 3D bind directly) ---
+  const EXTERIOR_NEAR = 0.35;
+  const CLOSE_NEAR = 0.08;
+  const camera = new THREE.PerspectiveCamera(54, 16 / 9, EXTERIOR_NEAR, 6500);
+  let controls = null;
+  if (typeof OrbitControls === 'function') {
+    controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.068;
+    controls.maxPolarAngle = Math.PI * 0.475;
+    controls.minPolarAngle = 0.08;
+    controls.minDistance = 4.5;
+    controls.maxDistance = 240;
+    controls.rotateSpeed = isMobile ? 0.72 : 0.85;
+    controls.zoomSpeed = 0.9;
+    controls.enablePan = false;
+    controls.enabled = false;
+    controls.addEventListener('start', () => {
+      if (controls) controls.autoRotate = false;
+    });
+  }
+
+  // --- Auto-Detected AAA Graphics State ---
+  const initialQuality = detectInitialGraphicsQuality(isMobile, renderer);
+  const initialQualityPreset = QUALITY_OPTION_DEFAULTS[initialQuality] || QUALITY_OPTION_DEFAULTS.high;
+  const graphicsOptions = {
+    quality: initialQuality,
+    gtao: initialQualityPreset.gtao,
+    bloom: initialQualityPreset.bloom,
+    clouds: initialQualityPreset.clouds,
+    dof: initialQualityPreset.dof,
+    living: true,
+    csm: initialQualityPreset.csm,
+    grade: initialQualityPreset.grade,
+    timeOfDay: 'auto',
+  };
+
+  // --- World Mode ('custom' | 'real3d') & Lazy Google 3D Tiles State ---
+  let worldMode = 'custom';
+  let realLocationId = 'studio_city';
+  let realLocationsList = FALLBACK_REAL_LOCATIONS.map((loc) => ({ ...loc }));
+  let google3d = injectedGoogle3DWorld || null;
+  let google3dLoadPromise = null;
+  let google3dModuleFailed = false;
+  let real3dRequestSeq = 0;
+  let real3dCalibratedSettled = false;
+  let customRestoreState = null;
+
+  if (google3d?.locations && typeof google3d.locations === 'object') {
+    const vals = Object.values(google3d.locations);
+    if (vals.length > 0) {
+      realLocationsList = vals.map((loc) => ({ ...loc }));
     }
+  }
+  if (google3d?.group) {
+    google3d.group.visible = false;
+    scene.add(google3d.group);
   }
 
   let hasWorldLights = false;
@@ -996,6 +1268,56 @@ export function createDesertGame({
     ? toVector3(THREE, engineBay.inspectTargetLocal, new THREE.Vector3(0.0, 0.96, 1.88))
     : new THREE.Vector3(0.0, 0.96, 1.88);
 
+  // --- Living World: Articulated AI Pedestrians & Highway/City Traffic ---
+  let pedestrians = injectedPedestrians || null;
+  if (!pedestrians && typeof createPedestrianSystem === 'function') {
+    try {
+      pedestrians = createPedestrianSystem(THREE, world, venues);
+    } catch {
+      pedestrians = null;
+    }
+  }
+  if (pedestrians?.group) {
+    pedestrians.group.visible = graphicsOptions.living;
+    scene.add(pedestrians.group);
+  }
+
+  let aiTraffic = injectedAiTraffic || null;
+  if (!aiTraffic && typeof createAITraffic === 'function') {
+    try {
+      aiTraffic = createAITraffic(THREE, world, venues);
+    } catch {
+      aiTraffic = null;
+    }
+  }
+  if (aiTraffic?.group) {
+    aiTraffic.group.visible = graphicsOptions.living;
+    scene.add(aiTraffic.group);
+  }
+
+  // --- Physical Rayleigh/Mie Atmosphere, Volumetric Clouds, God Rays, Flare & Star Field ---
+  let atmosphere = injectedAtmosphere || null;
+  if (!atmosphere && typeof createAtmosphereAndWater === 'function') {
+    try {
+      atmosphere = createAtmosphereAndWater(THREE, scene, {
+        quality: initialQuality,
+        manageFog: true,
+        clouds: graphicsOptions.clouds,
+        flare: graphicsOptions.bloom,
+        timeOfDay: graphicsOptions.timeOfDay,
+      });
+    } catch {
+      atmosphere = null;
+    }
+  }
+  if (atmosphere) {
+    if (typeof world?.setLegacySkyVisible === 'function') {
+      world.setLegacySkyVisible(false);
+    } else if (world?.skyMesh) {
+      world.skyMesh.visible = false;
+    }
+  }
+
   // --- Merge highway stops, world.pitStopZones, and stations.pitStopZones ---
   const rawStops = Array.isArray(world?.stops) && world.stops.length > 0 ? world.stops : FALLBACK_STOPS;
   const pitStopZoneMap = new Map();
@@ -1075,36 +1397,67 @@ export function createDesertGame({
     scene.add(hemi, sun);
   }
 
-  // Coordinate fog gracefully with world-terrain.js
-  const worldOwnsFog = Boolean(world?.fog || world?.managesFog || typeof world?.update === 'function');
+  // Dedicated Scene-Level Fill Lighting for Real Earth 3D Mode (active when world.group is hidden!)
+  const real3dHemiLight = new THREE.HemisphereLight(0xa8d0ea, 0x6b5c4d, 0.95);
+  real3dHemiLight.visible = false;
+  const real3dAmbientLight = new THREE.AmbientLight(0x525866, 0.24);
+  real3dAmbientLight.visible = false;
+  const real3dSunLight = new THREE.DirectionalLight(0xfff1d6, 2.0);
+  real3dSunLight.position.set(120, 160, 80);
+  real3dSunLight.castShadow = false;
+  real3dSunLight.visible = false;
+  scene.add(real3dHemiLight, real3dAmbientLight, real3dSunLight, real3dSunLight.target);
+
+  // --- AAA Rendering Pipeline (EffectComposer + CSM + GTAO + Bloom + Grade + SMAA + Bokeh + LightProbe + RectAreaLightUniformsLib) ---
+  let aaaPipeline = injectedAaaPipeline || null;
+  let aaaPipelineFailed = false;
+  if (!aaaPipeline && typeof createAAAPipeline === 'function') {
+    try {
+      aaaPipeline = createAAAPipeline(THREE, renderer, scene, camera, {
+        quality: initialQuality,
+        isMobile,
+      });
+    } catch {
+      aaaPipeline = null;
+    }
+  }
+  if (aaaPipeline) {
+    try {
+      const pipeOpts = typeof aaaPipeline.getOptions === 'function' ? aaaPipeline.getOptions() : null;
+      if (pipeOpts && typeof pipeOpts === 'object') {
+        graphicsOptions.quality = pipeOpts.quality || initialQuality;
+        graphicsOptions.gtao = Boolean(pipeOpts.gtao);
+        graphicsOptions.bloom = Boolean(pipeOpts.bloom);
+        graphicsOptions.clouds = Boolean(pipeOpts.clouds);
+        graphicsOptions.dof = Boolean(pipeOpts.dof);
+        graphicsOptions.csm = Boolean(pipeOpts.csm);
+        graphicsOptions.grade = Boolean(pipeOpts.grade);
+      }
+      if (typeof aaaPipeline.syncMaterials === 'function') {
+        aaaPipeline.syncMaterials(scene);
+      }
+    } catch {
+      // Keep default options safely
+    }
+  }
+
+  // Legacy PMREM Fallback Environment ONLY if AAA pipeline or physical sky IBL is unavailable
+  const pbrEnvs = !aaaPipeline || !atmosphere ? createSouthwestPbrEnvironments(THREE, renderer) : null;
+  if (pbrEnvs) {
+    scene.environment = pbrEnvs.dayTexture;
+    if ('environmentIntensity' in scene) {
+      scene.environmentIntensity = 1.06;
+    }
+  }
+
+  // Coordinate fog gracefully with atmosphere-water.js & world-terrain.js
+  const worldOwnsFog = Boolean(atmosphere || world?.fog || world?.managesFog || typeof world?.update === 'function');
   let fallbackFog = null;
-  if (world?.fog) {
+  if (world?.fog && !atmosphere) {
     scene.fog = world.fog;
   } else if (!worldOwnsFog) {
     fallbackFog = new THREE.FogExp2(0xdcb89b, 0.00052);
     scene.fog = fallbackFog;
-  }
-
-  // --- Camera & OrbitControls ---
-  const EXTERIOR_NEAR = 0.35;
-  const CLOSE_NEAR = 0.08;
-  const camera = new THREE.PerspectiveCamera(54, 16 / 9, EXTERIOR_NEAR, 6500);
-  let controls = null;
-  if (typeof OrbitControls === 'function') {
-    controls = new OrbitControls(camera, canvas);
-    controls.enableDamping = true;
-    controls.dampingFactor = 0.068;
-    controls.maxPolarAngle = Math.PI * 0.475;
-    controls.minPolarAngle = 0.08;
-    controls.minDistance = 4.5;
-    controls.maxDistance = 240;
-    controls.rotateSpeed = isMobile ? 0.72 : 0.85;
-    controls.zoomSpeed = 0.9;
-    controls.enablePan = false;
-    controls.enabled = false;
-    controls.addEventListener('start', () => {
-      if (controls) controls.autoRotate = false;
-    });
   }
 
   // --- Pre-allocated Reusable Math Temporaries (Zero GC in Animation Loop) ---
@@ -1116,6 +1469,7 @@ export function createDesertGame({
   const tmpTruckPos = new THREE.Vector3();
   const tmpPrevTruckPos = new THREE.Vector3();
   const tmpDeltaTruckPos = new THREE.Vector3();
+  const tmpTruckVel = new THREE.Vector3();
   const tmpTruckForward = new THREE.Vector3(1, 0, 0);
   const tmpTruckLeft = new THREE.Vector3(0, 0, -1);
   const tmpTruckRight = new THREE.Vector3(0, 0, 1);
@@ -1126,6 +1480,7 @@ export function createDesertGame({
   const tmpDesiredLook = new THREE.Vector3();
   const tmpCurrentLook = new THREE.Vector3();
   const tmpLookDir = new THREE.Vector3();
+  const tmpCamFwd = new THREE.Vector3(1, 0, 0);
   const tmpChaseFwd = new THREE.Vector3();
   const tmpChaseRight = new THREE.Vector3();
   const tmpCabEyeWorld = new THREE.Vector3();
@@ -1135,6 +1490,81 @@ export function createDesertGame({
   const tmpPlayerWorldPos = new THREE.Vector3();
   const tmpFuelPortWorld = new THREE.Vector3();
   const tmpSkyFogColor = new THREE.Color();
+
+  // Zero-GC reusable state bags for AAA subsystems
+  const atmoSunState = { progress: 0, skyT: 0, mile: 0, isIndoors: false, cameraPos: camera.position };
+  const venuesEnvState = {
+    sunDir: null,
+    sunColor: null,
+    skyColor: null,
+    sunIntensity: 2.0,
+    fogColor: null,
+    cameraPos: camera.position,
+    nightFactor: 0,
+  };
+  const trafficTruckState = {
+    pos: tmpTruckPos,
+    position: tmpTruckPos,
+    heading: Math.PI / 2,
+    speedMph: 0,
+    velocity: tmpTruckVel,
+  };
+  const trafficListenerOpt = { heading: Math.PI / 2, velocity: tmpTruckVel };
+  const spatialAudioState = {
+    listenerPos: camera.position,
+    listenerForward: tmpCamFwd,
+    listenerUp: camera.up,
+    mile: 0,
+    speedMph: 0,
+    isNight: false,
+    timeOfDay: 'auto',
+    radioPlaying: false,
+    cameraView: 'chase',
+    onFoot: false,
+    walkSpeed: 0,
+    surface: 'asphalt',
+    autoFootsteps: false,
+    reverbZone: 'outdoor',
+    interiorId: null,
+    passingCar: null,
+    autoPassBy: true,
+  };
+  const aaaRenderState = {
+    camera,
+    isIndoors: false,
+    isWalking: false,
+    speedMph: 0,
+    nightFactor: 0,
+    time: 0,
+    dofFocus: 14,
+  };
+  const interiorZoneResult = { isIndoors: false, reverbZone: 'outdoor', interiorId: null };
+  const renderStatsOut = {
+    fps: 60,
+    drawCalls: 0,
+    triangles: 0,
+    geometries: 0,
+    textures: 0,
+    quality: graphicsOptions.quality,
+    worldMode: 'custom',
+    realLocationId: 'studio_city',
+    realAttribution: DEFAULT_REAL_ATTRIBUTION,
+    pedCount: 0,
+    trafficCount: 0,
+  };
+
+  let iblRefreshCooldown = 0;
+  let forceIblRefresh = true;
+  let smoothedFps = 60;
+  let lastGroundSampleY = 0;
+  let hasGroundSampleY = false;
+  let curbThumpCooldown = 0;
+  let prevSpeedMphForFeel = 0;
+  let chaseSpringLag = 0;
+  let chaseSpringLagVel = 0;
+  let chaseLookAheadLat = 0;
+  let roadShakeSmoothY = 0;
+  let roadShakeSmoothX = 0;
 
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
@@ -1146,8 +1576,29 @@ export function createDesertGame({
     new THREE.Color(0x1f2238),
   ];
 
-  // --- Audio Engine ---
+  // --- Audio Engine + 3D HRTF Spatial Audio ---
   const audio = createDesertAudioEngine();
+  let spatialAudio = injectedSpatialAudio || null;
+  if (!spatialAudio && typeof createSpatialAudio === 'function') {
+    try {
+      spatialAudio = createSpatialAudio({ muted: true });
+    } catch {
+      spatialAudio = null;
+    }
+  }
+  let spatialAudioGestureUnlocked = false;
+  function unlockSpatialAudioOnGesture() {
+    if (spatialAudioGestureUnlocked || !spatialAudio) return;
+    spatialAudioGestureUnlocked = true;
+    try {
+      if (typeof spatialAudio.unlock === 'function') {
+        spatialAudio.unlock();
+      }
+      if (typeof spatialAudio.setMuted === 'function') {
+        spatialAudio.setMuted(!audio.isEnabled());
+      }
+    } catch {}
+  }
 
   // --- Spline Pre-Sampled Lookup Table (Fast O(1) Local + Exact Segment Projection) ---
   const SPLINE_LUT_STEPS = 600;
@@ -1424,16 +1875,33 @@ export function createDesertGame({
     return Math.abs(x - hubOrigin.x) <= limit && Math.abs(z - hubOrigin.z) <= limit;
   }
 
-  function getGroundYSafe(x, z, fallbackY = 0) {
+  function getGroundYSafe(x, z, fallbackY = 0, allowLargeSnap = false) {
+    const safeFallback = Number.isFinite(fallbackY) ? fallbackY : 0;
+    if (worldMode === 'real3d') {
+      if (google3d && typeof google3d.sampleTileGroundY === 'function' && google3d.isActive?.()) {
+        const y = google3d.sampleTileGroundY(x, z, safeFallback);
+        if (Number.isFinite(y)) {
+          if (allowLargeSnap) {
+            return clamp(y, -80, 120);
+          }
+          // Guard against transient streaming voids or sudden building-roof spikes
+          return clamp(y, safeFallback - 10.0, safeFallback + 5.5);
+        }
+      }
+      return safeFallback;
+    }
     if (typeof world?.getGroundY === 'function') {
       const y = world.getGroundY(x, z);
       if (Number.isFinite(y)) return y;
     }
     const near = findNearestSplineSample(x, z);
-    return Number.isFinite(near.y) ? near.y : fallbackY;
+    return Number.isFinite(near.y) ? near.y : safeFallback;
   }
 
   function getSurfaceTypeSafe(x, z) {
+    if (worldMode === 'real3d') {
+      return 'asphalt';
+    }
     if (typeof world?.getSurfaceType === 'function') {
       const s = world.getSurfaceType(x, z);
       if (typeof s === 'string' && s.length > 0) return s;
@@ -1450,9 +1918,90 @@ export function createDesertGame({
   }
 
   /**
+   * Zero-GC detector for whether player/truck is inside a walk-in C-store, garage, atrium, or hotel/bar lounge.
+   * Drives HDR eye-adaptation exposure, outdoor sky occlusion, and 3D spatial reverb zones.
+   */
+  function detectInteriorZone(px, pz) {
+    interiorZoneResult.isIndoors = false;
+    interiorZoneResult.reverbZone = 'outdoor';
+    interiorZoneResult.interiorId = null;
+
+    if (worldMode === 'real3d' || !Number.isFinite(px) || !Number.isFinite(pz)) {
+      return interiorZoneResult;
+    }
+
+    // 1. Check all 7 Phoenix venue interiors (Central Station Garage, PCC Atrium, Sonesta, HIE, Cornish, Valley Bar, Rally III)
+    if (venueAnchors && isInsidePhoenixCampus(px, pz, 24)) {
+      const keysArr = Object.keys(venueAnchors);
+      for (let i = 0; i < keysArr.length; i++) {
+        const key = keysArr[i];
+        const a = venueAnchors[key];
+        if (!a || !Number.isFinite(a.x) || !Number.isFinite(a.z)) continue;
+        const dx = px - a.x;
+        const dz = pz - a.z;
+        const w = Number(a.width) || 14;
+        const d = Number(a.depth) || 12;
+        if (Math.abs(dx) > w + d || Math.abs(dz) > w + d) continue;
+        const rot = Number(a.rotY) || 0;
+        const cosR = Math.cos(-rot);
+        const sinR = Math.sin(-rot);
+        const lx = dx * cosR + dz * sinR;
+        const lz = -dx * sinR + dz * cosR;
+        if (Math.abs(lx) <= w * 0.52 && Math.abs(lz) <= d * 0.52) {
+          interiorZoneResult.isIndoors = true;
+          interiorZoneResult.interiorId = key;
+          if (key === 'garage') {
+            interiorZoneResult.reverbZone = 'garage';
+          } else if (key === 'pcc') {
+            interiorZoneResult.reverbZone = 'cstore';
+          } else {
+            interiorZoneResult.reverbZone = 'lounge';
+          }
+          return interiorZoneResult;
+        }
+      }
+    }
+
+    // 2. Check gas station walk-in C-store buildings on station pads (local -X rear store footprint)
+    for (let i = 0; i < stationPads.length; i++) {
+      const pad = stationPads[i];
+      if (!pad || !Number.isFinite(pad.x) || !Number.isFinite(pad.z)) continue;
+      const dx = px - pad.x;
+      const dz = pz - pad.z;
+      if (dx * dx + dz * dz > 55 * 55) continue;
+      const rot = Number(pad.heading) || 0;
+      const cosR = Math.cos(-rot);
+      const sinR = Math.sin(-rot);
+      const lx = dx * cosR + dz * sinR;
+      const lz = -dx * sinR + dz * cosR;
+      const isCstore = pad.id === 'quartzsite' || pad.id === 'coachella' || pad.id === 'pilot_e15';
+      if (isCstore && lx >= -31 && lx <= -7.5 && Math.abs(lz) <= 18.5) {
+        interiorZoneResult.isIndoors = true;
+        interiorZoneResult.reverbZone = 'cstore';
+        interiorZoneResult.interiorId = pad.id;
+        return interiorZoneResult;
+      }
+    }
+
+    return interiorZoneResult;
+  }
+
+  /**
    * Computes crisp GTA-6 Location Title Card strings for current world position.
    */
   function resolveCurrentLocation(px, pz, mile) {
+    if (worldMode === 'real3d') {
+      const loc = resolveRealLocationRecord(realLocationId, realLocationsList);
+      const latStr = Number.isFinite(loc.lat) ? `${loc.lat.toFixed(4)}°N` : '';
+      const lonStr = Number.isFinite(loc.lon) ? `${Math.abs(loc.lon).toFixed(4)}°W` : '';
+      const coordTxt = latStr && lonStr ? `${latStr}, ${lonStr} · ` : '';
+      return {
+        kicker: `LIVE GOOGLE EARTH 3D · ${loc.tag || 'PHOTOREALISTIC TILES'}`,
+        title: (loc.name || loc.id || 'Real Earth 3D').toUpperCase(),
+        sub: `${coordTxt}Photorealistic 3D Tiles`,
+      };
+    }
+
     // 1. Check proximity to specific photo-accurate gas stations (<= 30m — actual station pad only!)
     for (let i = 0; i < stationPads.length; i++) {
       const p = stationPads[i];
@@ -1671,12 +2220,13 @@ export function createDesertGame({
 
     const x = state.truckX;
     const z = state.truckZ;
+    const inReal3d = worldMode === 'real3d';
 
-    const yC = getGroundYSafe(x, z, state.truckY);
-    const yFL = getGroundYSafe(x + fx * FRONT_AXLE_OFFSET + lx * TRACK_HALF, z + fz * FRONT_AXLE_OFFSET + lz * TRACK_HALF, yC);
-    const yFR = getGroundYSafe(x + fx * FRONT_AXLE_OFFSET - lx * TRACK_HALF, z + fz * FRONT_AXLE_OFFSET - lz * TRACK_HALF, yC);
-    const yRL = getGroundYSafe(x + fx * REAR_AXLE_OFFSET + lx * TRACK_HALF, z + fz * REAR_AXLE_OFFSET + lz * TRACK_HALF, yC);
-    const yRR = getGroundYSafe(x + fx * REAR_AXLE_OFFSET - lx * TRACK_HALF, z + fz * REAR_AXLE_OFFSET - lz * TRACK_HALF, yC);
+    const yC = getGroundYSafe(x, z, state.truckY, snap);
+    const yFL = getGroundYSafe(x + fx * FRONT_AXLE_OFFSET + lx * TRACK_HALF, z + fz * FRONT_AXLE_OFFSET + lz * TRACK_HALF, yC, snap);
+    const yFR = getGroundYSafe(x + fx * FRONT_AXLE_OFFSET - lx * TRACK_HALF, z + fz * FRONT_AXLE_OFFSET - lz * TRACK_HALF, yC, snap);
+    const yRL = getGroundYSafe(x + fx * REAR_AXLE_OFFSET + lx * TRACK_HALF, z + fz * REAR_AXLE_OFFSET + lz * TRACK_HALF, yC, snap);
+    const yRR = getGroundYSafe(x + fx * REAR_AXLE_OFFSET - lx * TRACK_HALF, z + fz * REAR_AXLE_OFFSET - lz * TRACK_HALF, yC, snap);
 
     const yAvg = 0.25 * (yFL + yFR + yRL + yRR);
     const targetY = Math.max(yAvg, yC - 0.03);
@@ -1686,17 +2236,40 @@ export function createDesertGame({
     const yLeft = 0.5 * (yFL + yRL);
     const yRight = 0.5 * (yFR + yRR);
 
-    const targetPitch = clamp(Math.atan2(yFront - yRear, WHEEL_BASE), -0.36, 0.36);
-    const targetRoll = clamp(Math.atan2(yLeft - yRight, TRACK_HALF * 2), -0.28, 0.28);
+    const pitchLimit = inReal3d ? 0.26 : 0.36;
+    const rollLimit = inReal3d ? 0.22 : 0.28;
+    const targetPitch = clamp(Math.atan2(yFront - yRear, WHEEL_BASE), -pitchLimit, pitchLimit);
+    const targetRoll = clamp(Math.atan2(yLeft - yRight, TRACK_HALF * 2), -rollLimit, rollLimit);
+
+    // Trigger tactile suspension curb/ramp thump on sudden vertical elevation steps while driving
+    if (curbThumpCooldown > 0) {
+      curbThumpCooldown = Math.max(0, curbThumpCooldown - dt);
+    }
+    if (!snap && hasGroundSampleY && state.mode !== 'walk' && Math.abs(state.speedMph) > 4.0) {
+      const dyStep = Math.abs(targetY - lastGroundSampleY);
+      const pitchDelta = Math.abs(targetPitch - state.pitchRad);
+      if ((dyStep > 0.14 || pitchDelta > 0.085) && curbThumpCooldown <= 0) {
+        const speedWeight = clamp(Math.abs(state.speedMph) / 38, 0.35, 1.0);
+        const bumpIntensity = clamp((dyStep * 2.4 + pitchDelta * 3.0) * speedWeight, 0.25, 1.0);
+        if (spatialAudio && typeof spatialAudio.playCurbThump === 'function') {
+          spatialAudio.playCurbThump(bumpIntensity);
+        }
+        curbThumpCooldown = 0.32;
+      }
+    }
+    lastGroundSampleY = targetY;
+    hasGroundSampleY = true;
 
     if (snap) {
       state.truckY = targetY;
       state.pitchRad = targetPitch;
       state.rollRad = targetRoll;
     } else {
-      state.truckY = lerp(state.truckY, targetY, dampFactor(24, dt));
-      state.pitchRad = lerp(state.pitchRad, targetPitch, dampFactor(16, dt));
-      state.rollRad = lerp(state.rollRad, targetRoll, dampFactor(16, dt));
+      const yRate = inReal3d ? 14 : 24;
+      const angRate = inReal3d ? 11 : 16;
+      state.truckY = lerp(state.truckY, targetY, dampFactor(yRate, dt));
+      state.pitchRad = lerp(state.pitchRad, targetPitch, dampFactor(angRate, dt));
+      state.rollRad = lerp(state.rollRad, targetRoll, dampFactor(angRate, dt));
     }
 
     state.roadPitch = state.pitchRad;
@@ -1751,7 +2324,7 @@ export function createDesertGame({
 
   // --- Collision Helpers (Vehicle 2-Circle Hull & On-Foot Circle vs AABBs) ---
   function testCircleCollision(cx, cz, radius) {
-    if (colliders.length === 0) return false;
+    if (worldMode === 'real3d' || colliders.length === 0) return false;
     const rSq = radius * radius;
     for (let i = 0; i < colliders.length; i++) {
       const box = colliders[i];
@@ -1765,7 +2338,7 @@ export function createDesertGame({
   }
 
   function testPointHullCollision(x, z, heading, extraMargin = 0) {
-    if (colliders.length === 0) return false;
+    if (worldMode === 'real3d' || colliders.length === 0) return false;
     const fx = Math.sin(heading);
     const fz = Math.cos(heading);
     const r = HULL_RADIUS + extraMargin;
@@ -1780,7 +2353,7 @@ export function createDesertGame({
   }
 
   function resolveBuildingCollisions(dt) {
-    if (colliders.length === 0) return false;
+    if (worldMode === 'real3d' || colliders.length === 0) return false;
 
     const r = HULL_RADIUS;
     const rSq = r * r;
@@ -1875,39 +2448,42 @@ export function createDesertGame({
   function resolveWalkCollisions() {
     const r = WALK_RADIUS;
     const rSq = r * r;
+    const checkBuildings = worldMode !== 'real3d';
 
     for (let iter = 0; iter < 2; iter++) {
-      for (let i = 0; i < colliders.length; i++) {
-        const box = colliders[i];
-        if (
-          state.walkX + r + 0.2 < box.minX ||
-          state.walkX - r - 0.2 > box.maxX ||
-          state.walkZ + r + 0.2 < box.minZ ||
-          state.walkZ - r - 0.2 > box.maxZ
-        ) {
-          continue;
-        }
-        const qx = clamp(state.walkX, box.minX, box.maxX);
-        const qz = clamp(state.walkZ, box.minZ, box.maxZ);
-        const dx = state.walkX - qx;
-        const dz = state.walkZ - qz;
-        const distSq = dx * dx + dz * dz;
-        if (distSq < rSq) {
-          if (distSq > 1e-8) {
-            const dist = Math.sqrt(distSq);
-            const pen = r - dist;
-            state.walkX += (dx / dist) * (pen + 0.002);
-            state.walkZ += (dz / dist) * (pen + 0.002);
-          } else {
-            const dLeft = Math.abs(state.walkX - box.minX);
-            const dRight = Math.abs(box.maxX - state.walkX);
-            const dTop = Math.abs(state.walkZ - box.minZ);
-            const dBottom = Math.abs(box.maxZ - state.walkZ);
-            const minD = Math.min(dLeft, dRight, dTop, dBottom);
-            if (minD === dLeft) state.walkX = box.minX - r - 0.004;
-            else if (minD === dRight) state.walkX = box.maxX + r + 0.004;
-            else if (minD === dTop) state.walkZ = box.minZ - r - 0.004;
-            else state.walkZ = box.maxZ + r + 0.004;
+      if (checkBuildings) {
+        for (let i = 0; i < colliders.length; i++) {
+          const box = colliders[i];
+          if (
+            state.walkX + r + 0.2 < box.minX ||
+            state.walkX - r - 0.2 > box.maxX ||
+            state.walkZ + r + 0.2 < box.minZ ||
+            state.walkZ - r - 0.2 > box.maxZ
+          ) {
+            continue;
+          }
+          const qx = clamp(state.walkX, box.minX, box.maxX);
+          const qz = clamp(state.walkZ, box.minZ, box.maxZ);
+          const dx = state.walkX - qx;
+          const dz = state.walkZ - qz;
+          const distSq = dx * dx + dz * dz;
+          if (distSq < rSq) {
+            if (distSq > 1e-8) {
+              const dist = Math.sqrt(distSq);
+              const pen = r - dist;
+              state.walkX += (dx / dist) * (pen + 0.002);
+              state.walkZ += (dz / dist) * (pen + 0.002);
+            } else {
+              const dLeft = Math.abs(state.walkX - box.minX);
+              const dRight = Math.abs(box.maxX - state.walkX);
+              const dTop = Math.abs(state.walkZ - box.minZ);
+              const dBottom = Math.abs(box.maxZ - state.walkZ);
+              const minD = Math.min(dLeft, dRight, dTop, dBottom);
+              if (minD === dLeft) state.walkX = box.minX - r - 0.004;
+              else if (minD === dRight) state.walkX = box.maxX + r + 0.004;
+              else if (minD === dTop) state.walkZ = box.minZ - r - 0.004;
+              else state.walkZ = box.maxZ + r + 0.004;
+            }
           }
         }
       }
@@ -1934,8 +2510,33 @@ export function createDesertGame({
     }
   }
 
-  // --- Corridor & Phoenix Campus Soft Boundary ---
+  // --- Corridor & Phoenix Campus Soft Boundary (or Radial Neighborhood Boundary in Real Earth 3D) ---
   function enforceWorldSoftBoundary(dt, nearest) {
+    if (worldMode === 'real3d') {
+      const dist = Math.hypot(state.truckX, state.truckZ);
+      if (dist > REAL3D_SOFT_RADIUS) {
+        const inX = -state.truckX / (dist || 1);
+        const inZ = -state.truckZ / (dist || 1);
+        const over = clamp((dist - REAL3D_SOFT_RADIUS) / (REAL3D_HARD_RADIUS - REAL3D_SOFT_RADIUS), 0, 1);
+        const fx = Math.sin(state.truckHeading);
+        const fz = Math.cos(state.truckHeading);
+        const outwardDot = -(fx * inX + fz * inZ);
+        if (outwardDot > 0 && Math.abs(state.speedMph) > 0.5) {
+          state.speedMph *= 1 - over * 0.65 * dt;
+        }
+        if (dist > REAL3D_HARD_RADIUS) {
+          const clampDist = dist - REAL3D_HARD_RADIUS;
+          state.truckX += inX * clampDist;
+          state.truckZ += inZ * clampDist;
+          if (outwardDot * Math.sign(state.speedMph) > 0) {
+            state.speedMph *= 0.4;
+          }
+        }
+        state.speedMps = state.speedMph * MPH_TO_MPS;
+      }
+      return;
+    }
+
     const dxHub = state.truckX - hubOrigin.x;
     const dzHub = state.truckZ - hubOrigin.z;
     const inHubZone =
@@ -2111,6 +2712,17 @@ export function createDesertGame({
   }
 
   function evaluatePitStop(forceEmit = false) {
+    if (worldMode === 'real3d') {
+      state.activeStop = null;
+      if (forceEmit || lastReportedStopKey !== null) {
+        lastReportedStopKey = null;
+        if (typeof onPitStop === 'function') {
+          onPitStop(null);
+        }
+      }
+      return;
+    }
+
     let candidate = null;
     const checkX = state.mode === 'walk' ? state.walkX : state.truckX;
     const checkZ = state.mode === 'walk' ? state.walkZ : state.truckZ;
@@ -2269,6 +2881,8 @@ export function createDesertGame({
   }
 
   function syncPbrEnvironmentForNight(isNight) {
+    // When AAA Pipeline + Physical Atmosphere own live PMREM/SH IBL, don't clobber scene.environment
+    if (aaaPipeline && !aaaPipelineFailed && atmosphere) return;
     if (!pbrEnvs) return;
     const nextTex = isNight ? pbrEnvs.twilightTexture : pbrEnvs.dayTexture;
     if (scene.environment !== nextTex) {
@@ -2599,8 +3213,12 @@ export function createDesertGame({
 
   function toggleWalkMode(forceWalk) {
     const wantWalk = typeof forceWalk === 'boolean' ? forceWalk : state.mode !== 'walk';
+    const wasWalking = state.mode === 'walk';
 
     if (wantWalk) {
+      if (!wasWalking && spatialAudio && typeof spatialAudio.playDoorThunk === 'function') {
+        spatialAudio.playDoorThunk(true);
+      }
       if (state.mode !== 'walk') {
         if (
           state.cameraView === 'cab' ||
@@ -2651,6 +3269,9 @@ export function createDesertGame({
       return true;
     }
 
+    if (wasWalking && spatialAudio && typeof spatialAudio.playDoorThunk === 'function') {
+      spatialAudio.playDoorThunk(false);
+    }
     if (state.hoodOpen) {
       setHoodOpenInternal(false);
     }
@@ -2794,8 +3415,10 @@ export function createDesertGame({
       }
     };
 
-    for (let i = 0; i < worldInteractables.length; i++) {
-      consider(worldInteractables[i]);
+    if (worldMode !== 'real3d') {
+      for (let i = 0; i < worldInteractables.length; i++) {
+        consider(worldInteractables[i]);
+      }
     }
 
     // Your 2009 F-150 Doors ("Enter F-150")
@@ -3076,32 +3699,37 @@ export function createDesertGame({
     const px = isWalking ? state.walkX : state.truckX;
     const pz = isWalking ? state.walkZ : state.truckZ;
     const pHeading = isWalking ? state.walkYaw : state.truckHeading;
+    const inReal3d = worldMode === 'real3d';
 
-    // Sample nearby highway spine polyline (window around nearest LUT index)
-    const centerIdx = clamp(lastNearestLutIdx, 0, SPLINE_LUT_STEPS);
-    const lo = Math.max(0, centerIdx - 28);
-    const hi = Math.min(SPLINE_LUT_STEPS, centerIdx + 28);
+    // Sample nearby highway spine polyline (custom world only)
     const roadPoints = [];
-    for (let i = lo; i <= hi; i += 2) {
-      const pt = splineLUT[i];
-      roadPoints.push({ x: round1(pt.x), z: round1(pt.z) });
+    if (!inReal3d) {
+      const centerIdx = clamp(lastNearestLutIdx, 0, SPLINE_LUT_STEPS);
+      const lo = Math.max(0, centerIdx - 28);
+      const hi = Math.min(SPLINE_LUT_STEPS, centerIdx + 28);
+      for (let i = lo; i <= hi; i += 2) {
+        const pt = splineLUT[i];
+        roadPoints.push({ x: round1(pt.x), z: round1(pt.z) });
+      }
     }
 
-    // Collect nearby blips/landmarks within 260m (plus parked F-150 blip when walking on foot!)
+    // Collect nearby blips/landmarks within 260m (custom world only; parked F-150 blip always shown when walking!)
     const landmarks = [];
-    for (let i = 0; i < staticRadarBlips.length; i++) {
-      const b = staticRadarBlips[i];
-      const dist = Math.hypot(b.x - px, b.z - pz);
-      if (dist <= 260) {
-        landmarks.push({
-          id: b.id,
-          label: b.label,
-          fullLabel: b.fullLabel || b.label,
-          kind: b.kind,
-          x: round1(b.x),
-          z: round1(b.z),
-          dist: round1(dist),
-        });
+    if (!inReal3d) {
+      for (let i = 0; i < staticRadarBlips.length; i++) {
+        const b = staticRadarBlips[i];
+        const dist = Math.hypot(b.x - px, b.z - pz);
+        if (dist <= 260) {
+          landmarks.push({
+            id: b.id,
+            label: b.label,
+            fullLabel: b.fullLabel || b.label,
+            kind: b.kind,
+            x: round1(b.x),
+            z: round1(b.z),
+            dist: round1(dist),
+          });
+        }
       }
     }
     const blips = isWalking
@@ -3204,6 +3832,11 @@ export function createDesertGame({
       biomeLabel: getBiomeLabel(state.mile),
       locationTitle: state.locationTitle,
       locationSub: state.locationSub,
+      worldMode,
+      realLocationId,
+      realAttribution: getRealAttribution(),
+      graphicsQuality: graphicsOptions.quality,
+      timeOfDay: graphicsOptions.timeOfDay,
     };
   }
 
@@ -3227,9 +3860,12 @@ export function createDesertGame({
     if (state.hoodOpen) {
       setHoodOpenInternal(false);
     }
-    state.mode = mode;
+    // Real Earth 3D uses free-roam drive/walk/orbit rather than custom highway spline cruise or corridor overview
+    const effectiveMode =
+      worldMode === 'real3d' && (mode === 'cruise' || mode === 'overview') ? 'drive' : mode;
+    state.mode = effectiveMode;
 
-    if (mode === 'cruise' || mode === 'drive') {
+    if (effectiveMode === 'cruise' || effectiveMode === 'drive') {
       const wasInspectingVenue = state.activeVenueId && state.activeVenueId !== 'truck';
       if (wasInspectingVenue) {
         state.activeVenueId = null;
@@ -3256,28 +3892,29 @@ export function createDesertGame({
       syncViewVisualState();
 
       if (
-        mode === 'cruise' &&
+        effectiveMode === 'cruise' &&
+        worldMode !== 'real3d' &&
         state.mile >= totalMiles - 1.5 &&
         isInsidePhoenixCampus(state.truckX, state.truckZ, 20)
       ) {
         jumpToMile(0);
         return;
       }
-      if (mode === 'cruise' && state.speedMph < 18) {
+      if (effectiveMode === 'cruise' && state.speedMph < 18) {
         state.speedMph = Math.max(state.speedMph, 22);
         state.speedMps = state.speedMph * MPH_TO_MPS;
       }
       if (prevMode === 'walk') {
         snapDrivingCameraToTruck();
       }
-    } else if (mode === 'orbit') {
+    } else if (effectiveMode === 'orbit') {
       state.cameraView = 'orbit';
       syncViewVisualState();
       if (!state.activeVenueId) {
         focusVenue('truck');
         return;
       }
-    } else if (mode === 'overview') {
+    } else if (effectiveMode === 'overview') {
       state.cameraView = 'bird';
       syncViewVisualState();
       if (state.activeVenueId) {
@@ -3317,6 +3954,9 @@ export function createDesertGame({
     }
 
     const prevView = state.cameraView;
+    if (view !== prevView && spatialAudio && typeof spatialAudio.playCameraClick === 'function') {
+      spatialAudio.playCameraClick();
+    }
     if (state.hoodOpen) {
       setHoodOpenInternal(false);
     }
@@ -3357,7 +3997,7 @@ export function createDesertGame({
         if (typeof onVenueFocus === 'function') onVenueFocus(null);
       }
       if (state.mode === 'orbit' || state.mode === 'overview') {
-        state.mode = view === 'cab' ? 'drive' : 'cruise';
+        state.mode = worldMode === 'real3d' || view === 'cab' ? 'drive' : 'cruise';
       }
       camTransition.active = false;
       if (controls) {
@@ -3409,6 +4049,9 @@ export function createDesertGame({
   }
 
   function jumpToMile(mile) {
+    if (worldMode === 'real3d') {
+      setWorldMode('custom', null, { skipRestorePose: true });
+    }
     const targetMile = clamp(Number(mile) || 0, 0, totalMiles);
     state.mile = targetMile;
     state.arrivedAtPhoenix = targetMile >= totalMiles - 0.25;
@@ -3472,6 +4115,9 @@ export function createDesertGame({
    * Park F-150 cleanly at any gas station pad, then either step out on foot (`enterWalk=true`) or stay in free-roam drive.
    */
   function moveToStation(stationId, enterWalk = true) {
+    if (worldMode === 'real3d') {
+      setWorldMode('custom', null, { skipRestorePose: true });
+    }
     const pad = stationPads.find((p) => p && p.id === stationId) || null;
     const zone = pitStopZones.find((z) => z && z.id === stationId) || null;
     const gasRec = gasStops.find((g) => g && g.id === stationId) || null;
@@ -3785,6 +4431,10 @@ export function createDesertGame({
       return;
     }
 
+    if (worldMode === 'real3d') {
+      setWorldMode('custom', null, { skipRestorePose: true });
+    }
+
     const found = venueList.find((v) => v && v.id === venueId) || null;
     const spawn = resolveVenueDriveSpawn(found || { id: venueId, target: hubOrigin });
 
@@ -3938,6 +4588,10 @@ export function createDesertGame({
     }
 
     if (!found) return;
+
+    if (worldMode === 'real3d') {
+      setWorldMode('custom', null, { skipRestorePose: true });
+    }
 
     state.activeVenueId = found.id;
     state.mode = 'orbit';
@@ -4095,17 +4749,26 @@ export function createDesertGame({
     }
   }
 
-  function toggleAudio() {
-    const nowOn = audio.toggle();
-    emitHudUpdate();
-    return nowOn;
+  // --- Real Earth 3D Mode (Lazy Google Photorealistic 3D Tiles) & AAA Graphics Controls ---
+  function syncWorldModeVisibility() {
+    const inReal3d = worldMode === 'real3d';
+    const showLiving = Boolean(graphicsOptions.living) && !inReal3d;
+
+    if (world?.group) world.group.visible = !inReal3d;
+    if (venues?.group) venues.group.visible = !inReal3d;
+    if (stations?.group) stations.group.visible = !inReal3d;
+    if (venueInteriors?.group) venueInteriors.group.visible = !inReal3d;
+    if (pedestrians?.group) pedestrians.group.visible = showLiving;
+    if (aiTraffic?.group) aiTraffic.group.visible = showLiving;
+    if (google3d?.group) google3d.group.visible = inReal3d;
+
+    const csmActive = Boolean(aaaPipeline && !aaaPipelineFailed && graphicsOptions.csm && aaaPipeline.getCSM?.());
+    real3dHemiLight.visible = inReal3d;
+    real3dAmbientLight.visible = inReal3d;
+    real3dSunLight.visible = inReal3d && !csmActive;
   }
 
-  function getState() {
-    return buildStateSnapshot();
-  }
-
-  function resize() {
+  function getViewportSize() {
     const parent = canvas.parentElement;
     const width = Math.max(
       1,
@@ -4123,13 +4786,526 @@ export function createDesertGame({
           (typeof window !== 'undefined' ? window.innerHeight : 720)
       )
     );
-    renderer.setPixelRatio(Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2));
-    renderer.setSize(width, height, false);
+    return { width, height };
+  }
+
+  function placeAtRealLocationPose(loc) {
+    const headingRad = compassDegToHeadingRad(loc?.heading ?? 90);
+    const wasWalking = state.mode === 'walk';
+
+    state.truckX = 0;
+    state.truckZ = 0;
+    state.truckY = getGroundYSafe(0, 0, 0, true);
+    state.truckHeading = headingRad;
+    state.speedMph = 0;
+    state.speedMps = 0;
+    state.steerAngle = 0;
+    state.reversing = false;
+    state.braking = false;
+    state.throttle = 0;
+    state.offroadDust = 0;
+    state.surfaceType = 'asphalt';
+    state.mile = Number.isFinite(loc?.mile) ? clamp(loc.mile, 0, totalMiles) : 0;
+
+    // Daytime-friendly sky in Real Earth 3D unless user selected a specific timeOfDay preset
+    const routeProgress = clamp(state.mile / Math.max(1, totalMiles), 0, 1);
+    state.effectiveSkyT = routeProgress >= 0.92 ? 0.68 : clamp(routeProgress * 0.72, 0.08, 0.68);
+    forceIblRefresh = true;
+    hasGroundSampleY = false;
+    real3dCalibratedSettled = false;
+
+    updateTruckGroundingAndTransform(0.016, true);
+    tmpPrevTruckPos.copy(tmpTruckPos);
+
+    if (wasWalking) {
+      const stepOut = findCleanWalkStepOutPose();
+      state.walkX = stepOut.x;
+      state.walkZ = stepOut.z;
+      state.walkY = getGroundYSafe(stepOut.x, stepOut.z, state.truckY, true);
+      state.walkYaw = headingRad;
+      state.walkPitch = -0.04;
+      state.walkVelX = 0;
+      state.walkVelZ = 0;
+      state.walkBobY = 0;
+      updateWalkCameraImmediate();
+      evaluateWalkInteractables(true);
+    } else {
+      if (state.mode === 'cruise' || state.mode === 'overview') {
+        state.mode = 'drive';
+        if (state.cameraView === 'orbit' || state.cameraView === 'bird') {
+          state.cameraView = 'chase';
+        }
+      }
+      camTransition.active = false;
+      if (controls) {
+        controls.enabled = false;
+        controls.autoRotate = false;
+      }
+      syncViewVisualState();
+      snapDrivingCameraToTruck();
+    }
+  }
+
+  function applyGoogle3DActivation(locId) {
+    if (!google3d || disposed || worldMode !== 'real3d') return;
+    try {
+      if (google3d.group && google3d.group.parent !== scene) {
+        scene.add(google3d.group);
+      }
+      if (typeof google3d.setQuality === 'function') {
+        google3d.setQuality(graphicsOptions.quality);
+      }
+      const { width, height } = getViewportSize();
+      if (typeof google3d.resize === 'function') {
+        google3d.resize(width, height);
+      }
+      if (google3d.isActive?.()) {
+        if (typeof google3d.jumpToLocation === 'function') {
+          google3d.jumpToLocation(locId);
+        } else if (typeof google3d.activate === 'function') {
+          google3d.activate(locId);
+        }
+      } else if (typeof google3d.activate === 'function') {
+        google3d.activate(locId);
+      }
+      if (google3d.locations && typeof google3d.locations === 'object') {
+        const vals = Object.values(google3d.locations);
+        if (vals.length > 0) {
+          realLocationsList = vals.map((l) => ({ ...l }));
+        }
+      }
+      const cur = typeof google3d.getCurrentLocation === 'function' ? google3d.getCurrentLocation() : null;
+      if (cur && cur.id) {
+        realLocationId = cur.id;
+      }
+      if (google3d.group) {
+        google3d.group.visible = true;
+      }
+      if (aaaPipeline && !aaaPipelineFailed && typeof aaaPipeline.syncMaterials === 'function' && google3d.group) {
+        aaaPipeline.syncMaterials(google3d.group);
+      }
+      syncWorldModeVisibility();
+    } catch (err) {
+      console.warn('[game-engine] Real Earth 3D activation failed, returning to custom world:', err?.message || err);
+      setWorldMode('custom');
+    }
+  }
+
+  function ensureGoogle3DReady(locId, reqSeq) {
+    if (google3d) {
+      applyGoogle3DActivation(locId);
+      return;
+    }
+    if (google3dModuleFailed) {
+      setWorldMode('custom');
+      return;
+    }
+    if (!google3dLoadPromise) {
+      google3dLoadPromise = import('./google-3d-world.js')
+        .then((mod) => {
+          if (disposed) return null;
+          if (!mod || typeof mod.createGoogle3DWorld !== 'function') {
+            throw new Error('createGoogle3DWorld export missing');
+          }
+          if (mod.REAL_LOCATIONS && typeof mod.REAL_LOCATIONS === 'object') {
+            const vals = Object.values(mod.REAL_LOCATIONS);
+            if (vals.length > 0) {
+              realLocationsList = vals.map((l) => ({ ...l }));
+            }
+          }
+          google3d = mod.createGoogle3DWorld(THREE, renderer, camera, {
+            quality: graphicsOptions.quality,
+            isMobile,
+          });
+          if (google3d?.group && google3d.group.parent !== scene) {
+            google3d.group.visible = false;
+            scene.add(google3d.group);
+          }
+          return google3d;
+        })
+        .catch((err) => {
+          google3dModuleFailed = true;
+          google3dLoadPromise = null;
+          console.warn('[game-engine] Could not load google-3d-world.js:', err?.message || err);
+          if (!disposed && worldMode === 'real3d') {
+            setWorldMode('custom');
+          }
+          return null;
+        });
+    }
+
+    google3dLoadPromise.then((inst) => {
+      if (!inst || disposed || worldMode !== 'real3d') return;
+      // Always activate the latest requested realLocationId (handles rapid location clicks while loading)
+      const targetId = reqSeq === real3dRequestSeq ? locId : realLocationId;
+      applyGoogle3DActivation(targetId);
+      emitHudUpdate();
+    });
+  }
+
+  function setWorldMode(mode, optionalLocationId = null, internalOpts = null) {
+    const nextMode = mode === 'real3d' ? 'real3d' : 'custom';
+
+    if (nextMode === 'real3d') {
+      if (google3dModuleFailed && !google3d) {
+        worldMode = 'custom';
+        syncWorldModeVisibility();
+        emitHudUpdate();
+        return 'custom';
+      }
+
+      const wasCustom = worldMode !== 'real3d';
+      if (wasCustom) {
+        customRestoreState = {
+          truckX: state.truckX,
+          truckY: state.truckY,
+          truckZ: state.truckZ,
+          truckHeading: state.truckHeading,
+          mile: state.mile,
+          mode: state.mode === 'overview' ? 'drive' : state.mode,
+          cameraView: state.cameraView,
+          walkX: state.walkX,
+          walkY: state.walkY,
+          walkZ: state.walkZ,
+          walkYaw: state.walkYaw,
+          walkPitch: state.walkPitch,
+          effectiveSkyT: state.effectiveSkyT,
+        };
+      }
+
+      if (fuelAnim.active) {
+        stopPumping();
+      }
+      if (state.activeVenueId && state.activeVenueId !== 'truck') {
+        state.activeVenueId = null;
+        if (typeof onVenueFocus === 'function') onVenueFocus(null);
+      }
+
+      const chosenLoc =
+        optionalLocationId !== null && optionalLocationId !== undefined && optionalLocationId !== ''
+          ? resolveRealLocationRecord(optionalLocationId, realLocationsList, realLocationId)
+          : wasCustom
+            ? findClosestRealLocationForContext(state.mile, state.activeVenueId, realLocationsList)
+            : resolveRealLocationRecord(realLocationId, realLocationsList);
+
+      worldMode = 'real3d';
+      realLocationId = chosenLoc.id;
+      real3dRequestSeq += 1;
+
+      syncWorldModeVisibility();
+      evaluatePitStop(true);
+      placeAtRealLocationPose(chosenLoc);
+      ensureGoogle3DReady(chosenLoc.id, real3dRequestSeq);
+      emitHudUpdate();
+      return 'real3d';
+    }
+
+    // Deactivate Real Earth 3D cleanly and restore custom open world
+    const wasReal3d = worldMode === 'real3d';
+    worldMode = 'custom';
+    if (google3d && typeof google3d.deactivate === 'function') {
+      try {
+        google3d.deactivate();
+      } catch {}
+    }
+
+    syncWorldModeVisibility();
+
+    if (wasReal3d && !internalOpts?.skipRestorePose) {
+      const saved = customRestoreState;
+      customRestoreState = null;
+      if (saved && Number.isFinite(saved.truckX) && Number.isFinite(saved.truckZ)) {
+        state.truckX = saved.truckX;
+        state.truckZ = saved.truckZ;
+        state.truckHeading = saved.truckHeading;
+        state.mile = saved.mile;
+        state.effectiveSkyT = saved.effectiveSkyT;
+        state.speedMph = 0;
+        state.speedMps = 0;
+        state.steerAngle = 0;
+        state.reversing = false;
+        state.braking = false;
+        state.throttle = 0;
+        state.surfaceType = getSurfaceTypeSafe(state.truckX, state.truckZ);
+        findNearestSplineSample(state.truckX, state.truckZ, true);
+        updateTruckGroundingAndTransform(0.016, true);
+        tmpPrevTruckPos.copy(tmpTruckPos);
+        if (state.mode === 'walk') {
+          state.walkX = saved.walkX;
+          state.walkZ = saved.walkZ;
+          state.walkY = getGroundYSafe(saved.walkX, saved.walkZ, state.truckY, true);
+          state.walkYaw = saved.walkYaw;
+          state.walkPitch = saved.walkPitch;
+          updateWalkCameraImmediate();
+          evaluateWalkInteractables(true);
+        } else {
+          snapDrivingCameraToTruck();
+        }
+      } else {
+        jumpToMile(state.mile);
+        return 'custom';
+      }
+      forceIblRefresh = true;
+      evaluatePitStop(true);
+      emitHudUpdate();
+    }
+    return 'custom';
+  }
+
+  function getWorldMode() {
+    return worldMode;
+  }
+
+  function jumpRealLocation(id) {
+    const loc = resolveRealLocationRecord(id, realLocationsList, realLocationId);
+    if (worldMode !== 'real3d') {
+      setWorldMode('real3d', loc.id);
+      return loc;
+    }
+    realLocationId = loc.id;
+    real3dRequestSeq += 1;
+    placeAtRealLocationPose(loc);
+    ensureGoogle3DReady(loc.id, real3dRequestSeq);
+    emitHudUpdate();
+    return loc;
+  }
+
+  function getRealLocations() {
+    if (google3d?.locations && typeof google3d.locations === 'object') {
+      const vals = Object.values(google3d.locations);
+      if (vals.length > 0) {
+        realLocationsList = vals.map((l) => ({ ...l }));
+      }
+    }
+    return realLocationsList.map((loc) => ({
+      id: loc.id,
+      name: loc.name,
+      lat: loc.lat,
+      lon: loc.lon,
+      elev: loc.elev,
+      heading: loc.heading,
+      mile: loc.mile,
+      tag: loc.tag,
+    }));
+  }
+
+  function getRealAttribution() {
+    if (google3d && typeof google3d.getAttribution === 'function') {
+      try {
+        const attr = google3d.getAttribution();
+        if (typeof attr === 'string' && attr.trim().length > 0) {
+          return attr.trim();
+        }
+      } catch {}
+    }
+    return DEFAULT_REAL_ATTRIBUTION;
+  }
+
+  function setGraphicsQuality(preset) {
+    const raw = typeof preset === 'string' ? preset.trim().toLowerCase() : '';
+    const normalized = VALID_QUALITY_PRESETS.has(raw) ? raw : graphicsOptions.quality;
+    graphicsOptions.quality = normalized;
+
+    const defaults = QUALITY_OPTION_DEFAULTS[normalized] || QUALITY_OPTION_DEFAULTS.high;
+    graphicsOptions.gtao = defaults.gtao;
+    graphicsOptions.bloom = defaults.bloom;
+    graphicsOptions.clouds = defaults.clouds;
+    graphicsOptions.dof = defaults.dof;
+    graphicsOptions.csm = defaults.csm;
+    graphicsOptions.grade = defaults.grade;
+
+    if (aaaPipeline && !aaaPipelineFailed && typeof aaaPipeline.setQuality === 'function') {
+      try {
+        aaaPipeline.setQuality(normalized);
+        const liveOpts = typeof aaaPipeline.getOptions === 'function' ? aaaPipeline.getOptions() : null;
+        if (liveOpts && typeof liveOpts === 'object') {
+          graphicsOptions.quality = liveOpts.quality || normalized;
+          graphicsOptions.gtao = Boolean(liveOpts.gtao);
+          graphicsOptions.bloom = Boolean(liveOpts.bloom);
+          graphicsOptions.clouds = Boolean(liveOpts.clouds);
+          graphicsOptions.dof = Boolean(liveOpts.dof);
+          graphicsOptions.csm = Boolean(liveOpts.csm);
+          graphicsOptions.grade = Boolean(liveOpts.grade);
+        }
+      } catch {}
+    }
+
+    if (google3d && typeof google3d.setQuality === 'function') {
+      try {
+        google3d.setQuality(normalized);
+      } catch {}
+    }
+
+    if (atmosphere) {
+      if (typeof atmosphere.setCloudsEnabled === 'function') {
+        atmosphere.setCloudsEnabled(graphicsOptions.clouds);
+      }
+      if (typeof atmosphere.setFlareEnabled === 'function') {
+        atmosphere.setFlareEnabled(graphicsOptions.bloom);
+      }
+    }
+
+    syncWorldModeVisibility();
+    emitHudUpdate();
+    return getGraphicsOptions();
+  }
+
+  function setGraphicsOptions(opts) {
+    if (!opts || typeof opts !== 'object') return getGraphicsOptions();
+
+    if (typeof opts.gtao === 'boolean') graphicsOptions.gtao = opts.gtao;
+    if (typeof opts.bloom === 'boolean') graphicsOptions.bloom = opts.bloom;
+    if (typeof opts.clouds === 'boolean') graphicsOptions.clouds = opts.clouds;
+    if (typeof opts.dof === 'boolean') graphicsOptions.dof = opts.dof;
+    if (typeof opts.living === 'boolean') graphicsOptions.living = opts.living;
+    if (typeof opts.csm === 'boolean') graphicsOptions.csm = opts.csm;
+    if (typeof opts.grade === 'boolean') graphicsOptions.grade = opts.grade;
+
+    if (typeof opts.timeOfDay === 'string') {
+      setTimeOfDay(opts.timeOfDay);
+    }
+
+    if (aaaPipeline && !aaaPipelineFailed && typeof aaaPipeline.setOptions === 'function') {
+      try {
+        aaaPipeline.setOptions({
+          gtao: graphicsOptions.gtao,
+          bloom: graphicsOptions.bloom,
+          clouds: graphicsOptions.clouds,
+          dof: graphicsOptions.dof,
+          csm: graphicsOptions.csm,
+          grade: graphicsOptions.grade,
+        });
+      } catch {}
+    }
+
+    if (atmosphere) {
+      if (typeof opts.clouds === 'boolean' && typeof atmosphere.setCloudsEnabled === 'function') {
+        atmosphere.setCloudsEnabled(graphicsOptions.clouds);
+      }
+      if (typeof opts.bloom === 'boolean' && typeof atmosphere.setFlareEnabled === 'function') {
+        atmosphere.setFlareEnabled(graphicsOptions.bloom);
+      }
+    }
+
+    syncWorldModeVisibility();
+    emitHudUpdate();
+    return getGraphicsOptions();
+  }
+
+  function getGraphicsOptions() {
+    return {
+      quality: graphicsOptions.quality,
+      gtao: graphicsOptions.gtao,
+      bloom: graphicsOptions.bloom,
+      clouds: graphicsOptions.clouds,
+      dof: graphicsOptions.dof,
+      living: graphicsOptions.living,
+      csm: graphicsOptions.csm,
+      grade: graphicsOptions.grade,
+      timeOfDay: graphicsOptions.timeOfDay,
+    };
+  }
+
+  function setTimeOfDay(tod) {
+    const raw = typeof tod === 'string' ? tod.trim().toLowerCase() : '';
+    if (!VALID_TIME_OF_DAY.has(raw)) return graphicsOptions.timeOfDay;
+    graphicsOptions.timeOfDay = raw;
+    if (atmosphere && typeof atmosphere.setTimeOfDay === 'function') {
+      try {
+        atmosphere.setTimeOfDay(raw);
+      } catch {}
+    }
+    forceIblRefresh = true;
+    emitHudUpdate();
+    return graphicsOptions.timeOfDay;
+  }
+
+  function getRenderStats() {
+    const pipeStats =
+      aaaPipeline && !aaaPipelineFailed && typeof aaaPipeline.getStats === 'function'
+        ? aaaPipeline.getStats()
+        : null;
+    const rRender = renderer?.info?.render;
+    const rMem = renderer?.info?.memory;
+    const showLiving = Boolean(graphicsOptions.living) && worldMode === 'custom';
+
+    renderStatsOut.fps =
+      pipeStats && Number.isFinite(pipeStats.fps) && pipeStats.fps > 0
+        ? Math.round(pipeStats.fps)
+        : Math.round(smoothedFps);
+    renderStatsOut.drawCalls =
+      pipeStats && Number.isFinite(pipeStats.drawCalls)
+        ? pipeStats.drawCalls
+        : Number(rRender?.calls) || 0;
+    renderStatsOut.triangles =
+      pipeStats && Number.isFinite(pipeStats.triangles)
+        ? pipeStats.triangles
+        : Number(rRender?.triangles) || 0;
+    renderStatsOut.geometries =
+      pipeStats && Number.isFinite(pipeStats.geometries)
+        ? pipeStats.geometries
+        : Number(rMem?.geometries) || 0;
+    renderStatsOut.textures =
+      pipeStats && Number.isFinite(pipeStats.textures)
+        ? pipeStats.textures
+        : Number(rMem?.textures) || 0;
+    renderStatsOut.quality = graphicsOptions.quality;
+    renderStatsOut.worldMode = worldMode;
+    renderStatsOut.realLocationId = realLocationId;
+    renderStatsOut.realAttribution = getRealAttribution();
+    renderStatsOut.pedCount = showLiving && pedestrians ? Number(pedestrians.getCount?.()) || 0 : 0;
+    renderStatsOut.trafficCount =
+      showLiving && aiTraffic ? Number(aiTraffic.group?.children?.length) || 0 : 0;
+
+    return { ...renderStatsOut };
+  }
+
+  function toggleAudio() {
+    const nowOn = audio.toggle();
+    if (spatialAudio) {
+      try {
+        if (nowOn && typeof spatialAudio.unlock === 'function') {
+          spatialAudio.unlock();
+          spatialAudioGestureUnlocked = true;
+        }
+        if (typeof spatialAudio.setMuted === 'function') {
+          spatialAudio.setMuted(!nowOn);
+        }
+      } catch {}
+    }
+    emitHudUpdate();
+    return nowOn;
+  }
+
+  function getState() {
+    return buildStateSnapshot();
+  }
+
+  function resize() {
+    const { width, height } = getViewportSize();
     camera.aspect = width / height;
     if (state.cameraView === 'cab') {
       camera.fov = getCabBaseFov();
     }
     camera.updateProjectionMatrix();
+
+    if (aaaPipeline && !aaaPipelineFailed && typeof aaaPipeline.resize === 'function') {
+      try {
+        aaaPipeline.resize(width, height);
+      } catch {
+        renderer.setPixelRatio(Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2));
+        renderer.setSize(width, height, false);
+      }
+    } else {
+      renderer.setPixelRatio(Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2));
+      renderer.setSize(width, height, false);
+    }
+
+    if (google3d && typeof google3d.resize === 'function') {
+      try {
+        google3d.resize(width, height);
+      } catch {}
+    }
   }
 
   // --- 3D Raycasters & Pointer Look Handlers (Cab + Walk + 5.4L V8 Engine Bay) ---
@@ -4203,6 +5379,7 @@ export function createDesertGame({
   }
 
   function handleCanvasPointerDown(e) {
+    unlockSpatialAudioOnGesture();
     if (typeof e.button === 'number' && e.button !== 0) return;
 
     const kind =
@@ -4449,6 +5626,7 @@ export function createDesertGame({
   }
 
   function handleKeyDown(e) {
+    unlockSpatialAudioOnGesture();
     if (isEditableTarget(e.target)) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
@@ -4540,8 +5718,18 @@ export function createDesertGame({
     if (document.hidden) {
       clearInputs();
       audio.setSuspended(true);
+      if (spatialAudio && typeof spatialAudio.setMuted === 'function') {
+        try {
+          spatialAudio.setMuted(true);
+        } catch {}
+      }
     } else {
       audio.setSuspended(false);
+      if (spatialAudio && typeof spatialAudio.setMuted === 'function') {
+        try {
+          spatialAudio.setMuted(!audio.isEnabled());
+        } catch {}
+      }
     }
   }
 
@@ -4644,7 +5832,7 @@ export function createDesertGame({
     resolveWalkCollisions();
 
     const targetWalkY = getGroundYSafe(state.walkX, state.walkZ, state.walkY);
-    state.walkY = lerp(state.walkY, targetWalkY, dampFactor(22, dt));
+    state.walkY = lerp(state.walkY, targetWalkY, dampFactor(worldMode === 'real3d' ? 14 : 22, dt));
     state.surfaceType = getSurfaceTypeSafe(state.walkX, state.walkZ);
 
     const horizSpeed = Math.hypot(state.walkVelX, state.walkVelZ);
@@ -4654,26 +5842,48 @@ export function createDesertGame({
         Math.sin(state.walkBobPhase) * 0.042 * clamp(horizSpeed / WALK_SPEED_MPS, 0, 1.2);
       state.walkBobY = lerp(state.walkBobY, bobTarget, dampFactor(14, dt));
 
-      // Subtle rhythmic footstep audio synced to stride troughs
+      // Surface-aware rhythmic footstep audio synced to stride troughs (HRTF spatial reverb + legacy fallback)
       const stepCycle = Math.floor(state.walkBobPhase / Math.PI);
       if (stepCycle !== lastWalkStepCycle) {
         lastWalkStepCycle = stepCycle;
-        audio.playFootstep(state.surfaceType);
+        const zone = detectInteriorZone(state.walkX, state.walkZ);
+        const footSurface =
+          zone.reverbZone === 'cstore'
+            ? 'tile'
+            : zone.reverbZone === 'garage'
+              ? 'concrete'
+              : zone.reverbZone === 'lounge'
+                ? 'wood'
+                : state.surfaceType;
+        if (spatialAudio && typeof spatialAudio.playFootstep === 'function' && audio.isEnabled()) {
+          spatialAudio.playFootstep(footSurface);
+        } else {
+          audio.playFootstep(state.surfaceType);
+        }
       }
     } else {
       state.walkBobY = lerp(state.walkBobY, 0, dampFactor(10, dt));
     }
 
-    const near = findNearestSplineSample(state.walkX, state.walkZ);
-    state.mile = clamp(near.mile, 0, totalMiles);
+    if (worldMode === 'real3d') {
+      const rDist = Math.hypot(state.walkX, state.walkZ);
+      if (rDist > REAL3D_HARD_RADIUS) {
+        const s = REAL3D_HARD_RADIUS / rDist;
+        state.walkX *= s;
+        state.walkZ *= s;
+      }
+    } else {
+      const near = findNearestSplineSample(state.walkX, state.walkZ);
+      state.mile = clamp(near.mile, 0, totalMiles);
 
-    if (!isInsidePhoenixCampus(state.walkX, state.walkZ, 8) && near.distToRoad > CORRIDOR_HARD_LIMIT) {
-      const toX = near.x - state.walkX;
-      const toZ = near.z - state.walkZ;
-      const dist = Math.hypot(toX, toZ) || 1;
-      const pull = dist - CORRIDOR_HARD_LIMIT;
-      state.walkX += (toX / dist) * pull;
-      state.walkZ += (toZ / dist) * pull;
+      if (!isInsidePhoenixCampus(state.walkX, state.walkZ, 8) && near.distToRoad > CORRIDOR_HARD_LIMIT) {
+        const toX = near.x - state.walkX;
+        const toZ = near.z - state.walkZ;
+        const dist = Math.hypot(toX, toZ) || 1;
+        const pull = dist - CORRIDOR_HARD_LIMIT;
+        state.walkX += (toX / dist) * pull;
+        state.walkZ += (toZ / dist) * pull;
+      }
     }
 
     evaluateWalkInteractables(false);
@@ -4719,16 +5929,17 @@ export function createDesertGame({
 
     const prevX = state.truckX;
     const prevZ = state.truckZ;
-    const nearest = findNearestSplineSample(state.truckX, state.truckZ);
+    const inReal3d = worldMode === 'real3d';
+    const nearest = inReal3d ? nearestResult : findNearestSplineSample(state.truckX, state.truckZ);
     const surface = getSurfaceTypeSafe(state.truckX, state.truckZ);
     state.surfaceType = surface;
-    const isOffPavement = surface === 'dirt' || surface === 'sand';
+    const isOffPavement = !inReal3d && (surface === 'dirt' || surface === 'sand');
 
     const absMph = Math.abs(state.speedMph);
     const speedNorm = clamp(absMph / MAX_SPEED_MPH, 0, 1);
     const maxSteerRad = lerp(0.50, 0.13, Math.pow(speedNorm, 0.72));
 
-    if (state.mode === 'cruise') {
+    if (state.mode === 'cruise' && !inReal3d) {
       state.reversing = false;
       let targetSpeed = CRUISE_TARGET_MPH;
 
@@ -4894,23 +6105,25 @@ export function createDesertGame({
 
       resolveBuildingCollisions(dt);
 
-      const postNear = findNearestSplineSample(state.truckX, state.truckZ);
+      const postNear = inReal3d ? nearestResult : findNearestSplineSample(state.truckX, state.truckZ);
       enforceWorldSoftBoundary(dt, postNear);
     }
 
-    const updatedNear = findNearestSplineSample(state.truckX, state.truckZ);
-    state.mile = clamp(updatedNear.mile, 0, totalMiles);
+    if (!inReal3d) {
+      const updatedNear = findNearestSplineSample(state.truckX, state.truckZ);
+      state.mile = clamp(updatedNear.mile, 0, totalMiles);
 
-    const stepUnits = Math.hypot(state.truckX - prevX, state.truckZ - prevZ);
-    const milesTraveled = stepUnits / unitsPerMile;
-    if (milesTraveled > 0 && !fuelAnim.active) {
-      state.fuelGal = Math.max(LOW_FUEL_GUARD_GAL, state.fuelGal - milesTraveled / state.mpg);
+      const stepUnits = Math.hypot(state.truckX - prevX, state.truckZ - prevZ);
+      const milesTraveled = stepUnits / unitsPerMile;
+      if (milesTraveled > 0 && !fuelAnim.active) {
+        state.fuelGal = Math.max(LOW_FUEL_GUARD_GAL, state.fuelGal - milesTraveled / state.mpg);
 
-      if (state.mode === 'cruise' && state.fuelGal <= LOW_FUEL_GUARD_GAL + 0.02) {
-        if (state.activeStop) {
-          refuelNow();
-        } else {
-          state.fuelGal = Math.min(state.tankCap, state.fuelGal + 10.0);
+        if (state.mode === 'cruise' && state.fuelGal <= LOW_FUEL_GUARD_GAL + 0.02) {
+          if (state.activeStop) {
+            refuelNow();
+          } else {
+            state.fuelGal = Math.min(state.tankCap, state.fuelGal + 10.0);
+          }
         }
       }
     }
@@ -4996,8 +6209,41 @@ export function createDesertGame({
 
     const absMph = Math.abs(state.speedMph);
     const speedRatio = clamp(absMph / MAX_SPEED_MPH, 0, 1);
-    const rumble =
-      state.offroadDust > 0.02 ? Math.sin(timeSec * 48) * 0.055 * state.offroadDust : 0;
+    const speedFovRatio = clamp(absMph / 75.0, 0, 1);
+
+    // Longitudinal acceleration spring lag for tactile chase-cam weight
+    const accelMphPerSec = (state.speedMph - prevSpeedMphForFeel) / Math.max(dt, 0.005);
+    prevSpeedMphForFeel = state.speedMph;
+    const springTargetLag =
+      absMph > 1.2
+        ? clamp(accelMphPerSec * 0.032 + (state.braking ? -0.45 : state.throttle * 0.35), -0.85, 1.15)
+        : 0;
+    const springStiff = 28.0;
+    const springDamp = 10.2;
+    chaseSpringLagVel += ((springTargetLag - chaseSpringLag) * springStiff - chaseSpringLagVel * springDamp) * dt;
+    chaseSpringLag = clamp(chaseSpringLag + chaseSpringLagVel * dt, -1.0, 1.35);
+
+    // Subtle steering turn look-ahead (smoothly anticipates turns in Chase & Hood views)
+    const targetLookAhead =
+      absMph > 1.5 ? clamp(state.steerAngle * 4.4 * (0.35 + speedFovRatio * 0.65), -2.4, 2.4) : 0;
+    chaseLookAheadLat = lerp(chaseLookAheadLat, targetLookAhead, dampFactor(7.0, dt));
+
+    // Subtle road-surface micro camera shake (smooth asphalt micro-hum vs dirt/sand shoulder; ZERO when parked/cab/engine!)
+    const isOffRoadSurf = state.surfaceType === 'dirt' || state.surfaceType === 'sand';
+    const shakeAmp =
+      absMph > 1.5 && (state.cameraView === 'chase' || state.cameraView === 'hood')
+        ? isOffRoadSurf
+          ? 0.032 * speedFovRatio + 0.044 * state.offroadDust
+          : 0.0085 * speedFovRatio
+        : 0;
+    const rawShakeY =
+      shakeAmp > 0
+        ? (Math.sin(timeSec * 37.0) * 0.6 + Math.sin(timeSec * 61.3) * 0.4) * shakeAmp
+        : 0;
+    const rawShakeX =
+      shakeAmp > 0 ? Math.sin(timeSec * 29.7 + 1.1) * 0.38 * shakeAmp : 0;
+    roadShakeSmoothY = lerp(roadShakeSmoothY, rawShakeY, dampFactor(26, dt));
+    roadShakeSmoothX = lerp(roadShakeSmoothX, rawShakeX, dampFactor(26, dt));
 
     if (state.cameraView === 'cab') {
       const lookRate = cabLook.animating ? 7.5 : 16.0;
@@ -5011,14 +6257,17 @@ export function createDesertGame({
         cabLook.animating = false;
       }
 
+      // Strictly zero micro-shake when stationary or inspecting inside cab
       const targetBounce =
-        (Math.sin(timeSec * 12.5) * 0.004 + Math.sin(timeSec * 21.0) * 0.002) *
-        (speedRatio * 0.7 + state.offroadDust * 1.4);
+        absMph > 1.5
+          ? (Math.sin(timeSec * 12.5) * 0.0035 + Math.sin(timeSec * 21.0) * 0.0018) *
+            (speedFovRatio * 0.65 + state.offroadDust * 1.35)
+          : 0;
       cabLook.headBounceY = lerp(cabLook.headBounceY, targetBounce, dampFactor(14, dt));
 
       updateCabCameraImmediate();
 
-      const targetFov = getCabBaseFov() + speedRatio * 4.0;
+      const targetFov = getCabBaseFov() + speedFovRatio * 4.5;
       if (Math.abs(targetFov - camera.fov) > 0.04) {
         camera.fov = lerp(camera.fov, targetFov, dampFactor(5.5, dt));
         camera.updateProjectionMatrix();
@@ -5032,7 +6281,7 @@ export function createDesertGame({
     const followRate = state.reversing
       ? 2.6
       : absMph > 1.5
-        ? 4.8 + speedRatio * 3.6
+        ? 4.6 + speedRatio * 3.6
         : 2.2;
     chaseHeading = normalizeAngle(chaseHeading + headingErr * dampFactor(followRate, dt));
 
@@ -5043,20 +6292,22 @@ export function createDesertGame({
       tmpDesiredCamPos
         .copy(tmpTruckPos)
         .addScaledVector(tmpTruckForward, 0.45)
-        .addScaledVector(tmpTruckUp, 1.88 + rumble * 0.5);
+        .addScaledVector(tmpTruckUp, 1.88 + roadShakeSmoothY * 0.65)
+        .addScaledVector(tmpTruckRight, roadShakeSmoothX * 0.5);
       tmpDesiredLook
         .copy(tmpTruckPos)
         .addScaledVector(tmpTruckForward, 38)
         .addScaledVector(tmpTruckUp, 1.32)
-        .addScaledVector(tmpTruckLeft, state.steerAngle * 5.2);
+        .addScaledVector(tmpTruckLeft, chaseLookAheadLat * 2.4);
 
       camera.position.copy(tmpDesiredCamPos);
       tmpCurrentLook.copy(tmpDesiredLook);
       camera.lookAt(tmpCurrentLook);
 
-      const targetFov = 60 + speedRatio * 7;
+      // Dynamic speed FOV boost: +0° at 0 mph -> +8° at 75+ mph
+      const targetFov = 60 + speedFovRatio * 8.0;
       if (Math.abs(targetFov - camera.fov) > 0.04) {
-        camera.fov = lerp(camera.fov, targetFov, dampFactor(6, dt));
+        camera.fov = lerp(camera.fov, targetFov, dampFactor(5.8, dt));
         camera.updateProjectionMatrix();
       }
     } else if (state.cameraView === 'bird') {
@@ -5088,13 +6339,14 @@ export function createDesertGame({
         camera.updateProjectionMatrix();
       }
     } else {
-      const backDist = 10.2 + speedRatio * 1.4 + (state.reversing ? 1.2 : 0);
-      const heightOffset = 4.05 + speedRatio * 0.26 + (state.reversing ? 0.6 : 0);
+      // Smooth spring camera lag behind the F-150 + subtle steering turn look-ahead + surface micro-shake
+      const backDist = 10.2 + speedRatio * 1.2 + chaseSpringLag + (state.reversing ? 1.2 : 0);
+      const heightOffset = 4.05 + speedRatio * 0.24 + (state.reversing ? 0.6 : 0);
       tmpDesiredCamPos
         .copy(tmpTruckPos)
         .addScaledVector(tmpChaseFwd, -backDist)
-        .addScaledVector(WORLD_UP, heightOffset + rumble)
-        .addScaledVector(tmpChaseRight, state.steerAngle * 1.9 * speedRatio);
+        .addScaledVector(WORLD_UP, heightOffset + roadShakeSmoothY)
+        .addScaledVector(tmpChaseRight, state.steerAngle * 1.85 * speedRatio + roadShakeSmoothX);
 
       const camGroundY = getGroundYSafe(tmpDesiredCamPos.x, tmpDesiredCamPos.z, tmpTruckPos.y);
       const minCamY = Math.max(tmpTruckPos.y + 1.6, camGroundY + 1.8);
@@ -5103,6 +6355,7 @@ export function createDesertGame({
       tmpDesiredLook
         .copy(tmpTruckPos)
         .addScaledVector(tmpTruckForward, 8.2)
+        .addScaledVector(tmpTruckLeft, chaseLookAheadLat)
         .addScaledVector(WORLD_UP, 1.5);
 
       if (camera.position.distanceTo(tmpDesiredCamPos) > 180) {
@@ -5112,12 +6365,13 @@ export function createDesertGame({
           .addScaledVector(WORLD_UP, 5.5);
         tmpCurrentLook.copy(tmpDesiredLook);
       } else {
-        camera.position.lerp(tmpDesiredCamPos, dampFactor(7.2, dt));
-        tmpCurrentLook.lerp(tmpDesiredLook, dampFactor(11.0, dt));
+        camera.position.lerp(tmpDesiredCamPos, dampFactor(6.8, dt));
+        tmpCurrentLook.lerp(tmpDesiredLook, dampFactor(10.5, dt));
       }
       camera.lookAt(tmpCurrentLook);
 
-      const targetFov = 52 + speedRatio * 10;
+      // Dynamic speed FOV boost: +0° at 0 mph -> +8° at 75+ mph, damped cleanly
+      const targetFov = 52 + speedFovRatio * 8.0;
       if (Math.abs(targetFov - camera.fov) > 0.04) {
         camera.fov = lerp(camera.fov, targetFov, dampFactor(5.5, dt));
         camera.updateProjectionMatrix();
@@ -5137,6 +6391,94 @@ export function createDesertGame({
     fallbackFog.color.copy(tmpSkyFogColor);
   }
 
+  // Zero-GC reusable interior state bag passed to stations & venueInteriors
+  const interiorState = {
+    isNight: false,
+    nightFactor: 0,
+    mode: 'cruise',
+    mile: 0,
+    fuelGal: START_FUEL_GAL,
+    tankCap: 36,
+    lovesAppActive: false,
+    cameraPos: camera.position,
+  };
+
+  function syncAtmosphereAndLighting(dt, isIndoors) {
+    let atmoRes = null;
+    if (atmosphere && typeof atmosphere.update === 'function') {
+      atmoSunState.progress = state.effectiveSkyT;
+      atmoSunState.skyT = state.effectiveSkyT;
+      atmoSunState.mile = state.mile;
+      atmoSunState.isIndoors = isIndoors;
+      atmoSunState.cameraPos = camera.position;
+      try {
+        atmoRes = atmosphere.update(dt, atmoSunState, camera, graphicsOptions.timeOfDay);
+      } catch {
+        atmoRes = null;
+      }
+    }
+
+    if (atmoRes) {
+      if (aaaPipeline && !aaaPipelineFailed) {
+        try {
+          if (typeof aaaPipeline.updateSun === 'function') {
+            aaaPipeline.updateSun(atmoRes.sunDir, atmoRes.sunColor, atmoRes.sunIntensity);
+          }
+          if (iblRefreshCooldown > 0) {
+            iblRefreshCooldown = Math.max(0, iblRefreshCooldown - dt);
+          }
+          if ((atmoRes.iblDirty || forceIblRefresh) && iblRefreshCooldown <= 0 && typeof aaaPipeline.updateIBL === 'function') {
+            const skyScene = typeof atmosphere.getSkyScene === 'function' ? atmosphere.getSkyScene() : null;
+            if (skyScene) {
+              aaaPipeline.updateIBL(skyScene);
+              forceIblRefresh = false;
+              iblRefreshCooldown = 0.45;
+            }
+          }
+        } catch {}
+      }
+
+      // Sync ambient fill & fallback directional lights with physical Kelvin sun/sky
+      const nf = clamp(Number(atmoRes.nightFactor) || 0, 0, 1);
+      if (worldMode === 'real3d') {
+        if (atmoRes.skyColor) real3dHemiLight.color.copy(atmoRes.skyColor);
+        if (atmoRes.ambientColor) real3dHemiLight.groundColor.copy(atmoRes.ambientColor);
+        real3dHemiLight.intensity = lerp(1.05, 0.58, nf);
+        real3dAmbientLight.intensity = lerp(0.24, 0.32, nf);
+        if (real3dSunLight.visible && atmoRes.sunDir) {
+          real3dSunLight.color.copy(atmoRes.sunColor);
+          real3dSunLight.intensity = atmoRes.sunIntensity;
+          real3dSunLight.target.position.copy(tmpPlayerWorldPos);
+          real3dSunLight.position
+            .copy(tmpPlayerWorldPos)
+            .addScaledVector(atmoRes.sunDir, 180);
+          real3dSunLight.target.updateMatrixWorld();
+        }
+      } else {
+        if (world?.hemiLight) {
+          if (atmoRes.skyColor) world.hemiLight.color.copy(atmoRes.skyColor);
+          if (atmoRes.ambientColor) world.hemiLight.groundColor.copy(atmoRes.ambientColor);
+          world.hemiLight.intensity = lerp(1.08, 0.62, nf);
+        }
+        const csmActive = Boolean(aaaPipeline && !aaaPipelineFailed && graphicsOptions.csm && aaaPipeline.getCSM?.());
+        if (!csmActive && world?.sunLight && world.sunLight.visible && atmoRes.sunDir) {
+          world.sunLight.color.copy(atmoRes.sunColor);
+          world.sunLight.intensity = atmoRes.sunIntensity;
+          world.sunLight.target.position.copy(tmpPlayerWorldPos);
+          world.sunLight.position
+            .copy(tmpPlayerWorldPos)
+            .addScaledVector(atmoRes.sunDir, 165);
+          world.sunLight.target.updateMatrixWorld();
+        }
+        if (world?.foliage && typeof world.foliage.setSunDirection === 'function' && atmoRes.sunDir) {
+          world.foliage.setSunDirection(atmoRes.sunDir);
+        }
+      }
+    }
+
+    return atmoRes;
+  }
+
   // --- Initial Placement (Clean Frame 1!) ---
   resize();
   {
@@ -5150,10 +6492,17 @@ export function createDesertGame({
     findNearestSplineSample(state.truckX, state.truckZ, true);
     updateTruckGroundingAndTransform(0.016, true);
     tmpPrevTruckPos.copy(tmpTruckPos);
+    tmpPlayerWorldPos.copy(tmpTruckPos);
     snapDrivingCameraToTruck();
 
     if (typeof world?.update === 'function') {
       world.update(0.016, initSample.t, camera.position);
+    }
+    syncAtmosphereAndLighting(0.016, false);
+    if (aaaPipeline && !aaaPipelineFailed && typeof aaaPipeline.syncMaterials === 'function') {
+      try {
+        aaaPipeline.syncMaterials(scene);
+      } catch {}
     }
     evaluatePitStop(true);
     emitHudUpdate();
@@ -5173,43 +6522,92 @@ export function createDesertGame({
     lastFrameMs = nowMs;
     const dt = clamp(Number.isFinite(rawDt) ? rawDt : 0.016, 0.001, 0.05);
     elapsedTimeSec += dt;
+    smoothedFps = lerp(smoothedFps, clamp(1 / Math.max(dt, 0.001), 1, 144), 0.12);
 
     tmpPrevTruckPos.copy(tmpTruckPos);
+    const inReal3d = worldMode === 'real3d';
 
     // 1. Step fuel/pump animation & driving / on-foot walk physics
     stepFuelAnimation(dt);
     stepDrivingPhysics(dt);
 
-    // 2. Ground F-150 cleanly at all 4 wheels via world.getGroundY(x, z) & update transform
-    updateTruckGroundingAndTransform(dt, false);
+    // 2. Ground F-150 cleanly at all 4 wheels via world.getGroundY or Google 3D Tiles raycast
+    if (inReal3d && !real3dCalibratedSettled && google3d && typeof google3d.getStats === 'function') {
+      const gStats = google3d.getStats();
+      if (gStats && gStats.groundCalibrated) {
+        real3dCalibratedSettled = true;
+        updateTruckGroundingAndTransform(dt, true);
+        if (state.mode === 'walk') {
+          state.walkY = getGroundYSafe(state.walkX, state.walkZ, state.truckY, true);
+        }
+      } else {
+        updateTruckGroundingAndTransform(dt, false);
+      }
+    } else {
+      updateTruckGroundingAndTransform(dt, false);
+    }
 
-    // 3. Smoothly shift sky time-of-day (automatically twilight at Phoenix campus / venues!)
-    const inspectingPhoenixVenue = Boolean(state.activeVenueId && state.activeVenueId !== 'truck');
-    const activeX = state.mode === 'walk' ? state.walkX : state.truckX;
-    const activeZ = state.mode === 'walk' ? state.walkZ : state.truckZ;
-    const inPhoenixCampus = isInsidePhoenixCampus(activeX, activeZ, 12);
+    if (state.mode === 'walk') {
+      tmpPlayerWorldPos.set(state.walkX, state.walkY, state.walkZ);
+    } else {
+      tmpPlayerWorldPos.set(state.truckX, state.truckY, state.truckZ);
+    }
+
+    // 3. Smoothly shift sky time-of-day (automatically twilight at Phoenix campus / venues in custom mode)
+    const inspectingPhoenixVenue = !inReal3d && Boolean(state.activeVenueId && state.activeVenueId !== 'truck');
+    const activeX = tmpPlayerWorldPos.x;
+    const activeZ = tmpPlayerWorldPos.z;
+    const inPhoenixCampus = !inReal3d && isInsidePhoenixCampus(activeX, activeZ, 12);
     const routeT =
       typeof world?.getTFromMile === 'function'
         ? clamp(world.getTFromMile(state.mile), 0, 1)
         : clamp(state.mile / totalMiles, 0, 1);
-    const targetSkyT = inspectingPhoenixVenue ? 0.96 : inPhoenixCampus ? Math.max(routeT, 0.92) : routeT;
+    const targetSkyT = inReal3d
+      ? state.effectiveSkyT
+      : inspectingPhoenixVenue
+        ? 0.96
+        : inPhoenixCampus
+          ? Math.max(routeT, 0.92)
+          : routeT;
     state.effectiveSkyT = lerp(state.effectiveSkyT, targetSkyT, dampFactor(3.2, dt));
 
-    // 4. Update Camera Director FIRST so world SkyDome & shadow frustum track exact live cameraPos
+    // 4. Update Camera Director FIRST so Sky, CSM shadow frustum & 3D Tiles track exact live camera
     if ((state.cameraView === 'cab' || state.cameraView === 'engine') && truck?.group) {
       truck.group.updateMatrixWorld(true);
     }
     stepCamera(dt, elapsedTimeSec);
 
-    // 5. Update World, PBR Sky Environment, Headlights, Truck, Cab, Engine Bay, Stations, Venue Interiors & Venues
-    if (typeof world?.update === 'function') {
-      world.update(dt, state.effectiveSkyT, camera.position);
-    }
-    updateFallbackFog(state.effectiveSkyT);
+    // 5. Stream Live Google Earth 3D Tiles when in 'real3d' mode, or update Custom World when in 'custom' mode
+    const interiorZone = detectInteriorZone(activeX, activeZ);
 
+    if (inReal3d) {
+      if (google3d && typeof google3d.update === 'function') {
+        try {
+          google3d.update(dt, camera);
+        } catch {}
+      }
+    } else {
+      if (typeof world?.update === 'function') {
+        world.update(dt, state.effectiveSkyT, camera.position);
+      }
+    }
+
+    // Physical Sky, Volumetric Clouds, God Rays, Lens Flare, Stars, Fog, CSM Sun & SH LightProbe IBL
+    const atmoRes = syncAtmosphereAndLighting(dt, interiorZone.isIndoors);
+    if (!atmosphere) {
+      updateFallbackFog(state.effectiveSkyT);
+    }
+
+    const liveNightFactor = atmoRes && Number.isFinite(atmoRes.nightFactor)
+      ? clamp(atmoRes.nightFactor, 0, 1)
+      : state.effectiveSkyT > 0.84
+        ? 1
+        : 0;
     const worldNight =
       typeof world?.isNight === 'boolean' ? world.isNight : state.effectiveSkyT > 0.84;
-    const nextNight = inspectingPhoenixVenue || worldNight || state.effectiveSkyT > 0.84;
+    const nextNight = atmoRes
+      ? liveNightFactor > 0.55
+      : inspectingPhoenixVenue || worldNight || state.effectiveSkyT > 0.84;
     if (nextNight !== state.isNight) {
       state.isNight = nextNight;
       syncPbrEnvironmentForNight(state.isNight);
@@ -5218,6 +6616,7 @@ export function createDesertGame({
       }
     }
 
+    // 6. Update F-150 Truck, Cab Cockpit & 5.4L V8 Engine Bay (100% active in BOTH Custom & Real Earth 3D!)
     if (typeof truck?.update === 'function') {
       truck.update(dt, {
         speedMph: state.speedMph,
@@ -5273,33 +6672,73 @@ export function createDesertGame({
       });
     }
 
-    if (state.mode === 'walk') {
-      tmpPlayerWorldPos.set(state.walkX, state.walkY, state.walkZ);
-    } else {
-      tmpPlayerWorldPos.set(state.truckX, state.truckY, state.truckZ);
+    // 7. Update Custom Walk-In Stations, Phoenix Venue Interiors, Venues GLSL Water & Living World Crowds/Traffic
+    let passingCar = null;
+    if (!inReal3d) {
+      interiorState.isNight = state.isNight;
+      interiorState.nightFactor = liveNightFactor;
+      interiorState.mode = state.mode;
+      interiorState.mile = state.mile;
+      interiorState.fuelGal = state.fuelGal;
+      interiorState.tankCap = state.tankCap;
+      interiorState.lovesAppActive = state.lovesAppActive;
+      interiorState.cameraPos = camera.position;
+
+      if (typeof stations?.update === 'function') {
+        stations.update(dt, tmpPlayerWorldPos, interiorState);
+      }
+
+      if (typeof venueInteriors?.update === 'function') {
+        venueInteriors.update(dt, tmpPlayerWorldPos, interiorState);
+      }
+
+      if (typeof venues?.update === 'function') {
+        venuesEnvState.sunDir = atmoRes?.sunDir || null;
+        venuesEnvState.sunColor = atmoRes?.sunColor || null;
+        venuesEnvState.skyColor = atmoRes?.skyColor || null;
+        venuesEnvState.sunIntensity = atmoRes?.sunIntensity ?? 2.0;
+        venuesEnvState.fogColor = atmoRes?.fogColor || null;
+        venuesEnvState.cameraPos = camera.position;
+        venuesEnvState.nightFactor = liveNightFactor;
+        venues.update(dt, venuesEnvState);
+      }
+
+      const showLiving = Boolean(graphicsOptions.living);
+      if (pedestrians) {
+        if (pedestrians.group) pedestrians.group.visible = showLiving;
+        if (showLiving && typeof pedestrians.update === 'function') {
+          try {
+            pedestrians.update(dt, tmpPlayerWorldPos, tmpTruckPos, camera.position);
+          } catch {}
+        }
+      }
+
+      if (aiTraffic) {
+        if (aiTraffic.group) aiTraffic.group.visible = showLiving;
+        if (showLiving && typeof aiTraffic.update === 'function') {
+          tmpTruckVel.set(
+            Math.sin(state.truckHeading) * state.speedMps,
+            0,
+            Math.cos(state.truckHeading) * state.speedMps
+          );
+          trafficTruckState.pos = tmpTruckPos;
+          trafficTruckState.position = tmpTruckPos;
+          trafficTruckState.heading = state.truckHeading;
+          trafficTruckState.speedMph = state.speedMph;
+          trafficTruckState.velocity = tmpTruckVel;
+          try {
+            aiTraffic.update(dt, trafficTruckState, camera.position);
+            if (typeof aiTraffic.getNearestPassingCar === 'function') {
+              trafficListenerOpt.heading = state.mode === 'walk' ? state.walkYaw : state.truckHeading;
+              trafficListenerOpt.velocity = tmpTruckVel;
+              passingCar = aiTraffic.getNearestPassingCar(tmpPlayerWorldPos, trafficListenerOpt);
+            }
+          } catch {}
+        }
+      }
     }
 
-    const interiorState = {
-      isNight: state.isNight,
-      mode: state.mode,
-      mile: state.mile,
-      fuelGal: state.fuelGal,
-      tankCap: state.tankCap,
-      lovesAppActive: state.lovesAppActive,
-    };
-
-    if (typeof stations?.update === 'function') {
-      stations.update(dt, tmpPlayerWorldPos, interiorState);
-    }
-
-    if (typeof venueInteriors?.update === 'function') {
-      venueInteriors.update(dt, tmpPlayerWorldPos, interiorState);
-    }
-
-    if (typeof venues?.update === 'function') {
-      venues.update(dt);
-    }
-
+    // 8. Update 5.4L V8 Audio + 3D HRTF Spatial Audio (Reverb Zones, Doppler Pass-Bys & Ambient Soundscapes)
     const radioPlaying = Boolean(
       cab?.radio && typeof cab.radio.isPlaying === 'function' && cab.radio.isPlaying()
     );
@@ -5313,10 +6752,56 @@ export function createDesertGame({
       state.mode === 'walk'
     );
 
-    // 6. Render frame
-    renderer.render(scene, camera);
+    if (spatialAudio && typeof spatialAudio.update === 'function') {
+      camera.getWorldDirection(tmpCamFwd);
+      spatialAudioState.listenerPos = camera.position;
+      spatialAudioState.listenerForward = tmpCamFwd;
+      spatialAudioState.listenerUp = camera.up;
+      spatialAudioState.mile = state.mile;
+      spatialAudioState.speedMph = Math.abs(state.speedMph);
+      spatialAudioState.isNight = state.isNight;
+      spatialAudioState.timeOfDay = graphicsOptions.timeOfDay;
+      spatialAudioState.radioPlaying = radioPlaying;
+      spatialAudioState.cameraView = state.cameraView;
+      spatialAudioState.onFoot = state.mode === 'walk';
+      spatialAudioState.walkSpeed =
+        state.mode === 'walk' ? Math.hypot(state.walkVelX, state.walkVelZ) : 0;
+      spatialAudioState.surface = state.surfaceType;
+      spatialAudioState.reverbZone = interiorZone.reverbZone;
+      spatialAudioState.interiorId = interiorZone.interiorId;
+      spatialAudioState.passingCar = passingCar;
+      try {
+        spatialAudio.update(dt, spatialAudioState);
+      } catch {}
+    }
 
-    // 7. Throttled HUD telemetry update (~15 Hz)
+    // 9. Render frame via AAA EffectComposer Pipeline (with bulletproof direct WebGL fallback)
+    if (aaaPipeline && !aaaPipelineFailed && typeof aaaPipeline.render === 'function') {
+      aaaRenderState.camera = camera;
+      aaaRenderState.isIndoors = interiorZone.isIndoors;
+      aaaRenderState.isWalking = state.mode === 'walk';
+      aaaRenderState.speedMph = Math.abs(state.speedMph);
+      aaaRenderState.nightFactor = liveNightFactor;
+      aaaRenderState.time = elapsedTimeSec;
+      aaaRenderState.dofFocus =
+        state.cameraView === 'engine'
+          ? 2.4
+          : state.cameraView === 'cab'
+            ? 8.5
+            : clamp(camera.position.distanceTo(tmpCurrentLook), 4.0, 120.0);
+      try {
+        aaaPipeline.render(dt, aaaRenderState);
+      } catch (err) {
+        aaaPipelineFailed = true;
+        console.warn('[game-engine] AAA pipeline render failed, falling back to WebGLRenderer:', err?.message || err);
+        syncWorldModeVisibility();
+        renderer.render(scene, camera);
+      }
+    } else {
+      renderer.render(scene, camera);
+    }
+
+    // 10. Throttled HUD telemetry update (~15 Hz)
     hudAccum += dt;
     if (hudAccum >= 0.066) {
       emitHudUpdate();
@@ -5355,6 +6840,36 @@ export function createDesertGame({
     if (controls && typeof controls.dispose === 'function') {
       controls.dispose();
     }
+    if (aaaPipeline && typeof aaaPipeline.dispose === 'function') {
+      try {
+        aaaPipeline.dispose();
+      } catch {}
+    }
+    if (atmosphere && typeof atmosphere.dispose === 'function') {
+      try {
+        atmosphere.dispose();
+      } catch {}
+    }
+    if (google3d && typeof google3d.dispose === 'function') {
+      try {
+        google3d.dispose();
+      } catch {}
+    }
+    if (pedestrians && typeof pedestrians.dispose === 'function') {
+      try {
+        pedestrians.dispose();
+      } catch {}
+    }
+    if (aiTraffic && typeof aiTraffic.dispose === 'function') {
+      try {
+        aiTraffic.dispose();
+      } catch {}
+    }
+    if (spatialAudio && typeof spatialAudio.dispose === 'function') {
+      try {
+        spatialAudio.dispose();
+      } catch {}
+    }
     if (cab && typeof cab.dispose === 'function') {
       cab.dispose();
     } else if (cab?.radio && typeof cab.radio.dispose === 'function') {
@@ -5373,6 +6888,7 @@ export function createDesertGame({
       pbrEnvs.dispose();
       scene.environment = null;
     }
+    scene.remove(real3dHemiLight, real3dAmbientLight, real3dSunLight, real3dSunLight.target);
     audio.dispose();
     renderer.dispose();
   }
@@ -5405,6 +6921,16 @@ export function createDesertGame({
     setChecklistDone,
     getMiniMapState,
     getState,
+    setWorldMode,
+    getWorldMode,
+    jumpRealLocation,
+    getRealLocations,
+    getRealAttribution,
+    setGraphicsQuality,
+    setGraphicsOptions,
+    getGraphicsOptions,
+    setTimeOfDay,
+    getRenderStats,
     resize,
     dispose,
   };

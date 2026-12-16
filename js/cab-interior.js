@@ -38,6 +38,8 @@
  *   }
  */
 
+import { createPBRMaterialLibrary, heightCanvasToNormalTexture } from './pbr-materials.js';
+
 function clamp(v, min, max) {
   return v < min ? min : (v > max ? max : v);
 }
@@ -89,6 +91,30 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+function createRoundedRectShape(THREE, w, h, r) {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const rr = Math.min(r, hw * 0.9, hh * 0.9);
+  const s = new THREE.Shape();
+  s.moveTo(-hw + rr, -hh);
+  s.lineTo(hw - rr, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + rr);
+  s.lineTo(hw, hh - rr);
+  s.quadraticCurveTo(hw, hh, hw - rr, hh);
+  s.lineTo(-hw + rr, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - rr);
+  s.lineTo(-hw, -hh + rr);
+  s.quadraticCurveTo(-hw, -hh, -hw + rr, -hh);
+  return s;
+}
+
+function buildNormalMap(THREE, canvas, strength = 2.2, { repeatX = 1, repeatY = 1, anisotropy = 8 } = {}) {
+  if (!canvas) return null;
+  const opts = { anisotropy };
+  if (repeatX !== 1 || repeatY !== 1) opts.repeat = [repeatX, repeatY];
+  return heightCanvasToNormalTexture(THREE, canvas, strength, opts);
+}
+
 function createStrut(THREE, pA, pB, width, depth, material) {
   const vA = new THREE.Vector3(pA[0], pA[1], pA[2]);
   const vB = new THREE.Vector3(pB[0], pB[1], pB[2]);
@@ -128,28 +154,292 @@ function createDashGrainTexture(THREE) {
   return finalizeTexture(THREE, c, { repeatX: 4, repeatY: 4, srgb: true });
 }
 
-function createSeatClothTexture(THREE) {
-  const c = makeCanvas(256, 256);
+function createSeatClothTextures(THREE) {
+  const W = 512;
+  const H = 512;
+  const cMap = makeCanvas(W, H);
+  const cHeight = makeCanvas(W, H);
+  const cRough = makeCanvas(W, H);
+  if (!cMap || !cHeight || !cRough) return { map: null, normalMap: null, roughnessMap: null };
+
+  const ctx = cMap.getContext('2d');
+  const hCtx = cHeight.getContext('2d');
+  const rCtx = cRough.getContext('2d');
+
+  ctx.fillStyle = '#474b52';
+  ctx.fillRect(0, 0, W, H);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, W, H);
+  rCtx.fillStyle = 'rgb(228,228,228)';
+  rCtx.fillRect(0, 0, W, H);
+
+  // Heavy-duty 2009 Ford Medium Stone / Graphite woven twill fabric pattern
+  for (let y = 0; y < H; y += 4) {
+    for (let x = 0; x < W; x += 4) {
+      const twill = ((x / 4) + (y / 4)) % 4;
+      const bright = twill === 0 || twill === 1;
+      ctx.fillStyle = bright ? 'rgba(255,255,255,0.055)' : 'rgba(0,0,0,0.085)';
+      ctx.fillRect(x, y, 4, 2);
+
+      const hv = bright ? 168 : 96;
+      hCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+      hCtx.fillRect(x, y, 4, 2);
+
+      const rv = bright ? 214 : 240;
+      rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+      rCtx.fillRect(x, y, 4, 2);
+    }
+  }
+
+  // Ribbed bolster stitching channels + stitched thread pips
+  for (let x = 64; x < W; x += 96) {
+    ctx.fillStyle = 'rgba(14,16,20,0.34)';
+    ctx.fillRect(x - 2, 0, 5, H);
+    hCtx.fillStyle = '#242424';
+    hCtx.fillRect(x - 3, 0, 7, H);
+    rCtx.fillStyle = 'rgb(246,246,246)';
+    rCtx.fillRect(x - 2, 0, 5, H);
+
+    // Subtle light-grey French stitch marks flanking each channel
+    ctx.fillStyle = 'rgba(182,190,202,0.42)';
+    hCtx.fillStyle = '#dadada';
+    for (let y = 4; y < H; y += 14) {
+      ctx.fillRect(x - 8, y, 2, 7);
+      ctx.fillRect(x + 7, y, 2, 7);
+      hCtx.fillRect(x - 8, y, 2, 7);
+      hCtx.fillRect(x + 7, y, 2, 7);
+    }
+  }
+
+  return {
+    map: finalizeTexture(THREE, cMap, { repeatX: 2, repeatY: 2, srgb: true, anisotropy: 8 }),
+    normalMap: buildNormalMap(THREE, cHeight, 2.5, { repeatX: 2, repeatY: 2, anisotropy: 8 }),
+    roughnessMap: finalizeTexture(THREE, cRough, { repeatX: 2, repeatY: 2, srgb: false, anisotropy: 8 })
+  };
+}
+
+/**
+ * Stitched perforated automotive leather texture set for the 2009 F-150 steering wheel rim.
+ * Torus UVs: u = around wheel circumference, v = around grip tube cross-section!
+ */
+function createStitchedLeatherRimTextures(THREE) {
+  const W = 512;
+  const H = 256;
+  const cMap = makeCanvas(W, H);
+  const cHeight = makeCanvas(W, H);
+  const cRough = makeCanvas(W, H);
+  if (!cMap || !cHeight || !cRough) return { map: null, normalMap: null, roughnessMap: null };
+
+  const ctx = cMap.getContext('2d');
+  const hCtx = cHeight.getContext('2d');
+  const rCtx = cRough.getContext('2d');
+
+  ctx.fillStyle = '#1b1d22';
+  ctx.fillRect(0, 0, W, H);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, W, H);
+  rCtx.fillStyle = 'rgb(162,162,162)';
+  rCtx.fillRect(0, 0, W, H);
+
+  // Fine pebbled automotive steering-wheel leather grain
+  let seed = 49157;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 9500; i++) {
+    const x = Math.floor(rand() * W);
+    const y = Math.floor(rand() * H);
+    const sz = rand() > 0.72 ? 3 : 2;
+    const g = 22 + Math.floor(rand() * 18);
+    ctx.fillStyle = `rgb(${g},${g + 1},${g + 3})`;
+    ctx.fillRect(x, y, sz, sz);
+
+    const hv = 92 + Math.floor(rand() * 76);
+    hCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+    hCtx.fillRect(x, y, sz, sz);
+
+    const rv = 138 + Math.floor(rand() * 54);
+    rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+    rCtx.fillRect(x, y, sz, sz);
+  }
+
+  // Authentic inner seam groove + crisp baseball cross-stitching around the inner steering wheel rim (v ≈ 0.5)
+  const seamY = Math.floor(H * 0.5);
+  ctx.fillStyle = '#0d0e11';
+  ctx.fillRect(0, seamY - 3, W, 6);
+  hCtx.fillStyle = '#1c1c1c';
+  hCtx.fillRect(0, seamY - 4, W, 8);
+  rCtx.fillStyle = 'rgb(228,228,228)';
+  rCtx.fillRect(0, seamY - 3, W, 6);
+
+  ctx.strokeStyle = '#6c7482';
+  ctx.lineWidth = 2.0;
+  hCtx.strokeStyle = '#ececec';
+  hCtx.lineWidth = 2.4;
+  for (let x = 0; x < W; x += 12) {
+    for (const target of [ctx, hCtx]) {
+      target.beginPath();
+      target.moveTo(x, seamY - 8);
+      target.lineTo(x + 7, seamY + 8);
+      target.moveTo(x + 6, seamY - 8);
+      target.lineTo(x - 1, seamY + 8);
+      target.stroke();
+    }
+  }
+
+  // Subtle 4 wrap-panel join grooves around the wheel circumference
+  for (const jx of [64, 192, 320, 448]) {
+    ctx.fillStyle = 'rgba(8,9,12,0.65)';
+    ctx.fillRect(jx - 1, 0, 3, H);
+    hCtx.fillStyle = '#262626';
+    hCtx.fillRect(jx - 2, 0, 4, H);
+  }
+
+  return {
+    map: finalizeTexture(THREE, cMap, { repeatX: 2, repeatY: 1, srgb: true, anisotropy: 8 }),
+    normalMap: buildNormalMap(THREE, cHeight, 2.4, { repeatX: 2, repeatY: 1, anisotropy: 8 }),
+    roughnessMap: finalizeTexture(THREE, cRough, { repeatX: 2, repeatY: 1, srgb: false, anisotropy: 8 })
+  };
+}
+
+/**
+ * Soft-touch padded vinyl/leatherette with twin French-stitched seam ridges for center console lid & armrests.
+ */
+function createConsoleLeatheretteTextures(THREE) {
+  const W = 512;
+  const H = 512;
+  const cMap = makeCanvas(W, H);
+  const cHeight = makeCanvas(W, H);
+  const cRough = makeCanvas(W, H);
+  if (!cMap || !cHeight || !cRough) return { map: null, normalMap: null, roughnessMap: null };
+
+  const ctx = cMap.getContext('2d');
+  const hCtx = cHeight.getContext('2d');
+  const rCtx = cRough.getContext('2d');
+
+  ctx.fillStyle = '#24272d';
+  ctx.fillRect(0, 0, W, H);
+  hCtx.fillStyle = '#808080';
+  hCtx.fillRect(0, 0, W, H);
+  rCtx.fillStyle = 'rgb(184,184,184)';
+  rCtx.fillRect(0, 0, W, H);
+
+  let seed = 23173;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 12000; i++) {
+    const x = Math.floor(rand() * W);
+    const y = Math.floor(rand() * H);
+    const g = 30 + Math.floor(rand() * 20);
+    ctx.fillStyle = `rgb(${g},${g + 1},${g + 3})`;
+    ctx.fillRect(x, y, 2, 2);
+    const hv = 96 + Math.floor(rand() * 68);
+    hCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+    hCtx.fillRect(x, y, 2, 2);
+    const rv = 165 + Math.floor(rand() * 44);
+    rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+    rCtx.fillRect(x, y, 2, 2);
+  }
+
+  // Twin perimeter French-stitch seam borders along left & right edges of console lid
+  for (const sx of [56, W - 56]) {
+    ctx.fillStyle = '#111317';
+    ctx.fillRect(sx - 2, 0, 4, H);
+    hCtx.fillStyle = '#222222';
+    hCtx.fillRect(sx - 3, 0, 6, H);
+    ctx.fillStyle = '#7c8594';
+    hCtx.fillStyle = '#e8e8e8';
+    for (let y = 8; y < H; y += 16) {
+      ctx.fillRect(sx - 9, y, 2, 8);
+      ctx.fillRect(sx + 7, y, 2, 8);
+      hCtx.fillRect(sx - 9, y, 2, 8);
+      hCtx.fillRect(sx + 7, y, 2, 8);
+    }
+  }
+
+  return {
+    map: finalizeTexture(THREE, cMap, { repeatX: 1, repeatY: 1, srgb: true, anisotropy: 8 }),
+    normalMap: buildNormalMap(THREE, cHeight, 2.2, { repeatX: 1, repeatY: 1, anisotropy: 8 }),
+    roughnessMap: finalizeTexture(THREE, cRough, { repeatX: 1, repeatY: 1, srgb: false, anisotropy: 8 })
+  };
+}
+
+/**
+ * Recessed door speaker perforated acoustic mesh grille textures (map + normalMap).
+ */
+function createSpeakerGrilleTextures(THREE) {
+  const S = 256;
+  const cMap = makeCanvas(S, S);
+  const cHeight = makeCanvas(S, S);
+  if (!cMap || !cHeight) return { map: null, normalMap: null };
+
+  const ctx = cMap.getContext('2d');
+  const hCtx = cHeight.getContext('2d');
+  ctx.fillStyle = '#21242a';
+  ctx.fillRect(0, 0, S, S);
+  hCtx.fillStyle = '#c8c8c8';
+  hCtx.fillRect(0, 0, S, S);
+
+  for (let row = 0; row < 28; row++) {
+    for (let col = 0; col < 28; col++) {
+      const cx = col * 9.5 + (row % 2 ? 4.75 : 0);
+      const cy = row * 9.5;
+      ctx.fillStyle = '#090a0d';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 3.0, 0, Math.PI * 2);
+      ctx.fill();
+
+      hCtx.fillStyle = '#181818';
+      hCtx.beginPath();
+      hCtx.arc(cx, cy, 3.2, 0, Math.PI * 2);
+      hCtx.fill();
+    }
+  }
+
+  return {
+    map: finalizeTexture(THREE, cMap, { repeatX: 1, repeatY: 1, srgb: true, anisotropy: 8 }),
+    normalMap: buildNormalMap(THREE, cHeight, 2.6, { repeatX: 1, repeatY: 1, anisotropy: 8 })
+  };
+}
+
+/**
+ * Subtle automotive ceramic black frit dot-matrix border for top rearview-mirror visor shade band
+ * (transparent in center so driver sightline through windshield stays 100% unobstructed!).
+ */
+function createWindshieldFritTexture(THREE) {
+  const W = 512;
+  const H = 128;
+  const c = makeCanvas(W, H);
   if (!c) return null;
   const ctx = c.getContext('2d');
-  ctx.fillStyle = '#474a50';
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.clearRect(0, 0, W, H);
 
-  // Subtle Ford Medium Stone / Graphite heavy-duty XL cloth weave
-  for (let y = 0; y < 256; y += 4) {
-    ctx.fillStyle = (y % 8 === 0) ? 'rgba(255,255,255,0.045)' : 'rgba(0,0,0,0.07)';
-    ctx.fillRect(0, y, 256, 2);
+  // Solid ceramic top edge strip tapering cleanly into classic Ford dot-matrix fade
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0.0, 'rgba(10, 14, 18, 0.72)');
+  grad.addColorStop(0.28, 'rgba(12, 22, 30, 0.36)');
+  grad.addColorStop(0.68, 'rgba(12, 26, 36, 0.14)');
+  grad.addColorStop(1.0, 'rgba(12, 26, 36, 0.0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+
+  // Center ceramic frit dot-matrix third-visor zone behind the rearview mirror stalk
+  ctx.fillStyle = 'rgba(10, 12, 16, 0.78)';
+  for (let y = 10; y < 92; y += 7) {
+    const t = y / 92;
+    const halfSpan = 58 * (1 - t * 0.45);
+    const dotR = Math.max(1.0, 2.6 * (1 - t * 0.65));
+    for (let x = 256 - halfSpan; x <= 256 + halfSpan; x += 7) {
+      ctx.beginPath();
+      ctx.arc(x, y, dotR, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
-  for (let x = 0; x < 256; x += 6) {
-    ctx.fillStyle = (x % 12 === 0) ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.06)';
-    ctx.fillRect(x, 0, 2, 256);
-  }
-  // Subtle ribbed bolster stitching channels
-  ctx.fillStyle = 'rgba(18,20,24,0.22)';
-  for (let x = 32; x < 256; x += 48) {
-    ctx.fillRect(x, 0, 3, 256);
-  }
-  return finalizeTexture(THREE, c, { repeatX: 2, repeatY: 2, srgb: true });
+
+  return finalizeTexture(THREE, c, { srgb: true, anisotropy: 4 });
 }
 
 function createFordOvalTexture(THREE) {
@@ -1974,9 +2264,24 @@ export function createCabInterior(THREE) {
 
   const radio = createCabRadioSynth();
 
-  // --- Shared Procedural Textures ---
+  // --- Shared AAA PBR Material Library (cached per THREE instance — never disposed here!) ---
+  let pbrLib = null;
+  try {
+    pbrLib = createPBRMaterialLibrary(THREE);
+  } catch {
+    pbrLib = null;
+  }
+  const pbrDashTex = pbrLib?.textures?.darkGraphiteDash || null;
+  const pbrBrushedSteel = pbrLib?.textures?.brushedSteel || null;
+  const hasPhysical = 'MeshPhysicalMaterial' in THREE;
+
+  // --- Shared Procedural PBR Textures ---
   const texDashGrain = createDashGrainTexture(THREE);
-  const texSeatCloth = createSeatClothTexture(THREE);
+  const texSeatCloth = createSeatClothTextures(THREE);
+  const texSteeringLeather = createStitchedLeatherRimTextures(THREE);
+  const texConsoleLeather = createConsoleLeatheretteTextures(THREE);
+  const texSpeakerGrille = createSpeakerGrilleTextures(THREE);
+  const texWindshieldFrit = createWindshieldFritTexture(THREE);
   const texFordOval = createFordOvalTexture(THREE);
   const texAirFresh = createAirFreshenerTexture(THREE);
   const texRearMirror = createRearviewMirrorTexture(THREE);
@@ -2004,22 +2309,30 @@ export function createCabInterior(THREE) {
   if (clipboardCtx) renderClipboardPaper(clipboardCtx, false);
   const clipboardTex = finalizeTexture(THREE, clipboardCanvas, { srgb: true, anisotropy: 4 });
 
-  // --- Authentic 2009 Ford F-150 XL Interior PBR Materials ---
+  // --- Authentic 2009 Ford F-150 XL Interior PBR Materials (Real Tangent-Space Normal & Roughness Maps!) ---
   const dashPadMat = new THREE.MeshStandardMaterial({
-    color: 0x26292e,
+    color: 0x26292f,
     map: texDashGrain,
-    roughness: 0.86,
+    normalMap: pbrDashTex?.normalMap || null,
+    normalScale: new THREE.Vector2(0.75, 0.75),
+    roughnessMap: pbrDashTex?.roughnessMap || null,
+    roughness: 0.84,
     metalness: 0.05
   });
   const lowerPlasticMat = new THREE.MeshStandardMaterial({
-    color: 0x35383e,
+    color: 0x353940,
     map: texDashGrain,
-    roughness: 0.82,
+    normalMap: pbrDashTex?.normalMap || null,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughnessMap: pbrDashTex?.roughnessMap || null,
+    roughness: 0.80,
     metalness: 0.06
   });
   const stoneTrimMat = new THREE.MeshStandardMaterial({
-    color: 0x727478,
-    roughness: 0.88,
+    color: 0x72757a,
+    normalMap: pbrDashTex?.normalMap || null,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+    roughness: 0.86,
     metalness: 0.04
   });
   const headlinerMat = new THREE.MeshStandardMaterial({
@@ -2028,29 +2341,74 @@ export function createCabInterior(THREE) {
     metalness: 0.02
   });
   const satinSilverMat = new THREE.MeshStandardMaterial({
-    color: 0x9aa3ae,
-    roughness: 0.34,
-    metalness: 0.68
+    color: 0xa2abb7,
+    normalMap: pbrBrushedSteel?.normalMap || null,
+    normalScale: new THREE.Vector2(0.42, 0.42),
+    roughnessMap: pbrBrushedSteel?.roughnessMap || null,
+    roughness: 0.32,
+    metalness: 0.74
   });
   const chromeRingMat = new THREE.MeshStandardMaterial({
-    color: 0xdce4ee,
-    roughness: 0.18,
-    metalness: 0.88
+    color: 0xe2eaf4,
+    roughness: 0.14,
+    metalness: 0.92
   });
   const darkRubberMat = new THREE.MeshStandardMaterial({
     color: 0x191b1f,
-    roughness: 0.92,
+    normalMap: pbrDashTex?.normalMap || null,
+    normalScale: new THREE.Vector2(0.35, 0.35),
+    roughness: 0.90,
     metalness: 0.04
   });
+  const steeringLeatherMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: texSteeringLeather.map,
+    normalMap: texSteeringLeather.normalMap,
+    normalScale: new THREE.Vector2(1.05, 1.05),
+    roughnessMap: texSteeringLeather.roughnessMap,
+    roughness: 0.72,
+    metalness: 0.06
+  });
+  const consoleLeatherMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: texConsoleLeather.map,
+    normalMap: texConsoleLeather.normalMap,
+    normalScale: new THREE.Vector2(0.95, 0.95),
+    roughnessMap: texConsoleLeather.roughnessMap,
+    roughness: 0.76,
+    metalness: 0.05
+  });
   const seatClothMat = new THREE.MeshStandardMaterial({
-    color: 0x52565e,
-    map: texSeatCloth,
-    roughness: 0.90,
+    color: 0x5c606a,
+    map: texSeatCloth.map,
+    normalMap: texSeatCloth.normalMap,
+    normalScale: new THREE.Vector2(1.0, 1.0),
+    roughnessMap: texSeatCloth.roughnessMap,
+    roughness: 0.92,
     metalness: 0.03
+  });
+  const seatBolsterMat = new THREE.MeshStandardMaterial({
+    color: 0x3b3f47,
+    map: texSeatCloth.map,
+    normalMap: texSeatCloth.normalMap,
+    normalScale: new THREE.Vector2(0.82, 0.82),
+    roughnessMap: texSeatCloth.roughnessMap,
+    roughness: 0.88,
+    metalness: 0.04
+  });
+  const speakerGrilleMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    map: texSpeakerGrille.map,
+    normalMap: texSpeakerGrille.normalMap,
+    normalScale: new THREE.Vector2(1.15, 1.15),
+    roughness: 0.78,
+    metalness: 0.16
   });
   const leatherMat = new THREE.MeshStandardMaterial({
     color: 0x5a3420,
-    roughness: 0.62,
+    normalMap: pbrDashTex?.normalMap || null,
+    normalScale: new THREE.Vector2(0.55, 0.55),
+    roughness: 0.60,
     metalness: 0.08
   });
   const brassMat = new THREE.MeshStandardMaterial({
@@ -2058,23 +2416,61 @@ export function createCabInterior(THREE) {
     roughness: 0.28,
     metalness: 0.82
   });
-  const mirrorMat = new THREE.MeshStandardMaterial({
-    color: 0xb6c8da,
-    map: texRearMirror,
-    emissive: new THREE.Color(0x1b2b3a),
-    emissiveMap: texRearMirror,
-    emissiveIntensity: 0.38,
-    roughness: 0.14,
-    metalness: 0.55
-  });
+  const mirrorMat = hasPhysical
+    ? new THREE.MeshPhysicalMaterial({
+        color: 0xc0d2e4,
+        map: texRearMirror,
+        emissive: new THREE.Color(0x1b2b3a),
+        emissiveMap: texRearMirror,
+        emissiveIntensity: 0.36,
+        roughness: 0.08,
+        metalness: 0.62,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.03,
+        reflectivity: 1.0
+      })
+    : new THREE.MeshStandardMaterial({
+        color: 0xb6c8da,
+        map: texRearMirror,
+        emissive: new THREE.Color(0x1b2b3a),
+        emissiveMap: texRearMirror,
+        emissiveIntensity: 0.38,
+        roughness: 0.12,
+        metalness: 0.58
+      });
+  const clusterGlassMat = hasPhysical
+    ? new THREE.MeshPhysicalMaterial({
+        color: 0xf4fbff,
+        roughness: 0.04,
+        metalness: 0.05,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.02,
+        transparent: true,
+        opacity: 0.06,
+        depthWrite: false
+      })
+    : new THREE.MeshStandardMaterial({
+        color: 0xf4fbff,
+        roughness: 0.08,
+        transparent: true,
+        opacity: 0.05,
+        depthWrite: false
+      });
   const sunStripMat = new THREE.MeshStandardMaterial({
-    color: 0x0c1c26,
-    roughness: 0.15,
-    metalness: 0.1,
+    color: 0xffffff,
+    map: texWindshieldFrit,
+    roughness: 0.16,
+    metalness: 0.08,
     transparent: true,
-    opacity: 0.24,
+    opacity: 0.82,
     depthWrite: false,
     side: THREE.DoubleSide
+  });
+  const switchBacklightMat = new THREE.MeshStandardMaterial({
+    color: 0x38d9f0,
+    emissive: new THREE.Color(0x28d6f0),
+    emissiveIntensity: 0.75,
+    roughness: 0.25
   });
 
   // Interactive Highlight Registry (each item gets dedicated hoverable emissive material clones!)
@@ -2184,26 +2580,69 @@ export function createCabInterior(THREE) {
     return inst;
   }
 
-  // Left (+X Driver) & Right (-X Passenger) Interior Door Panels (Open side windows above y = 1.26, flush-sealed sill!)
+  // Sculpted Left (+X Driver) & Right (-X Passenger) Interior Door Cards (Armrests, Switch Pods, Handles, Speakers!)
   addInstancedSet(shellGroup, new THREE.BoxGeometry(0.055, 0.63, 1.54), lowerPlasticMat, [
     { pos: [0.82, 0.945, 0.42] },
     { pos: [-0.82, 0.945, 0.42] }
   ]);
-  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.09, 0.055, 1.14), dashPadMat, [
+  // Contoured upper door bolster sills (pebbled dashPadMat)
+  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.09, 0.058, 1.14), dashPadMat, [
     { pos: [0.83, 1.265, 0.22] },
     { pos: [-0.83, 1.265, 0.22] }
   ]);
-  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.09, 0.05, 0.40), dashPadMat, [
+  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.09, 0.052, 0.40), dashPadMat, [
     { pos: [0.83, 1.24, 0.98] },
     { pos: [-0.83, 1.24, 0.98] }
   ]);
-  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.085, 0.06, 0.56), dashPadMat, [
-    { pos: [0.755, 1.03, 0.48] },
-    { pos: [-0.755, 1.03, 0.48] }
+  // Sculpted padded leatherette door armrests + recessed grab-pull pockets
+  const armrestShape = createRoundedRectShape(THREE, 0.56, 0.058, 0.018);
+  const armrestGeom = new THREE.ExtrudeGeometry(armrestShape, {
+    depth: 0.072,
+    bevelEnabled: true,
+    bevelThickness: 0.010,
+    bevelSize: 0.008,
+    bevelSegments: 2
+  });
+  armrestGeom.rotateY(Math.PI / 2);
+  addInstancedSet(shellGroup, armrestGeom, consoleLeatherMat, [
+    { pos: [0.715, 1.032, 0.48] },
+    { pos: [-0.790, 1.032, 0.48] }
   ]);
-  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.028, 0.04, 0.14), satinSilverMat, [
-    { pos: [0.77, 1.14, 0.72] },
-    { pos: [-0.77, 1.14, 0.72] }
+  // Window / mirror switch bezel plate + backlit ice-blue switch indicator dots
+  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.052, 0.012, 0.16), satinSilverMat, [
+    { pos: [0.758, 1.072, 0.62], rot: [0.10, 0, 0] },
+    { pos: [-0.758, 1.072, 0.62], rot: [0.10, 0, 0] }
+  ]);
+  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.014, 0.006, 0.016), switchBacklightMat, [
+    { pos: [0.755, 1.080, 0.65] },
+    { pos: [0.755, 1.080, 0.61] },
+    { pos: [-0.755, 1.080, 0.63] }
+  ]);
+  // Recessed interior chrome door release handles + dark backing cups
+  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.016, 0.068, 0.155), darkRubberMat, [
+    { pos: [0.785, 1.142, 0.72] },
+    { pos: [-0.785, 1.142, 0.72] }
+  ]);
+  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.024, 0.028, 0.118), chromeRingMat, [
+    { pos: [0.770, 1.144, 0.72] },
+    { pos: [-0.770, 1.144, 0.72] }
+  ]);
+  // Lower door perforated acoustic speakers w/ satin surround trim rings + lower map pocket lip
+  const speakerDiscGeom = new THREE.CylinderGeometry(0.072, 0.072, 0.014, 24);
+  speakerDiscGeom.rotateZ(Math.PI / 2);
+  addInstancedSet(shellGroup, speakerDiscGeom, speakerGrilleMat, [
+    { pos: [0.786, 0.805, 0.84] },
+    { pos: [-0.786, 0.805, 0.84] }
+  ]);
+  const speakerRingGeom = new THREE.TorusGeometry(0.074, 0.0055, 8, 24);
+  speakerRingGeom.rotateY(Math.PI / 2);
+  addInstancedSet(shellGroup, speakerRingGeom, satinSilverMat, [
+    { pos: [0.780, 0.805, 0.84] },
+    { pos: [-0.780, 0.805, 0.84] }
+  ]);
+  addInstancedSet(shellGroup, new THREE.BoxGeometry(0.042, 0.11, 0.44), lowerPlasticMat, [
+    { pos: [0.776, 0.78, 0.44] },
+    { pos: [-0.776, 0.78, 0.44] }
   ]);
 
   for (const side of [1, -1]) {
@@ -2262,24 +2701,54 @@ export function createCabInterior(THREE) {
   overheadConsole.position.set(0, 1.855, 0.50);
   shellGroup.add(overheadConsole);
 
-  // Subtle Translucent Top Windshield Sun-Tint Strip ONLY (Main windshield opening is 100% OPEN & CLEAR!)
-  const sunStrip = new THREE.Mesh(new THREE.PlaneGeometry(1.50, 0.12), sunStripMat);
-  sunStrip.position.set(0, 1.815, 0.765);
+  // Subtle Top Windshield Ceramic Frit Dot-Matrix Visor Shade Band ONLY (Main windshield opening stays 100% OPEN & CLEAR!)
+  const sunStrip = new THREE.Mesh(new THREE.PlaneGeometry(1.52, 0.13), sunStripMat);
+  sunStrip.position.set(0, 1.812, 0.768);
   sunStrip.rotation.x = 0.74;
   sunStrip.rotation.y = Math.PI;
   shellGroup.add(sunStrip);
 
-  // Rearview Mirror + Stalk + Physics-Swaying Sonoran Pine Air Freshener
-  const mirrorStalk = createStrut(THREE, [0, 1.85, 0.71], [0, 1.72, 0.74], 0.018, 0.022, darkRubberMat);
+  // Subtle ceramic perimeter edge seal strips tucked flush against interior A-pillars (zero sightline block!)
+  for (const side of [1, -1]) {
+    shellGroup.add(createStrut(
+      THREE,
+      [side * 0.818, 1.265, 1.195],
+      [side * 0.742, 1.855, 0.715],
+      0.016,
+      0.014,
+      darkRubberMat
+    ));
+  }
+
+  // Sculpted Auto-Dimming Rearview Mirror (windshield mount button + ball-joint stalk + beveled housing + clearcoat glass!)
+  const mirrorButton = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.020, 0.012, 12), darkRubberMat);
+  mirrorButton.rotation.x = Math.PI * 0.5 - 0.74;
+  mirrorButton.position.set(0, 1.832, 0.748);
+  shellGroup.add(mirrorButton);
+
+  const mirrorStalk = createStrut(THREE, [0, 1.832, 0.745], [0, 1.706, 0.742], 0.015, 0.018, darkRubberMat);
   shellGroup.add(mirrorStalk);
 
-  const mirrorHousing = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.056, 0.026), darkRubberMat);
-  mirrorHousing.position.set(0, 1.70, 0.74);
+  const mirrorBallJoint = new THREE.Mesh(new THREE.SphereGeometry(0.015, 12, 10), darkRubberMat);
+  mirrorBallJoint.position.set(0, 1.706, 0.746);
+  shellGroup.add(mirrorBallJoint);
+
+  // Tapered beveled automotive rearview mirror housing
+  const rvShape = createRoundedRectShape(THREE, 0.214, 0.052, 0.016);
+  const rvHousingGeom = new THREE.ExtrudeGeometry(rvShape, {
+    depth: 0.020,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.006,
+    bevelSegments: 3
+  });
+  const mirrorHousing = new THREE.Mesh(rvHousingGeom, darkRubberMat);
+  mirrorHousing.position.set(0, 1.70, 0.730);
   shellGroup.add(mirrorHousing);
 
-  // Reflective face separated cleanly by 0.016m from rear housing center (flush front bezel)
-  const mirrorFace = new THREE.Mesh(new THREE.PlaneGeometry(0.20, 0.044), mirrorMat);
-  mirrorFace.position.set(0, 1.70, 0.724);
+  // Auto-dimming clearcoat reflective face flush inside beveled bezel
+  const mirrorFace = new THREE.Mesh(new THREE.PlaneGeometry(0.204, 0.045), mirrorMat);
+  mirrorFace.position.set(0, 1.70, 0.7205);
   mirrorFace.rotation.y = Math.PI;
   shellGroup.add(mirrorFace);
 
@@ -2347,18 +2816,36 @@ export function createCabInterior(THREE) {
   dashPassUpper.position.set(-0.52, 1.265, 1.01);
   dashGroup.add(dashPassUpper);
 
-  // Sculpted Twin-Arch 2009 F-150 Instrument Cluster Binnacle Hood (open hollow arch cleanly ABOVE gaugeScreen!)
-  const clusterHood = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.030, 0.18), dashPadMat);
-  clusterHood.position.set(0.425, 1.396, 0.90);
-  clusterHood.rotation.x = -0.08;
-  dashGroup.add(clusterHood);
+  // Sculpted Twin-Arch Contoured 2009 F-150 Instrument Cluster Binnacle Hood (arched ExtrudeGeometry cleanly ABOVE gaugeScreen!)
+  const binnacleArchShape = new THREE.Shape();
+  binnacleArchShape.moveTo(-0.228, -0.092);
+  binnacleArchShape.lineTo(-0.228, 0.036);
+  binnacleArchShape.quadraticCurveTo(-0.222, 0.095, -0.115, 0.100);
+  binnacleArchShape.quadraticCurveTo(0, 0.092, 0.115, 0.100);
+  binnacleArchShape.quadraticCurveTo(0.222, 0.095, 0.228, 0.036);
+  binnacleArchShape.lineTo(0.228, -0.092);
+  binnacleArchShape.lineTo(0.202, -0.092);
+  binnacleArchShape.lineTo(0.202, 0.032);
+  binnacleArchShape.quadraticCurveTo(0.198, 0.072, 0.115, 0.076);
+  binnacleArchShape.quadraticCurveTo(0, 0.068, -0.115, 0.076);
+  binnacleArchShape.quadraticCurveTo(-0.198, 0.072, -0.202, 0.032);
+  binnacleArchShape.lineTo(-0.202, -0.092);
+  binnacleArchShape.closePath();
 
-  addInstancedSet(dashGroup, new THREE.BoxGeometry(0.028, 0.165, 0.16), dashPadMat, [
-    { pos: [0.215, 1.305, 0.90] },
-    { pos: [0.635, 1.305, 0.90] }
-  ]);
+  const binnacleGeom = new THREE.ExtrudeGeometry(binnacleArchShape, {
+    depth: 0.155,
+    bevelEnabled: true,
+    bevelThickness: 0.010,
+    bevelSize: 0.008,
+    bevelSegments: 3,
+    curveSegments: 20
+  });
+  const clusterHoodArch = new THREE.Mesh(binnacleGeom, dashPadMat);
+  clusterHoodArch.position.set(0.425, 1.312, 0.822);
+  clusterHoodArch.rotation.x = -0.04;
+  dashGroup.add(clusterHoodArch);
 
-  // Live Working 2009 F-150 Instrument Gauge Cluster Screen (9/9 100% UNOBSTRUCTED above steering wheel rim!)
+  // Live Working 2009 F-150 Instrument Gauge Cluster Screen (100% UNOBSTRUCTED above steering wheel rim!)
   const gaugeBacking = new THREE.Mesh(new THREE.BoxGeometry(0.405, 0.158, 0.02), darkRubberMat);
   gaugeBacking.position.set(0.425, 1.302, 0.888);
   gaugeBacking.rotation.x = 0.16;
@@ -2378,51 +2865,126 @@ export function createCabInterior(THREE) {
   gaugeScreen.rotation.x = -0.16; // Under XYZ Euler: Rx(-0.16) then Ry(PI) points normal (-Z, +Y) straight at driver eye!
   dashGroup.add(gaugeScreen);
 
-  // Iconic 2009 F-150 Brushed Satin-Silver Center Stack Bezel (vertical side bolsters framing Radio & HVAC!)
+  // REAL 3D Beveled Satin-Chrome Gauge Cluster Rings locked mathematically to the live Tach & Speedo pods!
+  // Mounted as children of gaugeScreen so +Z protrudes straight toward the driver eye without clipping any numeral!
+  const gaugeBezelPts = [
+    new THREE.Vector2(0.0586, 0.000),
+    new THREE.Vector2(0.0592, 0.011),
+    new THREE.Vector2(0.0628, 0.013),
+    new THREE.Vector2(0.0652, 0.008),
+    new THREE.Vector2(0.0658, 0.000)
+  ];
+  const gaugeBezelGeom = new THREE.LatheGeometry(gaugeBezelPts, 36);
+  gaugeBezelGeom.rotateX(Math.PI / 2);
+
+  for (const gx of [-0.1202, 0.1202]) {
+    const bezelRing = new THREE.Mesh(gaugeBezelGeom, chromeRingMat);
+    bezelRing.position.set(gx, -0.0031, 0.001);
+    gaugeScreen.add(bezelRing);
+  }
+  // Delicate brushed satin-chrome mini-gauge top brow rings + clear anti-glare lens pane
+  const miniRingGeom = new THREE.TorusGeometry(0.0165, 0.0018, 8, 22);
+  for (const [mx, my] of [[-0.0383, 0.0385], [0.0, 0.0424], [0.0383, 0.0385]]) {
+    const miniRing = new THREE.Mesh(miniRingGeom, satinSilverMat);
+    miniRing.position.set(mx, my, 0.0025);
+    gaugeScreen.add(miniRing);
+  }
+  const clusterCoverGlass = new THREE.Mesh(new THREE.PlaneGeometry(0.396, 0.150), clusterGlassMat);
+  clusterCoverGlass.position.set(0, 0, 0.0155);
+  gaugeScreen.add(clusterCoverGlass);
+
+  // Iconic 2009 F-150 Beveled Brushed Satin-Silver Center Stack Rails (framing Radio & HVAC!)
   const centerStackCore = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.39, 0.22), lowerPlasticMat);
   centerStackCore.position.set(0, 1.125, 0.975);
   dashGroup.add(centerStackCore);
 
-  addInstancedSet(dashGroup, new THREE.BoxGeometry(0.038, 0.39, 0.05), satinSilverMat, [
-    { pos: [0.195, 1.125, 0.855], rot: [-0.04, 0, 0] },
-    { pos: [-0.195, 1.125, 0.855], rot: [-0.04, 0, 0] }
+  const stackRailShape = createRoundedRectShape(THREE, 0.036, 0.382, 0.010);
+  const stackRailGeom = new THREE.ExtrudeGeometry(stackRailShape, {
+    depth: 0.036,
+    bevelEnabled: true,
+    bevelThickness: 0.008,
+    bevelSize: 0.006,
+    bevelSegments: 3
+  });
+  addInstancedSet(dashGroup, stackRailGeom, satinSilverMat, [
+    { pos: [0.196, 1.125, 0.836], rot: [-0.04, 0, 0] },
+    { pos: [-0.196, 1.125, 0.836], rot: [-0.04, 0, 0] }
   ]);
 
-  // 4 Iconic Round Chrome-Ringed 2009 F-150 Air Vents (batched into 2 InstancedMeshes!)
-  const ventRingGeom = new THREE.TorusGeometry(0.039, 0.0075, 8, 20);
-  const ventCoreGeom = new THREE.CylinderGeometry(0.034, 0.034, 0.022, 16);
-  ventCoreGeom.rotateX(Math.PI / 2);
-  const ventPositions = [
-    [0.245, 1.185, 0.858],
-    [-0.248, 1.185, 0.858],
-    [0.72, 1.225, 0.895],
-    [-0.72, 1.225, 0.895]
+  // 4 Iconic Multi-Element Chrome-Bezel Round 2009 F-150 HVAC Air Vents w/ Individual Directional Louver Blades!
+  const ventBezelPts = [
+    new THREE.Vector2(0.032, 0.016),
+    new THREE.Vector2(0.033, -0.006),
+    new THREE.Vector2(0.039, -0.011),
+    new THREE.Vector2(0.045, -0.007),
+    new THREE.Vector2(0.046, 0.012)
   ];
-  addInstancedSet(dashGroup, ventRingGeom, chromeRingMat, ventPositions.map((p) => ({ pos: p })));
-  addInstancedSet(dashGroup, ventCoreGeom, darkRubberMat, ventPositions.map((p) => ({ pos: [p[0], p[1], p[2] + 0.018] })));
+  const ventBezelGeom = new THREE.LatheGeometry(ventBezelPts, 28);
+  ventBezelGeom.rotateX(Math.PI / 2);
 
-  // Lower HVAC Climate Control Cluster (3 tactile rotary dials + 4x4 rotary switch batched in 1 InstancedMesh!)
+  const ventCoreGeom = new THREE.CylinderGeometry(0.032, 0.032, 0.024, 20);
+  ventCoreGeom.rotateX(Math.PI / 2);
+
+  const ventPositions = [
+    [0.245, 1.185, 0.856],
+    [-0.248, 1.185, 0.856],
+    [0.72, 1.225, 0.892],
+    [-0.72, 1.225, 0.892]
+  ];
+  addInstancedSet(dashGroup, ventBezelGeom, chromeRingMat, ventPositions.map((p) => ({ pos: p })));
+  addInstancedSet(dashGroup, ventCoreGeom, darkRubberMat, ventPositions.map((p) => ({ pos: [p[0], p[1], p[2] + 0.016] })));
+
+  // 4 horizontal angled louver blades + center vertical vane + satin directional thumb-tab per vent (3 batched draw calls!)
+  const louverTransforms = [];
+  const vaneTransforms = [];
+  const tabTransforms = [];
+  for (const p of ventPositions) {
+    for (const [ly, lw] of [[-0.020, 0.046], [-0.007, 0.060], [0.007, 0.060], [0.020, 0.046]]) {
+      louverTransforms.push({ pos: [p[0], p[1] + ly, p[2] - 0.001], rot: [0.22, 0, 0], scale: [lw / 0.060, 1, 1] });
+    }
+    vaneTransforms.push({ pos: [p[0], p[1], p[2] + 0.004] });
+    tabTransforms.push({ pos: [p[0], p[1] + 0.007, p[2] - 0.007] });
+  }
+  addInstancedSet(dashGroup, new THREE.BoxGeometry(0.060, 0.0032, 0.014), lowerPlasticMat, louverTransforms);
+  addInstancedSet(dashGroup, new THREE.BoxGeometry(0.0038, 0.056, 0.012), darkRubberMat, vaneTransforms);
+  addInstancedSet(dashGroup, new THREE.BoxGeometry(0.012, 0.007, 0.009), satinSilverMat, tabTransforms);
+
+  // Lower HVAC Climate Control Cluster (3 tactile knurled rotary dials w/ chrome bezels + 4x4 rotary switch!)
   const hvacFace = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.115, 0.03), darkRubberMat);
   hvacFace.position.set(0, 1.005, 0.862);
   dashGroup.add(hvacFace);
 
-  const hvacKnobGeom = new THREE.CylinderGeometry(0.021, 0.024, 0.024, 16);
-  hvacKnobGeom.rotateX(Math.PI / 2);
-  addInstancedSet(dashGroup, hvacKnobGeom, satinSilverMat, [
-    { pos: [-0.102, 1.005, 0.838] },
-    { pos: [0, 1.005, 0.838] },
-    { pos: [0.102, 1.005, 0.838] },
-    { pos: [0.248, 1.095, 0.855], scale: [0.80, 0.80, 0.85] } // Authentic 2009 F-150 4x4 Selector (2H / 4H / 4L)
-  ]);
+  const dialCenters = [
+    { pos: [-0.102, 1.005, 0.838], scale: 1.0, tickRot: -0.45 },
+    { pos: [0, 1.005, 0.838], scale: 1.06, tickRot: 0.15 },
+    { pos: [0.102, 1.005, 0.838], scale: 1.0, tickRot: 0.55 },
+    { pos: [0.248, 1.095, 0.855], scale: 0.82, tickRot: -0.35 } // Authentic 2009 F-150 4x4 Selector (2H / 4H / 4L)
+  ];
+  const hvacKnobBodyGeom = new THREE.CylinderGeometry(0.0195, 0.0225, 0.024, 24);
+  hvacKnobBodyGeom.rotateX(Math.PI / 2);
+  const hvacKnobRingGeom = new THREE.TorusGeometry(0.022, 0.0032, 8, 24);
+  const hvacKnobTickGeom = new THREE.BoxGeometry(0.0036, 0.014, 0.004);
+
+  addInstancedSet(dashGroup, hvacKnobBodyGeom, dashPadMat, dialCenters.map((d) => ({
+    pos: d.pos, scale: [d.scale, d.scale, 1]
+  })));
+  addInstancedSet(dashGroup, hvacKnobRingGeom, chromeRingMat, dialCenters.map((d) => ({
+    pos: [d.pos[0], d.pos[1], d.pos[2] - 0.009], scale: [d.scale, d.scale, 1]
+  })));
+  addInstancedSet(dashGroup, hvacKnobTickGeom, switchBacklightMat, dialCenters.map((d) => ({
+    pos: [d.pos[0] + Math.sin(d.tickRot) * 0.009 * d.scale, d.pos[1] + Math.cos(d.tickRot) * 0.009 * d.scale, d.pos[2] - 0.0125],
+    rot: [0, 0, -d.tickRot],
+    scale: [d.scale, d.scale, 1]
+  })));
 
   // Steering Column Shroud, Multifunction Stalk & Animated Column Gear Shifter (P/R/N/D!)
-  const columnShroud = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.056, 0.28, 16), dashPadMat);
+  const columnShroud = new THREE.Mesh(new THREE.CylinderGeometry(0.046, 0.056, 0.28, 18), dashPadMat);
   columnShroud.rotation.x = Math.PI * 0.5 - 0.34;
   columnShroud.position.set(0.42, 1.095, 0.71);
   dashGroup.add(columnShroud);
 
   // Left Turn-Signal Stalk
-  const signalStalk = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.010, 0.135, 8), darkRubberMat);
+  const signalStalk = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.010, 0.135, 10), darkRubberMat);
   signalStalk.rotation.z = Math.PI * 0.5 - 0.18;
   signalStalk.position.set(0.525, 1.135, 0.66);
   dashGroup.add(signalStalk);
@@ -2432,22 +2994,22 @@ export function createCabInterior(THREE) {
   shifterPivot.position.set(0.36, 1.125, 0.67);
   dashGroup.add(shifterPivot);
 
-  const shifterArm = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.010, 0.175, 8), darkRubberMat);
+  const shifterArm = new THREE.Mesh(new THREE.CylinderGeometry(0.0085, 0.010, 0.175, 10), darkRubberMat);
   shifterArm.rotation.z = -Math.PI * 0.5 + 0.32;
   shifterArm.position.set(-0.08, 0.032, -0.01);
   shifterPivot.add(shifterArm);
 
-  const shifterHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.013, 0.065, 10), dashPadMat);
+  const shifterHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.0155, 0.0135, 0.068, 14), steeringLeatherMat);
   shifterHandle.rotation.z = -Math.PI * 0.5 + 0.32;
   shifterHandle.position.set(-0.165, 0.06, -0.015);
   shifterPivot.add(shifterHandle);
 
-  const towHaulTip = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.012, 10), satinSilverMat);
+  const towHaulTip = new THREE.Mesh(new THREE.CylinderGeometry(0.010, 0.010, 0.012, 12), chromeRingMat);
   towHaulTip.rotation.z = -Math.PI * 0.5 + 0.32;
   towHaulTip.position.set(-0.198, 0.072, -0.017);
   shifterPivot.add(towHaulTip);
 
-  // Animated 4-Spoke 2009 Ford F-150 Steering Wheel (ergonomic tilt leaving ENTIRE glowing gauge cluster & CHK OIL unobstructed!)
+  // Animated Stitched-Leather 4-Spoke 2009 F-150 Steering Wheel w/ Satin-Silver Spokes!
   const steeringTiltGroup = new THREE.Group();
   steeringTiltGroup.position.set(0.42, 1.145, 0.555);
   steeringTiltGroup.rotation.x = 0.36;
@@ -2456,77 +3018,170 @@ export function createCabInterior(THREE) {
   const steeringSpinGroup = new THREE.Group();
   steeringTiltGroup.add(steeringSpinGroup);
 
-  // Grippy leather/vinyl outer rim
-  const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.168, 0.0185, 14, 36), darkRubberMat);
+  // Hand-stitched pebbled leather steering wheel rim (normalMap + roughnessMap!)
+  const wheelRim = new THREE.Mesh(new THREE.TorusGeometry(0.168, 0.019, 18, 48), steeringLeatherMat);
   steeringSpinGroup.add(wheelRim);
 
-  // Sculpted 4 Spokes (2 horizontal upper w/ cruise switches + 2 angled lower)
-  const spokeHoriz = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.040, 0.022), dashPadMat);
+  // Sculpted ergonomic 10-and-2 upper rim thumb bolsters
+  const thumbBolsterGeom = new THREE.SphereGeometry(0.0205, 12, 10);
+  for (const side of [1, -1]) {
+    const ang = side > 0 ? 0.52 : Math.PI - 0.52;
+    const thumbPad = new THREE.Mesh(thumbBolsterGeom, steeringLeatherMat);
+    thumbPad.scale.set(1.0, 1.45, 0.92);
+    thumbPad.position.set(Math.cos(ang) * 0.162, Math.sin(ang) * 0.162, -0.002);
+    thumbPad.rotation.z = ang - Math.PI * 0.5;
+    steeringSpinGroup.add(thumbPad);
+  }
+
+  // Sculpted 4 Spokes w/ Brushed Satin-Silver Metallic Trim Bezels & Tactile Cruise/Audio Switch Pods!
+  const spokeHoriz = new THREE.Mesh(new THREE.BoxGeometry(0.312, 0.042, 0.022), dashPadMat);
   spokeHoriz.position.set(0, 0.004, 0.008);
   steeringSpinGroup.add(spokeHoriz);
 
   for (const side of [1, -1]) {
-    const cruisePod = new THREE.Mesh(new THREE.BoxGeometry(0.052, 0.030, 0.016), satinSilverMat);
-    cruisePod.position.set(side * 0.104, 0.006, -0.008);
-    steeringSpinGroup.add(cruisePod);
+    // Brushed satin-silver horizontal spoke inlay plate framing tactile switches
+    const silverHorizTrim = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.036, 0.014), satinSilverMat);
+    silverHorizTrim.position.set(side * 0.106, 0.005, -0.005);
+    steeringSpinGroup.add(silverHorizTrim);
 
-    const lowerSpoke = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.132, 0.020), dashPadMat);
+    // Tactile dark cruise-control (left) / SYNC-audio (right) button pads on silver spoke
+    const switchFace = new THREE.Mesh(new THREE.BoxGeometry(0.046, 0.024, 0.008), darkRubberMat);
+    switchFace.position.set(side * 0.104, 0.005, -0.012);
+    steeringSpinGroup.add(switchFace);
+
+    // Angled lower spoke core + sculpted brushed satin-silver accent strip!
+    const lowerSpoke = new THREE.Mesh(new THREE.BoxGeometry(0.034, 0.136, 0.020), dashPadMat);
     lowerSpoke.position.set(side * 0.050, -0.088, 0.008);
     lowerSpoke.rotation.z = side * 0.34;
     steeringSpinGroup.add(lowerSpoke);
+
+    const silverLowerTrim = new THREE.Mesh(new THREE.BoxGeometry(0.024, 0.118, 0.012), satinSilverMat);
+    silverLowerTrim.position.set(side * 0.050, -0.088, -0.003);
+    silverLowerTrim.rotation.z = side * 0.34;
+    steeringSpinGroup.add(silverLowerTrim);
   }
 
-  // Center Airbag Horn Pad + Crisp Ford Blue Oval Emblem (0.016m clear separation from hub core!)
-  const hornPad = new THREE.Mesh(new THREE.CylinderGeometry(0.078, 0.086, 0.038, 22), dashPadMat);
-  hornPad.rotation.x = Math.PI * 0.5;
+  // Beveled Center Airbag Horn Pad + Chrome Oval Ring + Crisp Ford Blue Oval Emblem
+  const hornPadPts = [
+    new THREE.Vector2(0.001, -0.020),
+    new THREE.Vector2(0.068, -0.020),
+    new THREE.Vector2(0.080, -0.013),
+    new THREE.Vector2(0.086, 0.002),
+    new THREE.Vector2(0.088, 0.018)
+  ];
+  const hornPadGeom = new THREE.LatheGeometry(hornPadPts, 28);
+  hornPadGeom.rotateX(Math.PI * 0.5);
+  const hornPad = new THREE.Mesh(hornPadGeom, dashPadMat);
   hornPad.position.set(0, 0.002, -0.004);
   steeringSpinGroup.add(hornPad);
+
+  const wheelOvalRingGeom = new THREE.TorusGeometry(0.038, 0.0032, 8, 24);
+  wheelOvalRingGeom.scale(1.12, 0.48, 0.85);
+  const wheelOvalRing = new THREE.Mesh(wheelOvalRingGeom, chromeRingMat);
+  wheelOvalRing.position.set(0, 0.004, -0.0255);
+  steeringSpinGroup.add(wheelOvalRing);
 
   const wheelOvalMat = new THREE.MeshStandardMaterial({
     map: texFordOval,
     transparent: true,
-    roughness: 0.22,
-    metalness: 0.45
+    roughness: 0.18,
+    metalness: 0.52
   });
   const wheelOval = new THREE.Mesh(new THREE.PlaneGeometry(0.082, 0.038), wheelOvalMat);
-  wheelOval.position.set(0, 0.004, -0.028);
+  wheelOval.position.set(0, 0.004, -0.0275);
   wheelOval.rotation.y = Math.PI;
   steeringSpinGroup.add(wheelOval);
 
   // ============================================================================
-  // 3. CLOTH BUCKET SEATS, CENTER FOLD-DOWN CONSOLE & ICED COFFEE CUP
+  // 3. CONTOURED WOVEN-CLOTH BUCKET SEATS, STITCHED CONSOLE LID & ICED COFFEE CUP
   // ============================================================================
   const seatsGroup = new THREE.Group();
   seatsGroup.name = 'SeatsAndConsole';
   group.add(seatsGroup);
 
-  addInstancedSet(seatsGroup, new THREE.BoxGeometry(0.52, 0.14, 0.50), seatClothMat, [
-    { pos: [0.44, 0.88, 0.40], rot: [-0.05, 0, 0] },
-    { pos: [-0.44, 0.88, 0.40], rot: [-0.05, 0, 0] }
+  // Contoured bucket seat cushions (center woven cloth insert + raised sculpted thigh bolsters!)
+  // Keeps exact cushion top plane (y ≈ 0.95) so Road Atlas on passenger seat rests cleanly w/ zero clip!
+  addInstancedSet(seatsGroup, new THREE.BoxGeometry(0.36, 0.135, 0.50), seatClothMat, [
+    { pos: [0.44, 0.878, 0.40], rot: [-0.05, 0, 0] },
+    { pos: [-0.44, 0.878, 0.40], rot: [-0.05, 0, 0] }
   ]);
-  addInstancedSet(seatsGroup, new THREE.BoxGeometry(0.50, 0.58, 0.13), seatClothMat, [
+  const thighBolsterGeom = new THREE.BoxGeometry(0.095, 0.155, 0.49);
+  addInstancedSet(seatsGroup, thighBolsterGeom, seatBolsterMat, [
+    { pos: [0.645, 0.892, 0.40], rot: [-0.05, 0, 0.14] },
+    { pos: [0.235, 0.892, 0.40], rot: [-0.05, 0, -0.14] },
+    { pos: [-0.235, 0.892, 0.40], rot: [-0.05, 0, 0.14] },
+    { pos: [-0.645, 0.892, 0.40], rot: [-0.05, 0, -0.14] }
+  ]);
+
+  // Contoured bucket seat backrests (woven twill center + angled lateral torso bolsters!)
+  addInstancedSet(seatsGroup, new THREE.BoxGeometry(0.35, 0.58, 0.125), seatClothMat, [
     { pos: [0.44, 1.22, 0.13], rot: [-0.18, 0, 0] },
     { pos: [-0.44, 1.22, 0.13], rot: [-0.18, 0, 0] }
   ]);
-  addInstancedSet(seatsGroup, new THREE.BoxGeometry(0.24, 0.17, 0.11), seatClothMat, [
-    { pos: [0.44, 1.59, 0.06], rot: [-0.06, 0, 0] },
-    { pos: [-0.44, 1.59, 0.06], rot: [-0.06, 0, 0] }
+  const torsoBolsterGeom = new THREE.BoxGeometry(0.095, 0.55, 0.148);
+  addInstancedSet(seatsGroup, torsoBolsterGeom, seatBolsterMat, [
+    { pos: [0.635, 1.215, 0.155], rot: [-0.18, -0.18, 0] },
+    { pos: [0.245, 1.215, 0.155], rot: [-0.18, 0.18, 0] },
+    { pos: [-0.245, 1.215, 0.155], rot: [-0.18, -0.18, 0] },
+    { pos: [-0.635, 1.215, 0.155], rot: [-0.18, 0.18, 0] }
   ]);
 
-  // Center Fold-Down Console / Armrest Desk + Twin Cupholders + Iced Coffee Cup
+  // Beveled contoured headrests + twin brushed-chrome headrest guide posts!
+  const headrestShape = createRoundedRectShape(THREE, 0.22, 0.15, 0.036);
+  const headrestGeom = new THREE.ExtrudeGeometry(headrestShape, {
+    depth: 0.088,
+    bevelEnabled: true,
+    bevelThickness: 0.016,
+    bevelSize: 0.014,
+    bevelSegments: 3
+  });
+  headrestGeom.translate(0, 0, -0.044);
+  addInstancedSet(seatsGroup, headrestGeom, seatBolsterMat, [
+    { pos: [0.44, 1.60, 0.06], rot: [-0.06, 0, 0] },
+    { pos: [-0.44, 1.60, 0.06], rot: [-0.06, 0, 0] }
+  ]);
+  const headrestPostGeom = new THREE.CylinderGeometry(0.006, 0.006, 0.075, 8);
+  addInstancedSet(seatsGroup, headrestPostGeom, chromeRingMat, [
+    { pos: [0.385, 1.505, 0.078], rot: [-0.12, 0, 0] },
+    { pos: [0.495, 1.505, 0.078], rot: [-0.12, 0, 0] },
+    { pos: [-0.385, 1.505, 0.078], rot: [-0.12, 0, 0] },
+    { pos: [-0.495, 1.505, 0.078], rot: [-0.12, 0, 0] }
+  ]);
+
+  // Center Fold-Down Console / French-Stitched Beveled Armrest Lid + Chrome-Rimmed Twin Cupholders + Iced Coffee Cup
   const consoleBase = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.62), lowerPlasticMat);
   consoleBase.position.set(0, 0.86, 0.42);
   seatsGroup.add(consoleBase);
 
-  const consoleLid = new THREE.Mesh(new THREE.BoxGeometry(0.31, 0.06, 0.42), dashPadMat);
-  consoleLid.position.set(0, 1.00, 0.34);
+  const consoleLidShape = createRoundedRectShape(THREE, 0.285, 0.395, 0.032);
+  const consoleLidGeom = new THREE.ExtrudeGeometry(consoleLidShape, {
+    depth: 0.044,
+    bevelEnabled: true,
+    bevelThickness: 0.012,
+    bevelSize: 0.012,
+    bevelSegments: 3
+  });
+  consoleLidGeom.rotateX(-Math.PI / 2); // Shape X -> X, Shape Y -> +Z, Depth -> +Y
+  const consoleLid = new THREE.Mesh(consoleLidGeom, consoleLeatherMat);
+  consoleLid.position.set(0, 0.974, 0.34);
   consoleLid.receiveShadow = true;
   seatsGroup.add(consoleLid);
 
-  // Forward cupholder tray
+  const consoleLatch = new THREE.Mesh(new THREE.BoxGeometry(0.068, 0.016, 0.014), satinSilverMat);
+  consoleLatch.position.set(0, 0.992, 0.556);
+  seatsGroup.add(consoleLatch);
+
+  // Forward cupholder tray w/ twin chrome-bezel cupholder wells
   const cupTray = new THREE.Mesh(new THREE.BoxGeometry(0.30, 0.04, 0.22), darkRubberMat);
   cupTray.position.set(0, 0.99, 0.64);
   seatsGroup.add(cupTray);
+
+  const cupRingGeom = new THREE.TorusGeometry(0.043, 0.004, 8, 22);
+  cupRingGeom.rotateX(Math.PI / 2);
+  addInstancedSet(seatsGroup, cupRingGeom, satinSilverMat, [
+    { pos: [0.075, 1.012, 0.65] },
+    { pos: [-0.075, 1.012, 0.65] }
+  ]);
 
   // Iced Coffee Cup sitting in passenger-side front cupholder!
   const coffeeCupMat = new THREE.MeshStandardMaterial({
@@ -2589,14 +3244,25 @@ export function createCabInterior(THREE) {
   registerInteractive(radioLcd, 'radio', '2009 Ford Stereo · Click to Tune');
   radioGroup.add(radioLcd);
 
-  // Tactile Volume/Power Knob (+X) & Tune Knob (-X)
+  // Tactile Volume/Power Knob (+X) & Tune Knob (-X) w/ brushed steel texture & chrome outer bezel rings!
+  const cdSlotBezel = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.012, 0.008), satinSilverMat);
+  cdSlotBezel.position.set(0, -0.025, -0.020);
+  radioGroup.add(cdSlotBezel);
+  const cdSlotDark = new THREE.Mesh(new THREE.BoxGeometry(0.195, 0.005, 0.004), darkRubberMat);
+  cdSlotDark.position.set(0, -0.025, -0.0235);
+  radioGroup.add(cdSlotDark);
+
   const radioKnobMat = new THREE.MeshStandardMaterial({
-    color: 0x8e99a6,
-    roughness: 0.28,
-    metalness: 0.72
+    color: 0x9aa5b4,
+    normalMap: pbrBrushedSteel?.normalMap || null,
+    normalScale: new THREE.Vector2(0.45, 0.45),
+    roughnessMap: pbrBrushedSteel?.roughnessMap || null,
+    roughness: 0.26,
+    metalness: 0.78
   });
-  const radioKnobGeom = new THREE.CylinderGeometry(0.017, 0.020, 0.024, 16);
+  const radioKnobGeom = new THREE.CylinderGeometry(0.0175, 0.021, 0.025, 22);
   radioKnobGeom.rotateX(Math.PI / 2);
+  const radioKnobRingGeom = new THREE.TorusGeometry(0.0195, 0.0026, 8, 22);
 
   const volKnob = new THREE.Mesh(radioKnobGeom, radioKnobMat);
   volKnob.position.set(0.145, -0.056, -0.026);
@@ -2604,11 +3270,19 @@ export function createCabInterior(THREE) {
   registerInteractive(volKnob, 'radio', 'Radio Power / Volume');
   radioGroup.add(volKnob);
 
+  const volRing = new THREE.Mesh(radioKnobRingGeom, chromeRingMat);
+  volRing.position.set(0, 0, -0.011);
+  volKnob.add(volRing);
+
   const tuneKnob = new THREE.Mesh(radioKnobGeom, radioKnobMat);
   tuneKnob.position.set(-0.145, -0.056, -0.026);
   tuneKnob.userData.cabAction = 'radio_next';
   registerInteractive(tuneKnob, 'radio', 'Tune Next FM Station');
   radioGroup.add(tuneKnob);
+
+  const tuneRing = new THREE.Mesh(radioKnobRingGeom, chromeRingMat);
+  tuneRing.position.set(0, 0, -0.011);
+  tuneKnob.add(tuneRing);
 
   // 5 Glowing Physical Preset Buttons [1..5]
   const radioPresetMeshes = [];
@@ -2825,6 +3499,9 @@ export function createCabInterior(THREE) {
   const gloveDoorMat = new THREE.MeshStandardMaterial({
     color: 0x3f434a,
     map: texDashGrain,
+    normalMap: pbrDashTex?.normalMap || null,
+    normalScale: new THREE.Vector2(0.60, 0.60),
+    roughnessMap: pbrDashTex?.roughnessMap || null,
     roughness: 0.78,
     metalness: 0.06
   });
@@ -3179,23 +3856,35 @@ export function createCabInterior(THREE) {
 
   function dispose() {
     radio.dispose();
+    // Dispose ONLY cab-owned textures (never shared cached textures owned by pbr-materials.js!)
     const textures = [
-      texDashGrain, texSeatCloth, texFordOval, texAirFresh, texRearMirror, texRoadAtlas,
+      texDashGrain,
+      texSeatCloth.map, texSeatCloth.normalMap, texSeatCloth.roughnessMap,
+      texSteeringLeather.map, texSteeringLeather.normalMap, texSteeringLeather.roughnessMap,
+      texConsoleLeather.map, texConsoleLeather.normalMap, texConsoleLeather.roughnessMap,
+      texSpeakerGrille.map, texSpeakerGrille.normalMap,
+      texWindshieldFrit,
+      texFordOval, texAirFresh, texRearMirror, texRoadAtlas,
       texParkingPass, texMiniPoster, texHotelCard, texHoodLatch,
       gaugeTex, radioTex, phoneTex, clipboardTex
     ];
     for (const t of textures) {
       if (t && typeof t.dispose === 'function') t.dispose();
     }
+    const disposedGeoms = new Set();
+    const disposedMats = new Set();
     group.traverse((obj) => {
-      if (obj.geometry && typeof obj.geometry.dispose === 'function') {
+      if (obj.geometry && typeof obj.geometry.dispose === 'function' && !disposedGeoms.has(obj.geometry)) {
+        disposedGeoms.add(obj.geometry);
         obj.geometry.dispose();
       }
       if (obj.material) {
-        if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m && typeof m.dispose === 'function' && m.dispose());
-        } else if (typeof obj.material.dispose === 'function') {
-          obj.material.dispose();
+        const list = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (const m of list) {
+          if (m && typeof m.dispose === 'function' && !disposedMats.has(m)) {
+            disposedMats.add(m);
+            m.dispose();
+          }
         }
       }
     });

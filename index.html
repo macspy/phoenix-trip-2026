@@ -22,7 +22,9 @@
   {
     "imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/",
+      "3d-tiles-renderer": "https://cdn.jsdelivr.net/npm/3d-tiles-renderer@0.4.7/+esm",
+      "3d-tiles-renderer/plugins": "https://cdn.jsdelivr.net/npm/3d-tiles-renderer@0.4.7/plugins/+esm"
     }
   }
   </script>
@@ -85,6 +87,11 @@
         <span class="mode-ic" aria-hidden="true">📍</span>
         <span id="btn-travel-label">Fast Travel</span>
       </button>
+
+      <button type="button" class="mode-btn mode-earth" id="btn-real3d" title="Toggle LIVE Google Earth Photorealistic 3D Tiles ↔ Custom Walk-In World" aria-pressed="false">
+        <span class="mode-ic" aria-hidden="true">🌍</span>
+        <span id="btn-real3d-label">Real Earth 3D</span>
+      </button>
     </nav>
 
     <div class="hud-tl-sub">
@@ -100,6 +107,11 @@
             <rect x="1" y="5" width="15" height="14" rx="2" ry="2" />
           </svg>
           <span id="btn-cam-label">Chase</span>
+        </button>
+
+        <button type="button" class="util-pill util-graphics" id="btn-graphics" title="AAA Graphics, Lighting &amp; Time of Day Settings" aria-label="Graphics settings" aria-expanded="false" aria-controls="graphics-popover">
+          <span aria-hidden="true">⚙️</span>
+          <span id="btn-graphics-label">Graphics</span>
         </button>
 
         <button type="button" class="util-pill util-icon" id="btn-audio" title="Toggle 5.4L V8 engine &amp; desert audio (M)" aria-label="Toggle engine sound" aria-pressed="false">
@@ -146,6 +158,12 @@
         </div>
       </div>
     </div>
+
+    <!-- Real Earth 3D GPS Location Selector (visible ONLY when Real Earth 3D mode is active) -->
+    <nav id="real3d-loc-bar" class="real3d-loc-bar" aria-label="Real Earth 3D GPS Locations" hidden>
+      <span class="real3d-badge mono-num" aria-hidden="true">LIVE 3D</span>
+      <div id="real3d-loc-chips" class="real3d-loc-chips"></div>
+    </nav>
   </header>
 
   <!-- Desktop Keyboard Controls Popover -->
@@ -164,6 +182,68 @@
       <span><kbd>R</kbd></span><span>Center Windshield View</span>
     </div>
   </div>
+
+  <!-- AAA Graphics & Lighting Settings Popover -->
+  <section id="graphics-popover" class="graphics-popover" role="dialog" aria-label="AAA Graphics Settings" hidden>
+    <div class="gfx-head">
+      <div class="gfx-title-wrap">
+        <span class="gfx-title">Graphics &amp; Lighting</span>
+        <span id="gfx-quality-badge" class="gfx-quality-badge mono-num">ULTRA</span>
+      </div>
+      <button type="button" class="vc-mini-btn" id="btn-graphics-close" title="Close graphics settings" aria-label="Close graphics settings">✕</button>
+    </div>
+
+    <div class="gfx-section">
+      <div class="gfx-label mono-num">QUALITY PRESET</div>
+      <div class="gfx-seg" role="group" aria-label="Graphics Quality Preset">
+        <button type="button" class="gfx-seg-btn active" data-gfx-quality="ultra">ULTRA</button>
+        <button type="button" class="gfx-seg-btn" data-gfx-quality="high">HIGH</button>
+        <button type="button" class="gfx-seg-btn" data-gfx-quality="mobile">MOBILE</button>
+      </div>
+    </div>
+
+    <div class="gfx-section">
+      <div class="gfx-label mono-num">TIME OF DAY</div>
+      <div class="gfx-tod-row" role="group" aria-label="Time of Day">
+        <button type="button" class="gfx-tod-btn active" data-gfx-tod="auto">Auto</button>
+        <button type="button" class="gfx-tod-btn" data-gfx-tod="morning">Morning</button>
+        <button type="button" class="gfx-tod-btn" data-gfx-tod="noon">Noon</button>
+        <button type="button" class="gfx-tod-btn" data-gfx-tod="golden">Golden Hour</button>
+        <button type="button" class="gfx-tod-btn" data-gfx-tod="night">Night</button>
+      </div>
+    </div>
+
+    <div class="gfx-section">
+      <div class="gfx-label mono-num">RENDER FEATURES</div>
+      <div class="gfx-toggles">
+        <button type="button" class="gfx-toggle is-on" data-gfx-opt="gtao" role="switch" aria-checked="true">
+          <span class="gfx-tog-lbl">GTAO Shadows</span>
+          <span class="gfx-switch" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="gfx-toggle is-on" data-gfx-opt="bloom" role="switch" aria-checked="true">
+          <span class="gfx-tog-lbl">Bloom &amp; Flare</span>
+          <span class="gfx-switch" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="gfx-toggle is-on" data-gfx-opt="clouds" role="switch" aria-checked="true">
+          <span class="gfx-tog-lbl">Volumetric Clouds</span>
+          <span class="gfx-switch" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="gfx-toggle" data-gfx-opt="dof" role="switch" aria-checked="false">
+          <span class="gfx-tog-lbl">Depth of Field</span>
+          <span class="gfx-switch" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="gfx-toggle is-on" data-gfx-opt="living" role="switch" aria-checked="true">
+          <span class="gfx-tog-lbl">AI Crowds &amp; Traffic</span>
+          <span class="gfx-switch" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="gfx-stats-bar">
+      <span class="gfx-stats-dot" aria-hidden="true"></span>
+      <span id="gfx-stats-readout" class="gfx-stats-readout mono-num">-- FPS · -- draws · -- tris</span>
+    </div>
+  </section>
 
   <!-- ======================================================================
        TOP-CENTER: GTA-STYLE LOCATION TITLE CARD + AUTO-FADING HINTS
@@ -301,6 +381,13 @@
     <button type="button" class="cab-chip" data-cab-look="visor_pass"><span aria-hidden="true">🅿️</span><span>Visor</span></button>
     <button type="button" class="cab-chip" data-cab-look="glovebox"><span aria-hidden="true">🏨</span><span>Stay</span></button>
     <button type="button" class="cab-chip" data-cab-look="hood_latch"><span aria-hidden="true">🔧</span><span>Hood</span></button>
+  </div>
+
+  <!-- Mandatory Google Photorealistic 3D Tiles Attribution Watermark (visible ONLY in Real Earth 3D mode) -->
+  <div id="real3d-attribution" class="real3d-attribution" role="contentinfo" aria-label="Google 3D Tiles Attribution" hidden>
+    <span class="real3d-attr-google" aria-hidden="true">Google</span>
+    <span class="real3d-attr-sep" aria-hidden="true">·</span>
+    <span id="real3d-attribution-text" class="real3d-attr-text">Map data ©2026 Google · Photorealistic 3D Tiles</span>
   </div>
 
   <!-- Contextual 3D Venue / F-150 Orbit Inspection Card -->
