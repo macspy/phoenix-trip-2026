@@ -13,9 +13,12 @@ export const SAFETY_FLOOR_GAL = 4.0;
 export const HOME_REPLACEMENT_PRICE = 4.839; // Costco #677 Burbank Reg 87
 
 export const EXTERNAL_LINKS = {
-  wedScenicNav: "https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&waypoints=7157+Sepulveda+Blvd,+Van+Nuys,+CA+91405%7C45761+Dillon+Rd,+Coachella,+CA+92236%7C760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346%7CSalome,+AZ+85348%7CWickenburg,+AZ+85390&travelmode=driving",
-  wedScenicSuitNav: "https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&waypoints=7157+Sepulveda+Blvd,+Van+Nuys,+CA+91405%7C4323+Mills+Cir,+Ontario,+CA+91764%7C45761+Dillon+Rd,+Coachella,+CA+92236%7C760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346%7CSalome,+AZ+85348%7CWickenburg,+AZ+85390&travelmode=driving",
-  wedDirectNav: "https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&waypoints=7157+Sepulveda+Blvd,+Van+Nuys,+CA+91405%7C45761+Dillon+Rd,+Coachella,+CA+92236%7C760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346&travelmode=driving",
+  wedScenicNav: "https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&waypoints=1099+E+Hospitality+Ln,+San+Bernardino,+CA+92408%7C45761+Dillon+Rd,+Coachella,+CA+92236%7C760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346%7CSalome,+AZ+85348%7CWickenburg,+AZ+85390&travelmode=driving",
+  wedScenicSuitNav: "https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&waypoints=4323+Mills+Cir,+Ontario,+CA+91764%7C1099+E+Hospitality+Ln,+San+Bernardino,+CA+92408%7C45761+Dillon+Rd,+Coachella,+CA+92236%7C760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346%7CSalome,+AZ+85348%7CWickenburg,+AZ+85390&travelmode=driving",
+  wedDirectNav: "https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&waypoints=1099+E+Hospitality+Ln,+San+Bernardino,+CA+92408%7C45761+Dillon+Rd,+Coachella,+CA+92236%7C760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346&travelmode=driving",
+  costcoSanBernardinoNav: "https://www.google.com/maps/dir/?api=1&destination=1099+E+Hospitality+Ln,+San+Bernardino,+CA+92408&travelmode=driving",
+  costcoFontanaNav: "https://www.google.com/maps/dir/?api=1&destination=16505+Sierra+Lakes+Pkwy,+Fontana,+CA+92336&travelmode=driving",
+  jacksonsPhxWashNav: "https://www.google.com/maps/dir/?api=1&destination=1954+E+Highland+Ave,+Phoenix,+AZ+85016&travelmode=driving",
   wedKingSuitNav: "https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&waypoints=7157+Sepulveda+Blvd,+Van+Nuys,+CA+91405%7C4323+Mills+Cir,+Ontario,+CA+91764%7C45761+Dillon+Rd,+Coachella,+CA+92236%7C760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346&travelmode=driving",
   monReturnNav: "https://www.google.com/maps/dir/?api=1&origin=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&destination=Studio+City,+CA+91604&waypoints=760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346%7C34.137734,-117.240295&travelmode=driving",
   myMapViewer: "https://www.google.com/maps/d/viewer?mid=18p3_lq6B_wdgZq7FvTKMMUJv9k79v-Y",
@@ -85,6 +88,28 @@ export const STATIONS = [
     lon: -118.32416,
     mapsUrl: "https://www.google.com/maps/search/?api=1&query=Costco+Gas,+1051+W+Burbank+Blvd,+Burbank,+CA+91506",
     note: "Optional LA fuel-only splash (11–12.6 gal) if gauge calls for an early stop — not the tire stop. Visa or PIN Debit + Costco card."
+  },
+  {
+    id: "costco_sanbernardino",
+    name: "Costco #690 San Bernardino",
+    shortName: "Costco San Bern.",
+    state: "CA",
+    mile: 74.0,
+    price: 4.499,
+    brand: "costco",
+    role: "REQUIRED Safe Splash",
+    isPrimary: true,
+    isCrown: false,
+    isE15Excluded: false,
+    lovesEligible: false,
+    paypalEligible: false,
+    gasBuddyEligible: false,
+    hours: "M–F 5:30a–10p PT (I-10 Ex 74)",
+    address: "1099 E Hospitality Ln, San Bernardino, CA",
+    lat: 34.0653,
+    lon: -117.2654,
+    mapsUrl: "https://www.google.com/maps/dir/?api=1&destination=1099+E+Hospitality+Ln,+San+Bernardino,+CA+92408&travelmode=driving",
+    note: "REQUIRED BEFORE SAN GORGONIO CLIMB! Arrives ~74 mi from Valley Village (~3.1–3.6g left). Splash 7–8 gal (~$32–$36) + dump trash to reach Love's Coachella safely (or 16 gal to skip Coachella fuel)."
   },
   {
     id: "costco_fontana",
@@ -432,48 +457,39 @@ export function computeFuelScenario({ route = "Scenic_B1_US60", tank = 36, mpg =
 export const DAYS = {
   wed: {
     shortDay: "Wed 16",
-    label: "Desert Drive",
-    title: "Wednesday, Dec 16 — Rested Start, Wash, Tires & Optional Suit/Wickenburg",
-    weather: "66–76°F Sunny · Drive Times PT · Event Times PHX (+1 hr)",
+    label: "Live Drive",
+    title: "Wednesday, Dec 16 — Live Valley Village Launch (Odo 74,920.7 · 9.34g Est)",
+    weather: "66–76°F Sunny · Live Recalculated Fuel Plan",
     rows: [
       {
-        t: "8:15 AM PT",
-        st: "Rested Morning",
-        title: "Dryer → Pack → Shower (No Rushing)",
-        desc: "Move laundry to dryer first, pack dry gear, shower, then pack dry clothes. Grab wallet, printed Quad-Fold parking pass, Photo ID & offline ticket. Rest more if tired.",
+        t: "2:15 PM PT",
+        st: "DONE · Odo 74,920.7",
+        title: "Valley Village Launch Fill ($50 @ $5.995 = 8.34 gal)",
+        desc: "Replaced Burbank Costco; skipping LA car wash (washing in Phoenix). Est ~9.34 gal total (dash 115 mi @ 13 MPG). DO NOT push to Coachella (~143 mi) — stop at Costco San Bernardino BEFORE San Gorgonio Pass!",
         flyTo: 0,
-        flyLabel: "View Studio City in 3D →"
-      },
-      {
-        t: "9:30–10:15a PT",
-        st: "Required Stop",
-        title: "Sud's Up Express Car Wash + Level-Ground Oil Check",
-        desc: "7157 Sepulveda Blvd, Van Nuys (7 AM–8 PM daily). Drive-through wash, toss trash, free vacuum & wipe-down. Check 5W-20 oil engine-off on level ground after settling (25–35 min + queue). Optional fuel-only splash at Costco #677 Burbank ($4.839) if gauge calls for it.",
-        flyTo: 7.5,
-        flyLabel: "View Burbank Area in 3D →",
+        flyLabel: "View Launch in 3D →",
         actions: [
-          { label: "Sud's Up Nav →", href: EXTERNAL_LINKS.sudsUpNav },
-          { label: "Wed Direct I-10 Nav →", primary: true, href: EXTERNAL_LINKS.wedDirectNav },
-          { label: "Wed Scenic US-60 Nav", href: EXTERNAL_LINKS.wedScenicNav }
+          { label: "Scenic US-60 Nav →", primary: true, href: EXTERNAL_LINKS.wedScenicNav },
+          { label: "Direct I-10 (-40m)", href: EXTERNAL_LINKS.wedDirectNav }
         ]
       },
       {
-        t: "~11:15 AM PT",
-        st: "Conditional Suit Stop",
-        title: "Men's Suits King Fashion (Ontario, ~1.1 mi off I-10)",
-        desc: "4323 Mills Cir #103 (M–F 11a–8p; some listings 10a; suits from $139 / bundles $199.99+). CALL (323) 747-4157 BEFORE exiting I-10 to confirm ≤$500 navy/charcoal suit + while-you-wait hem (or Phoenix tailor by Fri). Nearby backup: Suit Emporium Ontario Mills (909) 483-7848 (10a–8p, from $199.99). Sat priority: navy suit + red tie.",
+        t: "~3:30 PM PT",
+        st: "REQUIRED · Mi ~74",
+        title: "Costco #690 San Bernardino ($4.499 · I-10 Ex 74) + Trash Dump",
+        desc: "1099 E Hospitality Ln (open till 10 PM). Arrives w/ ~41 mi (~3.1–3.6g) reserve before the 2,600-ft climb! Splash 7–8 gal (~$32–$36) + dump trash to hit Coachella cleanly (early backup: Costco Fontana Mi 58). Optional Ontario suit stop right before at I-10 Ex 59 (King Fashion (323) 747-4157, open till 8p).",
         flyTo: 58.2,
         flyLabel: "View IE Corridor in 3D →",
         actions: [
-          { label: "King Fashion Info →", href: EXTERNAL_LINKS.kingFashion },
-          { label: "Route w/ Ontario Stop", href: EXTERNAL_LINKS.wedKingSuitNav }
+          { label: "Costco San Bern Nav →", primary: true, href: EXTERNAL_LINKS.costcoSanBernardinoNav },
+          { label: "Scenic + Ontario Suit", href: EXTERNAL_LINKS.wedScenicSuitNav }
         ]
       },
       {
-        t: "~12:30 PM PT",
-        st: "I-10 Exit 146 (24/7)",
-        title: "Love's #207 Coachella — Fuel, Restroom, Food & Tire PSI",
-        desc: "45-761 Dillon Rd ($4.299 → $3.989 net w/ Love's App -10¢ + PayPal 5%; air pump listed). Check tires using door-placard cold PSI — do NOT bleed warm tires down to cold PSI. (Whitewater & Cactus City rest areas closed; Box Canyon Rd CLOSED.)",
+        t: "~4:45 PM PT",
+        st: "I-10 Ex 146 · Mi ~143",
+        title: "Love's #207 Coachella ($3.989* Net) + Tire PSI Check",
+        desc: "45-761 Dillon Rd (24/7). Check tire PSI (door-placard cold PSI — don't bleed warm tires!), restroom/food, splash 9.5–11 gal @ $3.989* net (Love's App -10¢ + PayPal 5%).",
         flyTo: 142.9,
         flyLabel: "View Love's Coachella in 3D →",
         actions: [
@@ -481,23 +497,23 @@ export const DAYS = {
         ]
       },
       {
-        t: "~3:15 PM MST",
-        st: "Decision Point",
-        title: "Love's #286 Quartzsite ($3.099 → $2.849 Net) + Wickenburg Call",
-        desc: "Exit 17 pure Reg 87 (skip Pilot [E15]!). Fill 100% FULL. Check live ETA while parked: take US-60 via Wickenburg if timing works; if chasing Wed badge pickup and scenic ETA is past 6:00 PM Phoenix, stay on I-10 direct or commit to Thursday morning pickup.",
+        t: "~7:30 PM MST",
+        st: "Crown Stop · Mi ~257",
+        title: "Love's #286 Quartzsite ($2.849* Net) — FILL 100% FULL!",
+        desc: "Exit 17 pure Reg 87 (SKIP Pilot #328 [E15]!). Fill full to verify 36g vs 26g tank & real MPG. Then Exit 31 → Scenic US-60 E via Salome & Wickenburg (after dark — or I-10 Direct to save 40 min).",
         flyTo: 257.2,
         flyLabel: "View Quartzsite in 3D →"
       },
       {
-        t: "5:30–7:00p MST",
-        st: "Bonus vs Fallback",
-        title: "Wed Badge Pickup (Bonus) → Check In at Sonesta Select",
-        desc: "PCC Early Check-In closes 7:00 PM Phoenix (10–10:15a PT launch + scenic puts ETA ~6:30–7:00p; Wed parking is separate from Thu–Sun garage passes). If tight, check straight into Sonesta Select Camelback (CONFIRMED · 2101 E Camelback Rd, 4 PM check-in) & pick up badge calmly Thu 9:45 AM.",
+        t: "~10:15–11p MST",
+        st: "Sonesta + PHX Wash",
+        title: "Check In at Sonesta Select · Wash Truck in Phoenix",
+        desc: "2101 E Camelback Rd (24-hr desk; call (602) 955-5200 if arriving close to/past 11 PM). Car wash 0.3 mi away: Jacksons Camelback Colonnade (1954 E Highland Ave, 8a–10p daily — ideal Thu 8 AM before 9:30a garage pass; Clean Freak 1503 W Camelback opens 7a). Badge pickup is now Thu 9:45 AM MST!",
         flyTo: "sonesta",
         flyLabel: "View Sonesta Select in 3D →",
         actions: [
           { label: "Sonesta Nav →", primary: true, href: EXTERNAL_LINKS.sonestaNav },
-          { label: "Dead Wed ($10.48)", href: EXTERNAL_LINKS.santanDeadWed }
+          { label: "Jacksons PHX Wash", href: EXTERNAL_LINKS.jacksonsPhxWashNav }
         ]
       }
     ]
@@ -727,11 +743,11 @@ export const CHECKS = [
 ];
 
 export const MAP_CORE_STOPS = [
-  { lat: 34.1999, lon: -118.4664, zoom: 13, num: "W", cls: "pine", mile: 4.2, short: "Sud's Up Van Nuys", sub: "Required Wash + Oil", k: "Required Pre-Drive Stop", t: "Sud's Up Express Car Wash", b: "7157 Sepulveda Blvd, Van Nuys · <b>7 AM–8 PM daily</b><br>Drive-through wash, trash out, free vacuum, wipe-down &amp; level-ground 5W-20 oil check (25–35 min)." },
-  { lat: 34.0725, lon: -117.5546, zoom: 13, num: "S", cls: "terra", mile: 55.0, short: "King Fashion Ontario", sub: "Call First · ≤$500 Suit", k: "Conditional Suit Stop (~1.1 mi off I-10)", t: "Men's Suits King Fashion", b: "4323 Mills Cir #103, Ontario · <b>(323) 747-4157</b> · M–F 11a–8p (some 10a)<br>CALL before exiting I-10 to verify ≤$500 navy/charcoal suit + while-you-wait hem. Backup: Suit Emporium (909) 483-7848." },
-  { lat: 33.71876, lon: -116.16844, zoom: 12, num: "2", cls: "terra", mile: 142.9, short: "Love's Coachella", sub: "$3.989* Net · Fuel + Tires", k: "Primary CA Stop · I-10 Exit 146", t: "Love's #207 Coachella (24/7)", b: "45-761 Dillon Rd · <b>$4.299</b> Reg 87 (<b>$3.989</b> net w/ Love's App + PayPal 5%)<br>Combined fuel, restroom, food &amp; <b>tire PSI check</b> (door-placard cold PSI; don't bleed warm tires!)." },
-  { lat: 33.65730, lon: -114.24123, zoom: 12, num: "★", cls: "gold", mile: 257.2, short: "Love's Quartzsite", sub: "$2.849* Net · ETA Call", k: "Crown Jewel · Wickenburg Decision Point", t: "Love's #286 Quartzsite (Exit 17)", b: "760 S Quartzsite Ave · <b>$3.099</b> Pure Reg 87 (<b>$2.849</b> net w/ Love's App + PayPal 5%)<br><b>FILL 100% FULL</b> &amp; check live ETA while parked: take US-60 Wickenburg if timing fits, else stay on I-10!" },
-  { lat: 33.5094, lon: -112.0365, zoom: 13, num: "H", cls: "pine", mile: 406.2, short: "Sonesta + Central Stn", sub: "BOTH BOOKED ✓", k: "Phoenix Basecamp · Confirmed!", t: "Sonesta Select &amp; Central Station 8'2\"", b: "<b>Sonesta Select Camelback</b> (2101 E Camelback Rd, BOOKED Deluxe King, 4 PM check-in) + <b>Central Station Garage</b> (300 N Central, 8'2\", BOOKED 4×24hr)." }
+  { lat: 34.1650, lon: -118.3960, zoom: 13, num: "0", cls: "pine", mile: 0, short: "Valley Village Start", sub: "9.34g Est · Odo 74,920.7", k: "DONE · Launch Fill ($50 @ $5.995)", t: "Valley Village Launch", b: "8.34 gal bought + ~1g est = <b>~9.34 gal</b> (dash 115 mi @ 13 MPG). Skip Burbank Costco & LA wash." },
+  { lat: 34.0653, lon: -117.2654, zoom: 13, num: "1", cls: "terra", mile: 74.0, short: "Costco San Bernardino", sub: "REQUIRED · $4.499 · 7–8g", k: "REQUIRED BEFORE SAN GORGONIO · I-10 EX 74", t: "Costco #690 San Bernardino", b: "1099 E Hospitality Ln · <b>$4.499</b> Reg 87 (open till 10p)<br>Splash <b>7–8 gal</b> + dump trash before climbing Pass! (16g if skipping Coachella gas.)" },
+  { lat: 33.71876, lon: -116.16844, zoom: 12, num: "2", cls: "terra", mile: 142.9, short: "Love's Coachella", sub: "$3.989* · Tires + 10g", k: "I-10 Exit 146 · 24/7", t: "Love's #207 Coachella", b: "45-761 Dillon Rd · <b>$3.989*</b> net (Love's -10¢ + PayPal 5%)<br><b>Tire PSI check</b> (cold placard PSI), trash, restroom &amp; 9.5–11 gal splash." },
+  { lat: 33.65730, lon: -114.24123, zoom: 12, num: "★", cls: "gold", mile: 257.2, short: "Love's Quartzsite", sub: "$2.849* · FILL 100%", k: "Crown Jewel · I-10 Exit 17", t: "Love's #286 Quartzsite ★", b: "760 S Quartzsite Ave · <b>$2.849*</b> net Pure Reg 87 (SKIP Pilot [E15]!)<br><b>FILL 100% FULL</b> → Exit 31 Scenic US-60 E via Wickenburg!" },
+  { lat: 33.5056, lon: -112.0389, zoom: 13, num: "H", cls: "pine", mile: 406.2, short: "Sonesta + PHX Wash", sub: "0.3m apart · BOOKED ✓", k: "Phoenix Arrival", t: "Sonesta Select &amp; Jacksons Wash", b: "<b>Sonesta Select</b> (2101 E Camelback, 24h desk) + <b>Jacksons Car Wash</b> (1954 E Highland, 0.3 mi, 8a–10p)." }
 ];
 
 export const MAP_EXTRAS = {

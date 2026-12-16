@@ -1,10 +1,11 @@
-const CACHE = 'desert-run-copilot-v5';
+const CACHE = 'desert-run-copilot-v6';
 const ASSETS = [
   './trip.html',
-  './trip.html?v=v5',
-  './css/trip.css?v=v5',
-  './js/trip-copilot.js?v=v5',
+  './trip.html?v=v6',
+  './css/trip.css?v=v6',
+  './js/trip-copilot.js?v=v6',
   './js/trip-data.js',
+  './track.html',
   './manifest.json'
 ];
 

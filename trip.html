@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Desert Run" />
-  <title>Desert Run · Scenic US-60 Co-Pilot</title>
+  <title>Desert Run · Live Scenic US-60 Co-Pilot</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -18,17 +18,17 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 
   <link rel="manifest" href="manifest.json" />
-  <link rel="stylesheet" href="css/trip.css?v=v5" />
+  <link rel="stylesheet" href="css/trip.css?v=v6" />
 </head>
 <body>
   <!-- Sticky Telemetry Bar -->
   <header class="hud-top">
     <div class="hud-top-in">
       <div class="logo">
-        <span class="logo-dot"></span>
+        <span class="logo-dot" id="live-dot"></span>
         <div>
           <div class="logo-name">DESERT RUN</div>
-          <div class="logo-sub mono">SCENIC US-60 · F-150 4×4</div>
+          <div class="logo-sub mono">SCENIC US-60 · ODO 74,920.7</div>
         </div>
       </div>
 
@@ -39,86 +39,93 @@
       </div>
 
       <div class="top-btns">
+        <button type="button" class="chip-btn gps-btn" id="btn-gps" title="Toggle Live GPS Tracking">📡 GPS</button>
         <button type="button" class="chip-btn" id="btn-theme" title="Daylight Sun Mode">☀️</button>
-        <a class="chip-btn accent" href="./">🎮 3D</a>
+        <a class="chip-btn accent" href="./">3D</a>
       </div>
     </div>
   </header>
 
   <main class="stage">
     <!-- ==================================================================
-         TAB 1: ROUTE (Scenic US-60 Visual Highway + Live Telemetry + Focus Card)
+         TAB 1: ROUTE (Live GPS Telemetry + Scenic US-60 Highway + Fuel Cliff)
          ================================================================== -->
     <section id="tab-route" class="pane active">
+      <!-- Live GPS & Fuel Status Bar (Always crisp & glanceable!) -->
+      <div class="live-strip mono" id="live-strip">
+        <div class="ls-left">
+          <span class="ls-pill" id="ls-status">EST · ODO 74,920.7</span>
+          <span id="ls-fuel">⛽ <b>~9.3g</b> (~115m)</span>
+          <span id="ls-next">→ Costco SB <b>74m</b></span>
+        </div>
+        <div class="ls-right">
+          <button type="button" class="ls-btn" id="btn-log-fill">⛽ Log Fill</button>
+          <button type="button" class="ls-btn" id="btn-copy-track" title="Copy live link for Codex Dot">🔗 Track Link</button>
+        </div>
+      </div>
+
       <!-- Desert Highway Scenic Hero -->
       <div class="road-hero">
         <div class="road-hero-head">
           <div class="seg-mini" id="route-mode">
             <button type="button" class="active" data-rm="scenic">🌵 Scenic US-60</button>
-            <button type="button" data-rm="scenic_suit">+ Ontario Suit</button>
+            <button type="button" data-rm="scenic_suit">+ Suit</button>
             <button type="button" data-rm="direct">I-10 Fast</button>
           </div>
           <div class="road-stats mono">
             <span id="road-meta">406 MI · ~7H 25M</span>
-            <span class="wx-pill">66–76°F ☀️</span>
+            <span class="wx-pill">NEXT: COSTCO SB 74m</span>
           </div>
         </div>
 
-        <!-- Atmospheric Southwest Horizon + Elevation + Interactive Scenic Highway -->
+        <!-- Atmospheric Southwest Horizon + Interactive Scenic Highway -->
         <div class="road-visual">
-          <svg viewBox="0 0 720 220" class="road-svg" aria-label="LA to Phoenix Scenic US-60 Route">
+          <svg viewBox="0 0 720 212" class="road-svg" aria-label="LA to Phoenix Scenic US-60 Route">
             <defs>
               <linearGradient id="duskSky" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stop-color="#D44D2E" stop-opacity="0.28" />
                 <stop offset="48%" stop-color="#E59A3C" stop-opacity="0.14" />
                 <stop offset="100%" stop-color="#0B0A09" stop-opacity="0" />
               </linearGradient>
-              <radialGradient id="desertSun" cx="76%" cy="28%" r="28%">
+              <radialGradient id="desertSun" cx="76%" cy="26%" r="28%">
                 <stop offset="0%" stop-color="#FFD089" stop-opacity="0.42" />
                 <stop offset="45%" stop-color="#E59A3C" stop-opacity="0.14" />
                 <stop offset="100%" stop-color="#E59A3C" stop-opacity="0" />
               </radialGradient>
               <linearGradient id="scenicGrad" x1="0" y1="0" x2="1" y2="0">
-                <stop offset="0%" stop-color="#D44D2E" />
-                <stop offset="45%" stop-color="#E59A3C" />
-                <stop offset="78%" stop-color="#F2B84B" />
+                <stop offset="0%" stop-color="#2E9B76" />
+                <stop offset="22%" stop-color="#D44D2E" />
+                <stop offset="56%" stop-color="#E59A3C" />
                 <stop offset="100%" stop-color="#2E9B76" />
               </linearGradient>
             </defs>
 
-            <!-- Sky & Setting Desert Sun -->
-            <rect x="0" y="0" width="720" height="220" fill="url(#duskSky)" rx="16" />
-            <rect x="0" y="0" width="720" height="220" fill="url(#desertSun)" rx="16" />
-            <circle cx="556" cy="56" r="24" class="sun-orb" />
+            <rect x="0" y="0" width="720" height="212" fill="url(#duskSky)" rx="16" />
+            <rect x="0" y="0" width="720" height="212" fill="url(#desertSun)" rx="16" />
+            <circle cx="556" cy="52" r="22" class="sun-orb" />
 
-            <!-- Layered San Gorgonio & Sonoran Mesa Silhouettes -->
-            <path d="M0 162 L62 138 L128 148 L206 96 L272 136 L342 124 L416 144 L484 108 L552 94 L616 122 L678 106 L720 124 L720 220 L0 220 Z" class="mesa-back" />
-            <path d="M0 178 L86 156 L174 166 L248 144 L334 164 L424 152 L512 132 L592 146 L666 136 L720 154 L720 220 L0 220 Z" class="mesa-front" />
+            <path d="M0 158 L62 134 L128 144 L206 94 L272 132 L342 120 L416 140 L484 104 L552 90 L616 118 L678 102 L720 120 L720 212 L0 212 Z" class="mesa-back" />
+            <path d="M0 174 L86 152 L174 162 L248 140 L334 160 L424 148 L512 128 L592 142 L666 132 L720 150 L720 212 L0 212 Z" class="mesa-front" />
 
-            <!-- Stylized Saguaro Silhouettes along Scenic US-60 -->
-            <g class="saguaro" transform="translate(506, 146) scale(0.72)">
+            <g class="saguaro" transform="translate(506, 142) scale(0.7)">
               <path d="M0 24 V0 M0 12 H-6 V5 M0 9 H6 V3" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
             </g>
-            <g class="saguaro" transform="translate(588, 152) scale(0.62)">
+            <g class="saguaro" transform="translate(592, 148) scale(0.6)">
               <path d="M0 24 V0 M0 11 H-6 V4 M0 14 H6 V8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" />
             </g>
 
-            <!-- State Border Vertical Hairline (CA | AZ) -->
-            <line x1="392" y1="22" x2="392" y2="196" class="border-line" />
-            <text x="382" y="34" class="border-lbl" text-anchor="end">CA</text>
-            <text x="402" y="34" class="border-lbl az" text-anchor="start">AZ · -$1.70/g</text>
+            <line x1="392" y1="20" x2="392" y2="190" class="border-line" />
+            <text x="382" y="32" class="border-lbl" text-anchor="end">CA</text>
+            <text x="402" y="32" class="border-lbl az" text-anchor="start">AZ · -$1.70/g</text>
 
-            <!-- Direct I-10 Lower Escape Hatch (Dashed) -->
-            <path id="road-i10-alt" d="M 438 140 C 510 164, 594 158, 668 118" class="road-alt" />
-            <text x="556" y="172" class="alt-lbl">I-10 DIRECT (-40m)</text>
+            <path id="road-i10-alt" d="M 438 136 C 510 160, 594 154, 668 114" class="road-alt" />
+            <text x="556" y="168" class="alt-lbl">I-10 DIRECT (-40m)</text>
 
-            <!-- Primary Scenic US-60 Highway Curve -->
-            <path d="M 52 152 C 122 144, 178 118, 242 126 C 306 134, 376 150, 438 140 C 492 130, 526 88, 578 96 C 618 102, 646 112, 668 118" class="road-track" />
-            <path id="road-active-line" d="M 52 152 C 122 144, 178 118, 242 126 C 306 134, 376 150, 438 140 C 492 130, 526 88, 578 96 C 618 102, 646 112, 668 118" stroke="url(#scenicGrad)" class="road-lit" />
+            <path d="M 52 148 C 122 140, 178 114, 242 122 C 306 130, 376 146, 438 136 C 492 126, 526 84, 578 92 C 618 98, 646 108, 668 114" class="road-track" />
+            <path id="road-active-line" d="M 52 148 C 122 140, 178 114, 242 122 C 306 130, 376 146, 438 136 C 492 126, 526 84, 578 92 C 618 98, 646 108, 668 114" stroke="url(#scenicGrad)" class="road-lit" />
 
-            <!-- Interactive Stop Nodes & Live Red F-150 Pin -->
             <g id="road-nodes"></g>
-            <g id="f150-marker" class="f150-pin" transform="translate(52, 152)">
+            <g id="f150-marker" class="f150-pin" transform="translate(168, 125)">
               <rect x="-12" y="-17" width="24" height="10" rx="3.5" fill="#D44D2E" stroke="#FAF6EE" stroke-width="1.4" />
               <rect x="-4" y="-15" width="7" height="4.5" rx="1.2" fill="#1B1814" />
               <circle cx="-6.5" cy="-6" r="2.6" fill="#FAF6EE" />
@@ -127,9 +134,8 @@
           </svg>
         </div>
 
-        <!-- Primary Launch Bar -->
         <div class="hero-cta-bar">
-          <a id="btn-go-maps" class="go-btn" href="https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&waypoints=7157+Sepulveda+Blvd,+Van+Nuys,+CA+91405%7C45761+Dillon+Rd,+Coachella,+CA+92236%7C760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346%7CSalome,+AZ+85348%7CWickenburg,+AZ+85390&travelmode=driving" target="_blank" rel="noopener">
+          <a id="btn-go-maps" class="go-btn" href="https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&waypoints=1099+E+Hospitality+Ln,+San+Bernardino,+CA+92408%7C45761+Dillon+Rd,+Coachella,+CA+92236%7C760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346%7CSalome,+AZ+85348%7CWickenburg,+AZ+85390&travelmode=driving" target="_blank" rel="noopener">
             <span>START SCENIC US-60 IN MAPS</span>
             <span class="arrow">↗</span>
           </a>
@@ -137,19 +143,19 @@
         </div>
       </div>
 
-      <!-- Focused Active Stop Card (Changes on highway dot tap) -->
+      <!-- Active Focus Stop Card -->
       <div class="focus-card" id="focus-card"></div>
 
-      <!-- Visual Fuel Cliff + F-150 Live Telemetry Strip -->
+      <!-- Visual Fuel Cliff + Quick Tiles -->
       <div class="telemetry-row">
-        <div class="fuel-cliff-card" id="fuel-cliff-card">
+        <div class="fuel-cliff-card">
           <div class="fcc-head">
-            <span class="mono fcc-k">⛽ CA → AZ FUEL CLIFF (REG 87)</span>
+            <span class="mono fcc-k">⛽ FUEL PLAN (SKIP COACHELLA DIRECT!)</span>
             <button type="button" class="mini-pill active" id="btn-fuel-stack">Love's -10¢ + PP 5%</button>
           </div>
           <div class="cliff-bars" id="cliff-bars"></div>
           <div class="fcc-foot mono">
-            <span id="fcc-net">Net Trip: <b>$199</b> (36g)</span>
+            <span id="fcc-net">DO NOT pass <b>Odo 75,005</b> w/o fuel!</span>
             <span class="e15-badge">⛔ SKIP PILOT E15</span>
           </div>
         </div>
@@ -157,9 +163,9 @@
         <div class="quick-stack">
           <a class="qtile pine" href="https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&travelmode=driving" target="_blank" rel="noopener">
             <div>
-              <span class="qt-k mono">BOOKED · IN 4 PM</span>
-              <strong class="qt-v">Sonesta Select</strong>
-              <span class="qt-s mono">$561 · 2101 E Camelback</span>
+              <span class="qt-k mono">BOOKED · 24H DESK</span>
+              <strong class="qt-v">Sonesta + PHX Wash</strong>
+              <span class="qt-s mono">Jacksons Wash 0.3m away (8a–10p)</span>
             </div>
             <span class="qt-go">↗</span>
           </a>
@@ -167,7 +173,7 @@
           <div class="qtile-split">
             <a class="qtile terra" href="https://drive.google.com/file/d/1Pztr30t9GfMkhxDhq1U2PeNLJL0jOW7T/view" target="_blank" rel="noopener">
               <div>
-                <span class="qt-k mono">4×24 HR · 8'2"</span>
+                <span class="qt-k mono">THU 9:30a · 8'2"</span>
                 <strong class="qt-v">QR Pass</strong>
               </div>
               <span class="qt-go">🖨️</span>
@@ -186,23 +192,21 @@
 
       <!-- Compact Alert Bar -->
       <div class="alerts-line mono">
+        <span class="al red">! Fuel BEFORE Odo 75,005</span>
         <span class="al red">✕ Box Canyon Closed</span>
         <span class="al red">✕ CA Rest Areas Closed</span>
         <span class="al amber">! Dome Rock +20m</span>
-        <span class="al amber">! Mon → I-210 W</span>
-        <button type="button" class="al pine" id="btn-copy-tire-chip">📍 Copy Coachella Tire Addr</button>
+        <button type="button" class="al pine" id="btn-copy-tire-chip">📍 Coachella Tire Addr</button>
       </div>
     </section>
 
-    <!-- ==================================================================
-         TAB 2: LIVE MAP (Clean Full-Bleed Esri World Topo Corridor Map)
-         ================================================================== -->
+    <!-- TAB 2: LIVE MAP -->
     <section id="tab-map" class="pane">
       <div class="map-shell">
         <div class="map-bar">
           <div class="map-pills">
             <button type="button" class="mp active" data-mv="full">All</button>
-            <button type="button" class="mp" data-mv="la">LA / Suit</button>
+            <button type="button" class="mp" data-mv="sb">Costco SB</button>
             <button type="button" class="mp" data-mv="border">Coachella / AZ</button>
             <button type="button" class="mp" data-mv="wickenburg">US-60</button>
             <button type="button" class="mp" data-mv="phx">Phoenix</button>
@@ -214,14 +218,12 @@
           <span><i style="background:#D44D2E"></i>Scenic US-60 (406m)</span>
           <span><i style="background:#E59A3C"></i>I-10 Fast</span>
           <span><i style="background:#2E9B76"></i>Mon I-210</span>
-          <span><i style="background:#D94848"></i>Box Canyon Closed</span>
+          <span><i style="background:#3B82F6"></i>Live GPS</span>
         </div>
       </div>
     </section>
 
-    <!-- ==================================================================
-         TAB 3: WEEK (Day Strip + Pass Banner + Clean Timeline)
-         ================================================================== -->
+    <!-- TAB 3: WEEK -->
     <section id="tab-week" class="pane">
       <div class="day-strip" id="day-strip"></div>
       <div class="week-meta">
@@ -231,9 +233,7 @@
       <div class="pin-list" id="day-pins"></div>
     </section>
 
-    <!-- ==================================================================
-         TAB 4: SUITS & STAY (Basecamp + 1-Tap Quick-Dial Suits)
-         ================================================================== -->
+    <!-- TAB 4: SUITS & BASECAMP -->
     <section id="tab-suits" class="pane">
       <div class="suit-banner">
         <div>
@@ -247,14 +247,15 @@
       <div class="base-pair">
         <div class="base-card pine">
           <div class="bc-top">
-            <span class="mono bc-k">HOTEL · BOOKED ✓</span>
+            <span class="mono bc-k">HOTEL + WASH (0.3m)</span>
             <span class="mono bc-p">$561.28</span>
           </div>
           <div class="bc-n">Sonesta Select Camelback</div>
-          <div class="bc-m mono">2101 E Camelback · In 4p / Out 11a</div>
+          <div class="bc-m mono">2101 E Camelback · Call if &gt;11p · Jacksons Wash 8a–10p</div>
           <div class="fc-btns" style="margin-top:10px;">
-            <a class="act-btn pine" href="https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&travelmode=driving" target="_blank" rel="noopener">Nav ↗</a>
-            <a class="act-btn" href="tel:+16029555200">📞 Desk</a>
+            <a class="act-btn pine" href="https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&travelmode=driving" target="_blank" rel="noopener">Sonesta ↗</a>
+            <a class="act-btn" href="https://www.google.com/maps/dir/?api=1&destination=1954+E+Highland+Ave,+Phoenix,+AZ+85016&travelmode=driving" target="_blank" rel="noopener">Wash ↗</a>
+            <a class="act-btn" href="tel:+16029555200">📞</a>
           </div>
         </div>
 
@@ -275,13 +276,8 @@
       </div>
     </section>
 
-    <!-- ==================================================================
-         TAB 5: PACK (12 Visual Tap Tiles + Morning Flow)
-         ================================================================== -->
+    <!-- TAB 5: PACK -->
     <section id="tab-pack" class="pane">
-      <div class="morning-flow mono">
-        <span>8:15a Dryer</span><i>→</i><span>Pack</span><i>→</i><span>Shower</span><i>→</i><span>Wash &amp; Roll</span>
-      </div>
       <div class="pack-top">
         <div class="mono" id="pack-stat">0 / 12</div>
         <div class="pack-bar"><div id="pack-fill"></div></div>
@@ -291,28 +287,34 @@
     </section>
   </main>
 
-  <!-- Floating Glass Bottom Dock (5 Clean Tabs) -->
+  <!-- Log Fuel / Odometer Quick Modal -->
+  <div id="fill-modal" class="modal-bg" hidden>
+    <div class="modal-card">
+      <div class="modal-head">
+        <strong>⛽ Log Gas Fill / Odometer</strong>
+        <button type="button" class="chip-btn" id="btn-fill-close">✕</button>
+      </div>
+      <div class="modal-fields">
+        <label>Odometer (mi)<input type="number" step="0.1" id="inp-odo" placeholder="74995.0" /></label>
+        <label>Gallons Added<input type="number" step="0.01" id="inp-gal" placeholder="7.5" /></label>
+        <label>Dash Range (mi, opt)<input type="number" step="1" id="inp-rng" placeholder="135" /></label>
+      </div>
+      <button type="button" class="go-btn" id="btn-fill-save" style="min-height:44px;justify-content:center;">SAVE &amp; PING LIVE TRACKER</button>
+    </div>
+  </div>
+
+  <!-- Floating Glass Bottom Dock -->
   <nav class="dock" aria-label="Navigation">
-    <button type="button" class="dock-i active" data-tab="route">
-      <span>🛣️</span><b>Route</b>
-    </button>
-    <button type="button" class="dock-i" data-tab="map">
-      <span>🗺️</span><b>Map</b>
-    </button>
-    <button type="button" class="dock-i" data-tab="week">
-      <span>📅</span><b>Week</b>
-    </button>
-    <button type="button" class="dock-i" data-tab="suits">
-      <span>👔</span><b>Suits</b>
-    </button>
-    <button type="button" class="dock-i" data-tab="pack">
-      <span>✓</span><b>Pack</b>
-    </button>
+    <button type="button" class="dock-i active" data-tab="route"><span>🛣️</span><b>Route</b></button>
+    <button type="button" class="dock-i" data-tab="map"><span>🗺️</span><b>Map</b></button>
+    <button type="button" class="dock-i" data-tab="week"><span>📅</span><b>Week</b></button>
+    <button type="button" class="dock-i" data-tab="suits"><span>👔</span><b>Suits</b></button>
+    <button type="button" class="dock-i" data-tab="pack"><span>✓</span><b>Pack</b></button>
   </nav>
 
   <div id="toast" class="toast mono"></div>
 
-  <script type="module" src="js/trip-copilot.js?v=v5"></script>
+  <script type="module" src="js/trip-copilot.js?v=v6"></script>
   <script>
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});

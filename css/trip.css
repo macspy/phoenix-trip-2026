@@ -140,6 +140,85 @@ button { font: inherit; color: inherit; background: none; border: none; cursor: 
 .chip-btn:hover { border-color: var(--line-hi); }
 .chip-btn:active { transform: scale(0.96); }
 .chip-btn.accent { border-color: rgba(212, 77, 46, 0.45); color: var(--terra-hi); }
+.chip-btn.gps-live { background: rgba(46, 155, 118, 0.22); border-color: var(--pine); color: var(--pine); }
+.logo-dot.live { background: var(--pine); box-shadow: 0 0 14px var(--pine); }
+
+/* LIVE GPS & FUEL TELEMETRY STRIP */
+.live-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: 15px;
+  background: var(--card);
+  border: 1px solid var(--line-hi);
+  margin-bottom: 10px;
+  font-size: 11.5px;
+}
+.ls-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--soft); }
+.ls-left b { color: var(--ink); }
+.ls-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(229, 154, 60, 0.16);
+  border: 1px solid rgba(229, 154, 60, 0.34);
+  color: var(--amber);
+  font-size: 10px;
+  font-weight: 700;
+}
+.ls-pill.live {
+  background: rgba(46, 155, 118, 0.18);
+  border-color: var(--pine);
+  color: var(--pine);
+}
+.ls-right { display: flex; gap: 6px; }
+.ls-btn {
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: var(--card-2);
+  border: 1px solid var(--line-hi);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.ls-btn:hover { border-color: var(--terra); }
+
+/* MODAL FOR LOGGING FILL / ODOMETER */
+.modal-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.modal-card {
+  width: min(380px, 100%);
+  background: var(--card);
+  border: 1px solid var(--line-hi);
+  border-radius: 20px;
+  padding: 16px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.6);
+}
+.modal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-family: var(--display); font-size: 16px; }
+.modal-fields { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
+.modal-fields label { display: flex; flex-direction: column; gap: 4px; font-family: var(--mono); font-size: 11px; color: var(--soft); }
+.modal-fields input {
+  height: 42px;
+  border-radius: 10px;
+  border: 1px solid var(--line-hi);
+  background: var(--bg);
+  color: var(--ink);
+  padding: 0 12px;
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 700;
+}
 
 /* MAIN STAGE */
 .stage { max-width: 820px; margin: 0 auto; padding: 14px 14px 20px; }

@@ -1,7 +1,7 @@
 {
   "name": "Desert Run Co-Pilot",
   "short_name": "Desert Run",
-  "start_url": "./trip.html?v=v5",
+  "start_url": "./trip.html?v=v6",
   "display": "standalone",
   "background_color": "#0B0A09",
   "theme_color": "#0B0A09",
