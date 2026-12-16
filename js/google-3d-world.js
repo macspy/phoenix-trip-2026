@@ -61,37 +61,40 @@ const CAM_MIN_GROUND_CLEARANCE_M = 0.65;
 
 const QUALITY_PROFILES = Object.freeze({
   ultra: Object.freeze({
-    errorTarget: 8,
+    tileFar: 1350,
+    errorTarget: 16,
     maxDepth: 28,
-    lruMinSize: 500,
-    lruMaxSize: 750,
-    lruMinBytes: 180 * MB,
-    lruMaxBytes: 300 * MB,
-    downloadMaxJobs: 14,
-    parseMaxJobs: 6,
+    lruMinSize: 2000,
+    lruMaxSize: 3000,
+    lruMinBytes: 240 * MB,
+    lruMaxBytes: 380 * MB,
+    downloadMaxJobs: 24,
+    parseMaxJobs: 8,
     castShadow: true,
     anisotropy: 4,
   }),
   high: Object.freeze({
-    errorTarget: 10,
+    tileFar: 1200,
+    errorTarget: 18,
     maxDepth: 26,
-    lruMinSize: 380,
-    lruMaxSize: 550,
-    lruMinBytes: 140 * MB,
-    lruMaxBytes: 240 * MB,
-    downloadMaxJobs: 10,
-    parseMaxJobs: 4,
+    lruMinSize: 1600,
+    lruMaxSize: 2400,
+    lruMinBytes: 180 * MB,
+    lruMaxBytes: 300 * MB,
+    downloadMaxJobs: 18,
+    parseMaxJobs: 6,
     castShadow: true,
     anisotropy: 4,
   }),
   mobile: Object.freeze({
-    errorTarget: 12,
+    tileFar: 950,
+    errorTarget: 20,
     maxDepth: 24,
-    lruMinSize: 240,
-    lruMaxSize: 380,
-    lruMinBytes: 90 * MB,
-    lruMaxBytes: 160 * MB,
-    downloadMaxJobs: 8,
+    lruMinSize: 1000,
+    lruMaxSize: 1600,
+    lruMinBytes: 130 * MB,
+    lruMaxBytes: 220 * MB,
+    downloadMaxJobs: 12,
     parseMaxJobs: 4,
     castShadow: false,
     anisotropy: 2,
@@ -633,6 +636,14 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
 
       const lru = tiles.lruCache;
       if (lru) {
+        if (
+          typeof lru.unloadingHandle === 'number' &&
+          lru.unloadingHandle !== -1 &&
+          typeof cancelAnimationFrame === 'function'
+        ) {
+          cancelAnimationFrame(lru.unloadingHandle);
+          lru.unloadingHandle = -1;
+        }
         if (tiles.usedSet && typeof tiles.usedSet.forEach === 'function') {
           tiles.usedSet.forEach((tile) => {
             try {
@@ -647,32 +658,23 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
           lru.markAllUnused();
         }
 
-        const prevMinSize = lru.minSize;
-        const prevMaxSize = lru.maxSize;
-        const prevMinBytes = lru.minBytesSize;
-        const prevMaxBytes = lru.maxBytesSize;
-        const prevUnloadPercent = lru.unloadPercent;
-        try {
-          lru.minSize = 0;
-          lru.maxSize = 0;
-          lru.minBytesSize = 0;
-          lru.maxBytesSize = 0;
-          lru.unloadPercent = 1.0;
-          if (typeof lru.unloadUnusedContent === 'function') {
-            for (let pass = 0; pass < 4; pass++) {
-              const before = Array.isArray(lru.itemList) ? lru.itemList.length : 0;
-              if (before === 0) break;
-              lru.unloadUnusedContent();
-              const after = Array.isArray(lru.itemList) ? lru.itemList.length : 0;
-              if (after >= before) break;
+        // Remove cached sub-tiles directly via lru.remove() instead of zero-bound unloadUnusedContent(),
+        // avoiding an infinite loop in 3d-tiles-renderer@0.4.7 when IEEE-754 float drift leaves
+        // cachedBytes slightly > 0 after unloading all items. Keep tiles.root + 3-hour Google session intact.
+        if (Array.isArray(lru.itemList) && typeof lru.remove === 'function') {
+          const snapshot = lru.itemList.slice();
+          for (let i = 0; i < snapshot.length; i++) {
+            const tile = snapshot[i];
+            if (!tile || tile === tiles.root) continue;
+            try {
+              lru.remove(tile);
+            } catch {
+              // Ignore individual tile removal errors
             }
           }
-        } finally {
-          lru.minSize = prevMinSize;
-          lru.maxSize = prevMaxSize;
-          lru.minBytesSize = prevMinBytes;
-          lru.maxBytesSize = prevMaxBytes;
-          lru.unloadPercent = prevUnloadPercent;
+          if (lru.itemList.length === 0) {
+            lru.cachedBytes = 0;
+          }
         }
       }
 
@@ -1251,7 +1253,29 @@ export function createGoogle3DWorld(THREE, renderer = null, camera = null, optio
     }
 
     if (tiles.cameras && tiles.cameras.length > 0) {
-      tiles.update();
+      // Temporarily clamp tile-frustum far plane so distant horizon tiles do not saturate the LRU
+      // before street-level photogrammetry (depth 22-26) loads, restoring full camera.far immediately.
+      const cam0 = tiles.cameras[0];
+      const maxTileFar = currentProfile.tileFar || 1350;
+      const canClampFar =
+        cam0 &&
+        typeof cam0.far === 'number' &&
+        Number.isFinite(cam0.far) &&
+        cam0.far > maxTileFar &&
+        typeof cam0.updateProjectionMatrix === 'function';
+      const prevFar = canClampFar ? cam0.far : 0;
+      if (canClampFar) {
+        cam0.far = maxTileFar;
+        cam0.updateProjectionMatrix();
+      }
+      try {
+        tiles.update();
+      } finally {
+        if (canClampFar) {
+          cam0.far = prevFar;
+          cam0.updateProjectionMatrix();
+        }
+      }
     }
 
     // Run throttled street-level auto-calibration probes as initial tiles stream in
