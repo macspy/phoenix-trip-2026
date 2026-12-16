@@ -71,8 +71,8 @@ const FALLBACK_REAL_LOCATIONS = [
   { id: 'wickenburg', name: 'Historic Wickenburg, AZ', lat: 33.9686, lon: -112.7296, elev: 639, heading: 135, mile: 349.8, tag: 'SCENIC US-60' },
   { id: 'garage', name: "Central Station Garage (8'2\")", lat: 33.4517, lon: -112.0740, elev: 331, heading: 180, mile: 406.2, tag: 'BOOKED GARAGE' },
   { id: 'pcc', name: 'Phoenix Convention Center North', lat: 33.4494, lon: -112.0695, elev: 331, heading: 90, mile: 406.2, tag: 'AMERICAFEST 2026' },
-  { id: 'sonesta', name: 'Sonesta Select Camelback', lat: 33.5091, lon: -112.0372, elev: 360, heading: 90, mile: 406.2, tag: '#1 HOTEL PICK' },
-  { id: 'hie', name: 'Holiday Inn Express Airport N', lat: 33.4566, lon: -111.9866, elev: 350, heading: 270, mile: 406.2, tag: '#2 HOTEL PICK' }
+  { id: 'sonesta', name: 'Sonesta Select Camelback', lat: 33.5091, lon: -112.0372, elev: 360, heading: 90, mile: 406.2, tag: 'BOOKED HOTEL ✓' },
+  { id: 'hie', name: 'Holiday Inn Express Airport N', lat: 33.4566, lon: -111.9866, elev: 350, heading: 270, mile: 406.2, tag: 'RUNNER-UP' }
 ];
 
 const TOD_LABELS = {
@@ -87,15 +87,15 @@ const FAST_TRAVEL_STATIONS = [
   {
     id: 'burbank',
     mile: 7.5,
-    badge: 'STOP 01 · I-5 EXIT 146B',
+    badge: 'OPTIONAL LA SPLASH · EXIT 146B',
     title: 'Costco #677 Burbank',
     price: '$4.839 Reg 87',
-    sub: '1051 W Burbank Blvd · 16 pumps, attendant kiosk & outdoor food court · Splash 11–12g.'
+    sub: '1051 W Burbank Blvd · Optional fuel-only top-up (not the tire stop) · Splash 11–12g.'
   },
   {
     id: 'palmdesert',
     mile: 128.8,
-    badge: 'STOP 02 · I-10 EXIT 131',
+    badge: 'ALT CA FUEL · I-10 EXIT 131',
     title: 'Costco #441 Palm Desert',
     price: '$4.159 Reg 87',
     sub: '72800 Dinah Shore Dr · Cheapest CA Reg 87 (-30¢ vs IE) · Solar carports & restrooms.'
@@ -103,10 +103,10 @@ const FAST_TRAVEL_STATIONS = [
   {
     id: 'coachella',
     mile: 142.9,
-    badge: '24/7 CA UPSET · EXIT 146',
+    badge: 'PRIMARY CA FUEL + TIRES · EX 146',
     title: "Love's #207 Coachella",
     price: '$3.989* Net',
-    sub: "45761 Dillon Rd · Walk-in C-store + Carl's Jr. · Love's App (-10¢) + PayPal 5% beats Costco!"
+    sub: "45-761 Dillon Rd · 24/7 fuel, food, restroom & tire PSI check (air pump listed) · Love's App + PayPal 5%!"
   },
   {
     id: 'quartzsite',
@@ -251,7 +251,7 @@ const DRAWER_META = {
     icon: '🏨',
     eyebrow: 'GLOVEBOX FOLDER · PHOENIX BASECAMP',
     title: 'Hotels, Booked Garage & Rally III',
-    submeta: 'CENTRAL STATION 8′2″ BOOKED · SONESTA #1 · HIE #2',
+    submeta: 'CENTRAL STATION 8′2″ BOOKED · SONESTA SELECT BOOKED · SUITS',
     artifact: 'stay',
     paneKey: 'stay'
   },
@@ -373,13 +373,14 @@ const FALLBACK_VENUES = [
   {
     id: 'sonesta',
     name: 'Sonesta Select Camelback',
-    subtitle: '#1 Hotel Pick · $552.50 · Free F-150 Lot',
-    badge: '#1 PICK',
+    subtitle: 'BOOKED ✓ · Deluxe King · $561.28 incl. tax',
+    badge: 'BOOKED ✓',
+    booked: true,
     bearingNote: '6.3 mi NNE of Downtown via SR-51 N · 12-min cruise',
-    description: '2101 E Camelback Rd (Biltmore) · 9.0 Cleanliness · Walk inside the travertine lobby, Commons Bar & turquoise courtyard pool!',
+    description: '2101 E Camelback Rd (Biltmore) · Check-in Wed 4 PM / Out Mon 11 AM · Walk inside the travertine lobby, Commons Bar & turquoise courtyard pool!',
     actions: [
-      { label: 'Priceline ($552.50) →', url: 'https://www.priceline.com/relax/at/45038/from/20261216/to/20261221/rooms/1/adults/1', primary: true },
-      { label: 'Sonesta Direct', url: 'https://www.sonesta.com/hotels/az3328-sonesta-select-phoenix-camelback' }
+      { label: 'Navigate to Sonesta →', url: 'https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&travelmode=driving', primary: true },
+      { label: 'Hotel Info', url: 'https://www.sonesta.com/sonesta-select/az/phoenix/sonesta-select-phoenix-camelback' }
     ]
   },
   {
@@ -773,7 +774,7 @@ function getZoneRecord(mile) {
 
 function formatTripClock(mile) {
   const frac = Math.max(0, Math.min(1, mile / TOTAL_MILES));
-  const ptMinutes = Math.round(390 + frac * 480);
+  const ptMinutes = Math.round(600 + frac * 450); // 10:00 AM PT launch → ~6:30 PM MST Phoenix
   const inArizona = mile >= BORDER_MILE;
   const displayMin = inArizona ? ptMinutes + 60 : ptMinutes;
   const h24 = Math.floor(displayMin / 60) % 24;

@@ -3143,7 +3143,7 @@ function buildSonestaVenue(THREE, animHooks, shared) {
     paddingX: 0.10,
     lines: [
       { text: 'SONESTA SELECT · CAMELBACK', color: '#fff8ec', weight: '800', glow: '#ff9e52', glowBlur: 16 },
-      { text: '#1 PICK · $552.50 REFUNDABLE · FREE F-150 OPEN LOT · 2101 E CAMELBACK', color: '#ffd48f', weight: '700', fontFamily: '"JetBrains Mono", monospace' }
+      { text: 'BOOKED ✓ · DELUXE KING · 2101 E CAMELBACK · OPEN F-150 LOT', color: '#8ef5c4', weight: '700', fontFamily: '"JetBrains Mono", monospace' }
     ]
   });
   const sonestaSign = createSignMesh(THREE, 18.0, 3.1, sonestaSignTex, {
@@ -7081,8 +7081,9 @@ export function createVenues(THREE, hubOrigin, options = {}) {
     {
       id: 'sonesta',
       name: 'Sonesta Select Camelback',
-      subtitle: '#1 Hotel Pick · $552.50 · Free F-150 Lot',
-      badge: '#1 PICK',
+      subtitle: 'BOOKED ✓ · Deluxe King · $561.28 incl. tax',
+      badge: 'BOOKED ✓',
+      booked: true,
       bearingNote: '6.3 mi NNE of Downtown via SR-51 North · Biltmore / Camelback View',
       target: cameraMap.sonesta.target,
       camOffset: cameraMap.sonesta.camOffset,
@@ -7090,10 +7091,10 @@ export function createVenues(THREE, hubOrigin, options = {}) {
       driveHeading: spawnMap.sonesta.driveHeading,
       walkSpawn: spawnMap.sonesta.walkSpawn,
       walkHeading: spawnMap.sonesta.walkHeading,
-      description: '2101 E Camelback Rd (Biltmore/Arcadia) — 5 nights Dec 16–21: $552.50 Verified Fully Refundable on Priceline (9.0 Cleanliness, 9.2 Location). Drive north up SR-51 into the FREE well-lit open-air F-150 surface lot and walk straight through the lobby to The Commons bar & turquoise pool courtyard.',
+      description: 'CONFIRMED BOOKED (Wed Dec 16 4 PM – Mon Dec 21 11 AM, Deluxe King, $561.28 incl. tax). 2101 E Camelback Rd (Biltmore/Arcadia) — 12 min north via SR-51, 4.8 mi W of Nick\'s Menswear Scottsdale. Drive into the open-air F-150 lot and walk inside The Commons lobby & pool courtyard.',
       actions: [
-        { label: 'Check Priceline ($552.50 Ref.)', url: 'https://www.priceline.com/relax/at/45038/from/20261216/to/20261221/rooms/1/adults/1', primary: true },
-        { label: 'Sonesta Direct', url: 'https://www.sonesta.com/hotels/az3328-sonesta-select-phoenix-camelback', primary: false }
+        { label: 'Navigate to Sonesta →', url: 'https://www.google.com/maps/dir/?api=1&destination=Sonesta+Select+Phoenix+Camelback,+2101+E+Camelback+Rd,+Phoenix,+AZ+85016&travelmode=driving', primary: true },
+        { label: 'Hotel Info', url: 'https://www.sonesta.com/sonesta-select/az/phoenix/sonesta-select-phoenix-camelback', primary: false }
       ]
     },
     {

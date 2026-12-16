@@ -205,7 +205,7 @@ export const REAL_LOCATIONS = Object.freeze({
     elev: 365,
     heading: 90,
     mile: 406.2,
-    tag: '#1 BASECAMP · CAMELBACK',
+    tag: 'BOOKED BASECAMP · CAMELBACK',
   }),
   hie: Object.freeze({
     id: 'hie',

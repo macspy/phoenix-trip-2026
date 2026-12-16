@@ -1923,7 +1923,7 @@ export function mountBasecamp(containerEl, onInspect3D) {
                   <a class="lc-btn ${a.primary ? "lc-btn-primary" : (isDark ? "lc-btn-dark" : "")}" href="${a.href}" target="_blank" rel="noopener">${escapeHtml(a.label)}</a>
                 `).join("")}
               </div>
-              <button class="lc-btn ${isDark ? "lc-btn-primary" : "lc-btn-3d"}" data-inspect="${card.id}">Inspect in 3D →</button>
+              ${card.inspect3d === false ? "" : `<button class="lc-btn ${isDark ? "lc-btn-primary" : "lc-btn-3d"}" data-inspect="${card.id}">Inspect in 3D →</button>`}
             </div>
           </article>
         `;
