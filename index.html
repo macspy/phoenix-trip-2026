@@ -1,0 +1,1071 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="robots" content="noindex, nofollow" />
+<title>Phoenix AmericaFest & Fuentes Rally 2026 — F-150 Trip Command Center</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<style>
+  :root {
+    --bg: #090e18;
+    --bg2: #0f1726;
+    --card: #131c2e;
+    --card2: #182338;
+    --border: #25354f;
+    --text: #f8fafc;
+    --sub: #94a3b8;
+    --dim: #64748b;
+    --amber: #f59e0b;
+    --gold: #fbbf24;
+    --coral: #f97316;
+    --red: #ef4444;
+    --teal: #2dd4bf;
+    --emerald: #10b981;
+    --sky: #38bdf8;
+    --purple: #a78bfa;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: radial-gradient(circle at 12% 0%, #1d1a2e 0%, var(--bg) 42%, #070b13 100%);
+    color: var(--text);
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+
+  /* Top Sticky Nav */
+  .topbar {
+    position: sticky; top: 0; z-index: 1000;
+    backdrop-filter: blur(14px);
+    background: rgba(9, 14, 24, 0.88);
+    border-bottom: 1px solid var(--border);
+    padding: 12px 24px;
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .brand-badge {
+    background: linear-gradient(135deg, var(--amber), var(--coral));
+    color: #090e18; font-weight: 800; font-size: 12px; padding: 5px 10px;
+    border-radius: 6px; letter-spacing: 0.06em; text-transform: uppercase;
+  }
+  .brand h1 { font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+  .nav-links { display: flex; gap: 8px; flex-wrap: wrap; }
+  .nav-links a {
+    color: var(--sub); text-decoration: none; font-size: 13px; font-weight: 600;
+    padding: 6px 12px; border-radius: 8px; border: 1px solid transparent; transition: all .18s;
+  }
+  .nav-links a:hover { color: var(--text); background: var(--card); border-color: var(--border); }
+
+  .container { max-width: 1380px; margin: 0 auto; padding: 24px 20px 64px; }
+
+  /* Hero Section */
+  .hero {
+    display: grid; grid-template-columns: 1.45fr 0.72fr; gap: 22px; align-items: stretch;
+    background: linear-gradient(135deg, rgba(245,158,11,0.10) 0%, rgba(19,28,46,0.96) 45%, rgba(45,212,191,0.08) 100%);
+    border: 1px solid var(--border); border-radius: 18px; padding: 26px; margin-bottom: 26px;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.45);
+  }
+  @media (max-width: 960px) { .hero { grid-template-columns: 1fr; } }
+  .hero-kicker {
+    color: var(--amber); font-size: 12px; font-weight: 800; letter-spacing: 0.12em;
+    text-transform: uppercase; margin-bottom: 8px;
+  }
+  .hero h2 { font-size: clamp(26px, 3.2vw, 38px); font-weight: 800; line-height: 1.12; margin-bottom: 12px; }
+  .hero p { color: var(--sub); font-size: 14.5px; max-width: 68ch; margin-bottom: 18px; }
+  .hero-kpis {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 14px;
+  }
+  @media (max-width: 720px) { .hero-kpis { grid-template-columns: repeat(2, 1fr); } }
+  .kpi {
+    background: rgba(9, 14, 24, 0.72); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 13px;
+  }
+  .kpi .lbl { font-size: 10.5px; font-weight: 700; color: var(--sub); text-transform: uppercase; letter-spacing: .06em; }
+  .kpi .val { font-size: 20px; font-weight: 800; margin: 3px 0 2px; }
+  .kpi .sub { font-size: 11px; color: var(--dim); }
+  .hero-poster {
+    display: flex; align-items: center; justify-content: center;
+    background: #0a0f1a; border-radius: 14px; border: 1px solid var(--border); overflow: hidden;
+    cursor: pointer; position: relative; min-height: 280px;
+  }
+  .hero-poster img { width: 100%; height: 100%; max-height: 360px; object-fit: cover; display: block; transition: transform .25s; }
+  .hero-poster:hover img { transform: scale(1.03); }
+  .poster-tag {
+    position: absolute; bottom: 10px; right: 10px;
+    background: rgba(9,14,24,0.84); color: var(--gold); border: 1px solid var(--amber);
+    font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 99px;
+  }
+
+  /* Alert Strip */
+  .alert-strip {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 26px;
+  }
+  @media (max-width: 900px) { .alert-strip { grid-template-columns: 1fr; } }
+  .alert-box {
+    background: var(--card); border: 1px solid var(--border); border-left: 4px solid var(--red);
+    border-radius: 12px; padding: 13px 15px; font-size: 13px;
+  }
+  .alert-box.amber { border-left-color: var(--amber); }
+  .alert-box.teal { border-left-color: var(--teal); }
+  .alert-box strong { display: block; font-size: 12.5px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 4px; }
+
+  /* Section Headings */
+  .section { margin-bottom: 34px; scroll-margin-top: 74px; }
+  .sec-head {
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .sec-head h3 { font-size: 21px; font-weight: 800; letter-spacing: -0.01em; }
+  .sec-head p { color: var(--sub); font-size: 13.5px; }
+
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    padding: 20px; box-shadow: 0 12px 30px rgba(0,0,0,0.28);
+  }
+
+  /* Map Layout */
+  .map-toolbar {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .layer-toggles, .jump-btns { display: flex; flex-wrap: wrap; gap: 7px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: var(--bg2); color: var(--sub); border: 1px solid var(--border);
+    padding: 6px 11px; border-radius: 99px; font-size: 12px; font-weight: 700;
+    cursor: pointer; transition: all .15s; user-select: none;
+  }
+  .chip .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .chip.active { color: var(--text); background: var(--card2); border-color: var(--amber); }
+  .chip.jump { border-color: #334155; color: var(--sky); }
+  .chip.jump:hover { background: #172840; border-color: var(--sky); }
+  #trip-map {
+    height: 540px; width: 100%; border-radius: 12px; border: 1px solid var(--border);
+    background: #0b1320; z-index: 1;
+  }
+  .leaflet-popup-content-wrapper {
+    background: #131c2e !important; color: #f8fafc !important;
+    border: 1px solid #334155; border-radius: 10px !important;
+  }
+  .leaflet-popup-tip { background: #131c2e !important; }
+  .popup-tag {
+    display: inline-block; font-size: 11px; font-weight: 800; padding: 2px 7px;
+    border-radius: 6px; background: rgba(245,158,11,0.18); color: var(--gold); margin: 4px 0 6px;
+  }
+
+  /* Calculator */
+  .calc-grid { display: grid; grid-template-columns: 1.05fr 1.15fr; gap: 20px; }
+  @media (max-width: 960px) { .calc-grid { grid-template-columns: 1fr; } }
+  .ctrl-group { margin-bottom: 15px; }
+  .ctrl-label {
+    font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .07em;
+    color: var(--sub); margin-bottom: 7px; display: block;
+  }
+  .pill-row { display: flex; flex-wrap: wrap; gap: 7px; }
+  .pill {
+    background: var(--bg2); color: var(--sub); border: 1px solid var(--border);
+    padding: 8px 12px; border-radius: 10px; font-size: 12.5px; font-weight: 700;
+    cursor: pointer; transition: all .15s;
+  }
+  .pill:hover { border-color: #475569; color: var(--text); }
+  .pill.active {
+    background: linear-gradient(135deg, rgba(245,158,11,0.22), rgba(16,185,129,0.18));
+    border-color: var(--amber); color: var(--text);
+  }
+  .summary-hero {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 16px;
+  }
+  .sum-box {
+    background: var(--bg2); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+  }
+  .sum-box.primary { border-color: var(--emerald); background: linear-gradient(145deg, rgba(16,185,129,0.14), var(--bg2)); }
+  .sum-box .k { font-size: 11px; font-weight: 800; color: var(--sub); text-transform: uppercase; letter-spacing: .06em; }
+  .sum-box .v { font-size: 28px; font-weight: 800; margin: 3px 0; }
+  .sum-box .s { font-size: 12px; color: var(--sub); }
+
+  .breakdown-table {
+    width: 100%; border-collapse: collapse; font-size: 12.8px; margin-top: 10px;
+  }
+  .breakdown-table th {
+    text-align: left; color: var(--sub); font-size: 11px; text-transform: uppercase;
+    letter-spacing: .05em; padding: 8px 8px; border-bottom: 1px solid var(--border);
+  }
+  .breakdown-table td { padding: 8px 8px; border-bottom: 1px solid rgba(37,53,79,0.55); }
+  .breakdown-table tr:last-child td { border-bottom: none; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 700; }
+
+  /* Launch Deck */
+  .deck-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
+  @media (max-width: 1080px) { .deck-grid { grid-template-columns: repeat(2, 1fr); } }
+  @media (max-width: 600px) { .deck-grid { grid-template-columns: 1fr; } }
+  .deck-col {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px;
+    display: flex; flex-direction: column; gap: 9px;
+  }
+  .deck-col h4 { font-size: 13.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; margin-bottom: 4px; }
+  .btn-link {
+    display: flex; flex-direction: column; text-decoration: none;
+    background: var(--bg2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 10px 12px; color: var(--text); transition: all .16s;
+  }
+  .btn-link:hover { border-color: var(--amber); transform: translateY(-1px); background: var(--card2); }
+  .btn-link .bt { font-size: 13px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .btn-link .bs { font-size: 11.5px; color: var(--sub); margin-top: 2px; }
+  .badge-mini {
+    font-size: 10px; font-weight: 800; padding: 2px 6px; border-radius: 5px;
+    background: rgba(16,185,129,0.18); color: var(--emerald); white-space: nowrap;
+  }
+  .badge-mini.amber { background: rgba(245,158,11,0.18); color: var(--gold); }
+  .badge-mini.red { background: rgba(239,68,68,0.18); color: #fca5a5; }
+  .badge-mini.purple { background: rgba(167,139,250,0.18); color: var(--purple); }
+
+  /* Checklist */
+  .check-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+    margin-bottom: 14px;
+  }
+  .prog-wrap { flex: 1; min-width: 220px; background: var(--bg2); height: 11px; border-radius: 99px; overflow: hidden; border: 1px solid var(--border); }
+  .prog-bar { height: 100%; width: 0%; background: linear-gradient(90deg, var(--amber), var(--emerald)); transition: width .25s; }
+  .check-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  @media (max-width: 860px) { .check-grid { grid-template-columns: 1fr; } }
+  .check-card { background: var(--bg2); border: 1px solid var(--border); border-radius: 13px; padding: 16px; }
+  .check-card h4 { font-size: 13.5px; font-weight: 800; margin-bottom: 10px; text-transform: uppercase; letter-spacing: .04em; }
+  .chk-item {
+    display: flex; align-items: flex-start; gap: 10px; padding: 7px 6px; border-radius: 8px;
+    cursor: pointer; font-size: 13px; transition: background .12s;
+  }
+  .chk-item:hover { background: rgba(255,255,255,0.03); }
+  .chk-item input { margin-top: 3px; accent-color: var(--emerald); width: 16px; height: 16px; cursor: pointer; flex-shrink: 0; }
+  .chk-item.done span { text-decoration: line-through; color: var(--dim); }
+
+  /* Gallery */
+  .gallery-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+  @media (max-width: 860px) { .gallery-grid { grid-template-columns: 1fr; } }
+  .gal-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px; overflow: hidden;
+    display: flex; flex-direction: column; cursor: pointer; transition: border-color .18s, transform .18s;
+  }
+  .gal-card:hover { border-color: var(--amber); transform: translateY(-2px); }
+  .gal-card img { width: 100%; height: 270px; object-fit: cover; object-position: center; background: #0a0f1a; display: block; }
+  .gal-card.poster img { object-fit: contain; background: #0d1422; }
+  .gal-meta { padding: 13px 15px; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+  .gal-meta h4 { font-size: 14px; font-weight: 700; }
+  .gal-meta p { font-size: 12px; color: var(--sub); }
+
+  /* Lightbox */
+  .lightbox {
+    position: fixed; inset: 0; background: rgba(4, 7, 14, 0.94); z-index: 9999;
+    display: none; align-items: center; justify-content: center; padding: 20px; flex-direction: column; gap: 12px;
+  }
+  .lightbox.open { display: flex; }
+  .lightbox img { max-width: 96vw; max-height: 86vh; border-radius: 10px; border: 1px solid var(--border); }
+  .lightbox-bar { display: flex; gap: 14px; align-items: center; color: var(--text); font-size: 14px; font-weight: 700; }
+  .btn-close {
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+    padding: 6px 14px; border-radius: 8px; cursor: pointer; font-weight: 700;
+  }
+  .btn-close:hover { border-color: var(--amber); }
+
+  footer {
+    border-top: 1px solid var(--border); padding-top: 18px; color: var(--dim);
+    font-size: 12px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+  }
+
+.jump-nav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 18px 0;padding:10px 14px;background:rgba(20,26,38,.92);border:1px solid var(--border);border-radius:12px;position:sticky;top:8px;z-index:900;backdrop-filter:blur(10px)}
+.jump-nav a{color:var(--text);text-decoration:none;font-size:12px;font-weight:700;padding:6px 11px;border-radius:8px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);transition:.15s}
+.jump-nav a:hover{background:rgba(245,158,11,.18);border-color:var(--amber);color:#fff}
+.day-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px}
+.day-card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:16px}
+.day-card h4{margin:0 0 8px 0;font-size:15px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+.day-card ul{margin:6px 0 0 18px;padding:0;font-size:13px;line-height:1.55;color:var(--muted)}
+.day-card li strong{color:var(--text)}
+.rule-banner{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;margin-top:14px}
+.rule-box{background:rgba(239,68,68,.08);border:1px solid rgba(239,68,68,.35);border-radius:12px;padding:13px 15px;font-size:12.5px;line-height:1.5}
+.rule-box.ok{background:rgba(16,185,129,.08);border-color:rgba(16,185,129,.35)}
+
+</style>
+</head>
+<body>
+
+<nav class="topbar">
+  <div class="brand">
+    <span class="brand-badge">F-150 4x4</span>
+    <h1>LA → Phoenix 2026 Command Center</h1>
+  </div>
+  <div class="nav-links">
+    <a href="#map-sec">Interactive Map</a>
+    <a href="#calc-sec">Cost &amp; Fuel Calc</a>
+    <a href="#launch-sec">1-Tap Launch Deck</a>
+    <a href="#check-sec">Pre-Trip Checklist</a>
+    <a href="#gallery-sec">Trip Graphics</a>
+  </div>
+</nav>
+
+<main class="container">
+  <!-- HERO -->
+  <section class="hero">
+    <div>
+      <div class="hero-kicker">Dec 16–21, 2026 &nbsp;•&nbsp; Studio City, CA ↔ Phoenix, AZ &nbsp;•&nbsp; 2009 Ford F-150 5.4L V8</div>
+      <h2>Desert Scenic Run &amp; AmericaFest + Fuentes Rally III Playbook</h2>
+      <p>
+        Every route curve, live Regular 87 pump price, F-150 garage clearance, arena traffic surge, and verified side event — cross-audited to the exact penny on Tuesday, Dec 15, 2026. Outbound via wide-open <strong>Scenic US-60 (Wickenburg)</strong> for just <strong>+$4.38</strong>; fast return via <strong>WB I-10 + Mandatory I-210 W Tippecanoe Bypass</strong>.
+      </p>
+      <div class="hero-kpis">
+        <div class="kpi">
+          <div class="lbl">Wed Launch (PT)</div>
+          <div class="val" style="color:var(--amber)">6:30 AM</div>
+          <div class="sub">Arr PHX 3:15–3:45p MST</div>
+        </div>
+        <div class="kpi">
+          <div class="lbl">Border Reg 87</div>
+          <div class="val" style="color:var(--emerald)">$3.099</div>
+          <div class="sub">Love's #286 ($2.944 PP)</div>
+        </div>
+        <div class="kpi">
+          <div class="lbl">Hotel Winner</div>
+          <div class="val" style="color:var(--teal)">$552.50</div>
+          <div class="sub">Sonesta 5nt • FREE Lot</div>
+        </div>
+        <div class="kpi">
+          <div class="lbl">All-In Est. Net</div>
+          <div class="val" style="color:var(--sky)" id="hero-allin">$849.84</div>
+          <div class="sub">Excl. $200 paid tickets</div>
+        </div>
+      </div>
+    </div>
+    <div class="hero-poster" onclick="openLightbox('visuals/00-trip-poster.png', 'Custom Vintage Southwest Road-Trip Cover Poster — LA to Phoenix (Dec 16–21, 2026)')">
+      <img src="visuals/00-trip-poster.png" alt="Vintage Southwest Road-Trip Cover Poster" />
+      <span class="poster-tag">Click to Expand Poster</span>
+    </div>
+  </section>
+
+  <!-- CRITICAL LIVE ALERTS -->
+  <section class="alert-strip">
+    <div class="alert-box">
+      <strong style="color:#fca5a5">1. Road &amp; E15 Traps Avoided</strong>
+      <b>Box Canyon Rd is CLOSED</b> (Cyclone Rachel flood — do NOT attempt!). <b>WB I-10 @ Tippecanoe</b> is 1-lane 24/7 → take <b>I-210 W at Redlands</b> Mon! Skip Pilot #328 Quartzsite (<b>[E15]</b>) → pump pure Reg 87 at <b>Love's #286 ($3.099)</b>.
+    </div>
+    <div class="alert-box amber">
+      <strong style="color:var(--gold)">2. Book Today + Tonight's F-150 Checks</strong>
+      24-hr hotel cancellation windows close <b>TODAY (Tue Dec 15, ~3–6 PM MST)</b>. Tonight: check <b>11-month engine oil</b> (5.4L 3V!), inspect <b>Fuse #27</b>, verify <b>36g vs 26g tank</b> &amp; confirm Sun Dec 20 morning LA schedule release.
+    </div>
+    <div class="alert-box teal">
+      <strong style="color:var(--teal)">3. Sat Dec 19 Peak Surge &amp; Rally III</strong>
+      AmFest ends <b>7 PM MST</b> → <b>Fuentes Rally III 8–11:59 PM MST [PROVISIONAL VENUE]</b> collides w/ <b>AZ vs Arkansas (4:30p)</b> + 4 theater shows. Use <b>Central Station 8'2" ($28.86, 24-hr)</b> or <b>221 E McKinley ($26.75, 5 left!)</b>.
+    </div>
+  </section>
+
+  <!-- INTERACTIVE LEAFLET MAP -->
+  <section class="section" id="map-sec">
+    <div class="sec-head">
+      <div>
+        <h3>Interactive Corridor &amp; Phoenix Tactical Map</h3>
+        <p>Real OSRM highway polylines &amp; verified GPS coordinates — toggle layers or click any pin for pump targets, hours &amp; clearance rules.</p>
+      </div>
+      <div class="jump-btns">
+        <button class="chip jump" onclick="jumpMap('corridor')">Full LA ↔ PHX</button>
+        <button class="chip jump" onclick="jumpMap('border')">CA | AZ Border</button>
+        <button class="chip jump" onclick="jumpMap('phx_metro')">PHX Hotels</button>
+        <button class="chip jump" onclick="jumpMap('phx_dt')">Downtown F-150 Parking</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="map-toolbar">
+        <div class="layer-toggles" id="layer-toggles">
+          <button class="chip active" data-layer="outbound"><span class="dot" style="background:var(--amber)"></span>Outbound Scenic US-60</button>
+          <button class="chip active" data-layer="ret"><span class="dot" style="background:var(--teal)"></span>Return I-210 Bypass</button>
+          <button class="chip active" data-layer="gas_primary"><span class="dot" style="background:var(--emerald)"></span>Reg-87 Primary Stops</button>
+          <button class="chip active" data-layer="gas_backup"><span class="dot" style="background:var(--sky)"></span>Backup 24/7 Gas</button>
+          <button class="chip active" data-layer="hotels"><span class="dot" style="background:#22c55e"></span>Hotels</button>
+          <button class="chip active" data-layer="parking"><span class="dot" style="background:var(--gold)"></span>F-150 Parking &amp; Arena</button>
+          <button class="chip active" data-layer="events"><span class="dot" style="background:var(--purple)"></span>Side Events &amp; Nightlife</button>
+          <button class="chip active" data-layer="hazards"><span class="dot" style="background:var(--red)"></span>Hazards &amp; Closures</button>
+        </div>
+      </div>
+      <div id="trip-map"></div>
+    </div>
+  </section>
+
+  <!-- INTERACTIVE COST & FUEL CALCULATOR -->
+  <section class="section" id="calc-sec">
+    <div class="sec-head">
+      <div>
+        <h3>Interactive Trip Cost &amp; Fuel Arbitrage Calculator</h3>
+        <p>100% synced to <code>scripts/optimize_fuel.py</code> &amp; live Dec 15 Phoenix hotel/parking quotes (sunk $200 paid tickets shown separately).</p>
+      </div>
+    </div>
+    <div class="card">
+      <div class="calc-grid">
+        <!-- Controls -->
+        <div>
+          <div class="ctrl-group">
+            <span class="ctrl-label">1. F-150 Fuel Tank Capacity (Verify Under Driver Frame Rail Tonight)</span>
+            <div class="pill-row" data-group="tank">
+              <button class="pill active" data-val="36">36 gal (Likely 4x4 SuperCab)</button>
+              <button class="pill" data-val="26">26 gal (Conservative Fallback)</button>
+            </div>
+          </div>
+          <div class="ctrl-group">
+            <span class="ctrl-label">2. Highway Fuel Economy (2009 5.4L 3V V8)</span>
+            <div class="pill-row" data-group="mpg">
+              <button class="pill active" data-val="14">14 MPG (Baseline)</button>
+              <button class="pill" data-val="13">13 MPG (Realistic)</button>
+              <button class="pill" data-val="12">12 MPG (Downside / Wind)</button>
+            </div>
+          </div>
+          <div class="ctrl-group">
+            <span class="ctrl-label">3. Outbound Route (Wed Dec 16 — Return Always I-10 + I-210 Bypass)</span>
+            <div class="pill-row" data-group="route">
+              <button class="pill active" data-val="Scenic_B1_US60">Scenic US-60 Wickenburg (406.2 mi)</button>
+              <button class="pill" data-val="Direct_I10">Direct I-10 Escape Hatch (386.4 mi)</button>
+            </div>
+          </div>
+          <div class="ctrl-group">
+            <span class="ctrl-label">4. Phoenix Hotel — 5 Nights (Wed Dec 16 – Mon Dec 21, Incl. 13.07% Tax)</span>
+            <div class="pill-row" data-group="hotel">
+              <button class="pill active" data-val="sonesta_ref">Sonesta Select ($552.50 Ref.)</button>
+              <button class="pill" data-val="sonesta_g">Sonesta Google ($509)</button>
+              <button class="pill" data-val="hie">HIE Airport N ($669 + Bfast)</button>
+              <button class="pill" data-val="greentree">GreenTree ($478 Budget)</button>
+              <button class="pill" data-val="hampton">Hampton Downtown ($1,274*)</button>
+            </div>
+          </div>
+          <div class="ctrl-group">
+            <span class="ctrl-label">5. Local Phoenix Mode (Thu–Sun Downtown Access)</span>
+            <div class="pill-row" data-group="local">
+              <button class="pill active" data-val="surface">Open-Air Surface Stack ($87.70)</button>
+              <button class="pill" data-val="central">Central Station 8'2" 24-Hr ($115.44)</button>
+              <button class="pill" data-val="uber">UberX / Waymo 4 RT (~$130)</button>
+              <button class="pill" data-val="rail">Valley Metro A Line ($16)</button>
+              <button class="pill" data-val="walk">Walk (Downtown Hotel $0)</button>
+            </div>
+          </div>
+          <div class="ctrl-group" style="margin-bottom:0">
+            <span class="ctrl-label">6. PayPal Debit Mastercard 5% Gas Cashback Assumption</span>
+            <div class="pill-row" data-group="paypal">
+              <button class="pill active" data-val="sticker">Posted Sticker (Primary)</button>
+              <button class="pill" data-val="cons">5% Love's-Only (Conservative)</button>
+              <button class="pill" data-val="full">Up-to-5% All Stops</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Readout -->
+        <div>
+          <div class="summary-hero">
+            <div class="sum-box primary">
+              <div class="k">All-In Trip Total (Tank-Neutral Net)</div>
+              <div class="v" style="color:var(--emerald)" id="out-total-net">$849.84</div>
+              <div class="s" id="out-total-sub">Hotel + Local + Net Fuel • Excl. $200 paid tickets</div>
+            </div>
+            <div class="sum-box">
+              <div class="k">Road Cash Outlay (Incl. Extra AZ Gas)</div>
+              <div class="v" style="color:var(--gold)" id="out-total-cash">$921.60</div>
+              <div class="s" id="out-credit-sub">Arrives home w/ 17.3 gal AZ gas (+$71.76 value!)</div>
+            </div>
+          </div>
+
+          <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:14px;">
+            <div class="kpi">
+              <div class="lbl">Fuel Net / Savings</div>
+              <div class="val" style="font-size:17px; color:var(--teal)" id="out-fuel-net">$209.64</div>
+              <div class="sub" id="out-fuel-save">Saves $82.74 vs Naive</div>
+            </div>
+            <div class="kpi">
+              <div class="lbl">Hotel + Overnight</div>
+              <div class="val" style="font-size:17px; color:var(--text)" id="out-hotel-cost">$552.50</div>
+              <div class="sub" id="out-hotel-note">FREE surface lot • 9.0 Clean</div>
+            </div>
+            <div class="kpi">
+              <div class="lbl">4-Day Local Mode</div>
+              <div class="val" style="font-size:17px; color:var(--sky)" id="out-local-cost">$87.70</div>
+              <div class="sub" id="out-local-note">F-150 Safe • 0 Height Risk</div>
+            </div>
+          </div>
+
+          <div style="background:var(--bg2); border:1px solid var(--border); border-radius:12px; padding:13px 14px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+              <span class="ctrl-label" style="margin:0; color:var(--amber)">Exact Stop-by-Stop Fuel Pump Plan (<span id="out-stop-count">4</span> Stops)</span>
+              <span style="font-size:11.5px; color:var(--emerald); font-weight:700" id="out-min-tank">Min Tank: 4.00 gal (SAFE)</span>
+            </div>
+            <table class="breakdown-table">
+              <thead>
+                <tr><th>Leg</th><th>Station (Verified Reg 87)</th><th class="num">$/gal</th><th class="num">Buy</th><th class="num">Dep Tank</th><th class="num">Cost</th></tr>
+              </thead>
+              <tbody id="out-stops-body"></tbody>
+            </table>
+            <p id="out-extra-note" style="font-size:11.5px; color:var(--sub); margin-top:8px;"></p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 1-TAP LAUNCH & BOOKING DECK -->
+  <section class="section" id="launch-sec">
+    <div class="sec-head">
+      <div>
+        <h3>1-Tap Launch, Booking &amp; Turn-by-Turn Navigation Deck</h3>
+        <p>All live verified links ready for Tue Dec 15 lock-in and Wed 6:30 AM PT launch (zero bookings made automatically).</p>
+      </div>
+    </div>
+    <div class="deck-grid">
+      <div class="deck-col">
+        <h4 style="color:var(--emerald)">1. Lock In Hotel (Today!)</h4>
+        <a class="btn-link" href="https://www.priceline.com/relax/at/45038/from/20261216/to/20261221/rooms/1/adults/1" target="_blank" rel="noopener">
+          <div class="bt">Sonesta Camelback (Priceline) <span class="badge-mini">$552.50 ★</span></div>
+          <div class="bs">5nt Fully Refundable • 9.0 Clean • FREE Surface Lot</div>
+        </a>
+        <a class="btn-link" href="https://www.sonesta.com/hotels/az3328-sonesta-select-phoenix-camelback" target="_blank" rel="noopener">
+          <div class="bt">Sonesta Camelback Direct <span class="badge-mini">Official</span></div>
+          <div class="bs">2101 E Camelback Rd • Compare direct refundable cutoff</div>
+        </a>
+        <a class="btn-link" href="https://www.ihg.com/holidayinnexpress/hotels/us/en/phoenix/phxne/hoteldetail" target="_blank" rel="noopener">
+          <div class="bt">HIE Airport North (IHG) <span class="badge-mini amber">$669 + Bfast</span></div>
+          <div class="bs">800 N 44th St • Sign in w/ active IHG One Rewards!</div>
+        </a>
+        <a class="btn-link" href="https://greentreeinn.com/destinations/phoenix-sky-harbor-airport/" target="_blank" rel="noopener">
+          <div class="bt">GreenTree Sky Harbor <span class="badge-mini">$478 Floor</span></div>
+          <div class="bs">4234 S 48th St • Free bfast &amp; wide F-150 lot</div>
+        </a>
+      </div>
+
+      <div class="deck-col">
+        <h4 style="color:var(--teal)">2. F-150 Parking &amp; Saved My Map</h4>
+        <a class="btn-link" href="https://www.parkwhiz.com/p/phoenix-parking/300-n-central-ave" target="_blank" rel="noopener">
+          <div class="bt">Central Station Garage <span class="badge-mini">8'2" • $28.86 ★</span></div>
+          <div class="bs">300 N Central (enter S side of W Polk St) • 24/7 • ZERO Sat surge! Pick morning MST start times (Thu 10a, Fri 8:30a, Sat/Sun 7:30a) — 4 separate passes!</div>
+        </a>
+        <a class="btn-link" href="https://www.google.com/maps/d/viewer?mid=18p3_lq6B_wdgZq7FvTKMMUJv9k79v-Y" target="_blank" rel="noopener">
+          <div class="bt">Open Saved 4-Layer Google My Map <span class="badge-mini amber">In Your Maps!</span></div>
+          <div class="bs">iPhone Google Maps → You → Maps → Phoenix AmericaFest 2026</div>
+        </a>
+        <a class="btn-link" href="https://drive.google.com/drive/folders/1WjpnvplW_mPseCRgyJ3m2SX2t4njL6bs" target="_blank" rel="noopener">
+          <div class="bt">Private Google Drive Trip Pack <span class="badge-mini">Tickets + Files</span></div>
+          <div class="bs">Offline AmFest ticket PDF, KML/GPX &amp; high-res graphics (private)</div>
+        </a>
+        <a class="btn-link" href="https://www.parkwhiz.com/p/phoenix-parking/348-n-2nd-ave" target="_blank" rel="noopener">
+          <div class="bt">Backup Open-Air Lot (Wed/Sun) <span class="badge-mini">$14.37</span></div>
+          <div class="bs">348 N 2nd Ave • Good for quick Wed badge pickup or Sun AM</div>
+        </a>
+      </div>
+
+      <div class="deck-col">
+        <h4 style="color:var(--amber)">3. 1-Tap Google Maps Routes</h4>
+        <a class="btn-link" href="https://www.google.com/maps/dir/?api=1&origin=Studio+City,+CA+91604&destination=2101+E+Camelback+Rd,+Phoenix,+AZ+85016&waypoints=1051+W+Burbank+Blvd,+Burbank,+CA+91506|72800+Dinah+Shore+Dr,+Palm+Desert,+CA+92211|760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346|Wickenburg,+AZ+85390&travelmode=driving" target="_blank" rel="noopener">
+          <div class="bt">Wed Outbound: Scenic US-60 <span class="badge-mini amber">406.2 mi ★</span></div>
+          <div class="bs">Studio City → Burbank → Palm Desert → Love's QZ → Wickenburg → PHX</div>
+        </a>
+        <a class="btn-link" href="https://www.google.com/maps/dir/?api=1&origin=Studio+City,+CA+91604&destination=2101+E+Camelback+Rd,+Phoenix,+AZ+85016&waypoints=1051+W+Burbank+Blvd,+Burbank,+CA+91506|72800+Dinah+Shore+Dr,+Palm+Desert,+CA+92211|760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346&travelmode=driving" target="_blank" rel="noopener">
+          <div class="bt">Wed Escape Hatch: Direct I-10 <span class="badge-mini">386.4 mi</span></div>
+          <div class="bs">Same cheap gas stops; skips US-60 (-40 min if late Wed)</div>
+        </a>
+        <a class="btn-link" href="https://www.google.com/maps/dir/?api=1&origin=2101+E+Camelback+Rd,+Phoenix,+AZ+85016&destination=Studio+City,+CA+91604&waypoints=760+S+Quartzsite+Ave,+Quartzsite,+AZ+85346|Highland,+CA+92346&travelmode=driving" target="_blank" rel="noopener">
+          <div class="bt">Mon Return: I-210 W Bypass <span class="badge-mini">390.7 mi ★</span></div>
+          <div class="bs">Love's QZ FULL → Redlands I-210 W (dodges Tippecanoe 1-lane!)</div>
+        </a>
+        <a class="btn-link" href="https://www.google.com/maps/dir/?api=1&origin=2101+E+Camelback+Rd,+Phoenix,+AZ+85016&destination=300+N+Central+Ave,+Phoenix,+AZ+85004&travelmode=driving" target="_blank" rel="noopener">
+          <div class="bt">Daily PHX Commute (12 min) <span class="badge-mini">SR-51 S</span></div>
+          <div class="bs">Sonesta Camelback → Central Station Garage (8'2")</div>
+        </a>
+      </div>
+
+      <div class="deck-col">
+        <h4 style="color:var(--purple)">4. Side Events &amp; Live Checks</h4>
+        <a class="btn-link" href="https://luma.com/delphica-ysni" target="_blank" rel="noopener">
+          <div class="bt">Delphica / Passage Press HH <span class="badge-mini purple">Thu 8p • $26.88</span></div>
+          <div class="bs">Best verified AmFest / New Right Downtown mixer!</div>
+        </a>
+        <a class="btn-link" href="https://www.eventbrite.com/e/llama-tickets-2003694216339" target="_blank" rel="noopener">
+          <div class="bt">Last Exit Live — Phish Tribute <span class="badge-mini amber">Fri 8p • $10–$26</span></div>
+          <div class="bs">717 S Central Ave (0.6 mi S of PCC) — easy walk!</div>
+        </a>
+        <a class="btn-link" href="https://www.eventbrite.com/e/grateful-dead-wednesday-ft-cosmic-coyote-tickets-2004601261335" target="_blank" rel="noopener">
+          <div class="bt">Grateful Dead Wed @ SanTan <span class="badge-mini">Wed 6p • $10.48</span></div>
+          <div class="bs">SanTan Gardens Chandler — Cosmic Coyote + craft beer</div>
+        </a>
+        <a class="btn-link" href="https://tpevents.tpusa.com/e/americafest-2026" target="_blank" rel="noopener">
+          <div class="bt">AmFest Portal &amp; Live Roads <span class="badge-mini">Portals</span></div>
+          <div class="bs">Detailed Agenda • Also check quickmap.dot.ca.gov &amp; az511.gov</div>
+        </a>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- FULL WED-MON DAY-BY-DAY PLAN & BADGE RULES -->
+  <section class="section" id="plan-sec">
+    <div class="sec-head">
+      <div>
+        <h3>Wed Dec 16 – Mon Dec 21 Playbook, Badge Rules &amp; Side Events</h3>
+        <p>Phoenix (MST) is <b>+1 hour ahead of LA (PT)</b>. Everything you need on one screen — zero markdown files required.</p>
+      </div>
+    </div>
+    <div class="day-grid">
+      <div class="day-card">
+        <h4><span style="color:var(--amber)">WED DEC 16 • Scenic Outbound</span><span class="badge-mini amber">406.2 mi</span></h4>
+        <ul>
+          <li><strong>Depart Studio City:</strong> <b>6:30 AM PT</b> (7:30 AM MST) → Arrive Phoenix <b>3:15–3:45 PM MST</b> (beats 4 PM arena basketball surge &amp; 5:22 PM sunset!). Fallback: 9:30 AM PT Direct I-10 → 5:30–6 PM MST.</li>
+          <li><strong>Gas Stops (Reg 87 ONLY):</strong> Costco Burbank ($4.839, 11–12g) → Costco Palm Desert ($4.159, 9–11g + restroom; CA rest areas CLOSED!) → <b>Love's #286 Quartzsite ($3.099 FULL!)</b> — skip Pilot [E15]!</li>
+          <li><strong>Scenic Leg (+$4.38, $0 fees):</strong> Stay on I-10 across CA (<b>Box Canyon Rd CLOSED</b>), exit <b>I-10 Ex 31 → US-60 E</b> (Salome / Aguila / Historic Wickenburg).</li>
+          <li><strong>Early Badge Pickup:</strong> <b>2:00–7:00 PM MST</b> at PCC North Bldg (`100 N 3rd St`) — aim before 4:30 PM MST (women's hoops 5 &amp; 7:30 PM).</li>
+          <li><strong>Wed Night Option:</strong> <i>Grateful Dead Wed ft. Cosmic Coyote</i> (6–9 PM MST, SanTan Gardens Chandler, $10.48).</li>
+        </ul>
+      </div>
+      <div class="day-card">
+        <h4><span style="color:var(--emerald)">THU DEC 17 • Opening + Mixer</span><span class="badge-mini">10a–8p MST</span></h4>
+        <ul>
+          <li><strong>AmFest Check-In:</strong> 10:00 AM–7:00 PM MST (skip lines if picked up Wed!).</li>
+          <li><strong>Opening General Session:</strong> <b>4:00–8:00 PM MST</b> (PCC North Lower Level; allow 30–45 min security buffer for VP JD Vance/USSS).</li>
+          <li><strong>Parking:</strong> Central Station Garage (`300 N Central`, 8'2", enter S side of W Polk St) — 6-min walk to PCC, 2–4 min to bars!</li>
+          <li><strong>🔥 Top Side Event:</strong> <b>Delphica &amp; Passage Press AMFest Happy Hour</b> — <b>8:00–11:30 PM MST</b> ($26.88 on Luma, ~4 blks W of PCC). Backup: Dust Cutter (Renaissance) or Valley Bar (free DJs).</li>
+        </ul>
+      </div>
+      <div class="day-card">
+        <h4><span style="color:var(--teal)">FRI DEC 18 • Full Day + Phish</span><span class="badge-mini">9a–7p MST</span></h4>
+        <ul>
+          <li><strong>Breakouts:</strong> 9:00–10:45 AM MST | <strong>General Session:</strong> <b>11:00 AM–7:00 PM MST</b> (no meals provided; 50% off pizza at Copper Blues w/ AmFest Visit Phoenix pass!).</li>
+          <li><strong>Parking:</strong> Central Station Garage (8'2", 1 entry/1 exit).</li>
+          <li><strong>Fri Night Options:</strong> <b>8:00 PM MST</b> <i>Llama (Phish Tribute)</i> at Last Exit Live (0.6 mi S of PCC, $10–$26) • Crescent Ballroom (Free Vinyl Swap) • Melinda's Alley speakeasy (9p–2a) • The Churchill (RoRo) • Old Town Scottsdale.</li>
+        </ul>
+      </div>
+      <div class="day-card">
+        <h4><span style="color:#f87171">SAT DEC 19 • Peak Surge + Rally III</span><span class="badge-mini red">PROVISIONAL</span></h4>
+        <ul>
+          <li><strong>AmFest:</strong> Breakouts 7:30 AM* (verify Detailed Agenda) | General Session <b>11:00 AM–7:00 PM MST</b>.</li>
+          <li><strong>⚠️ MASSIVE SURGE (12p–9p):</strong> Arizona vs. Arkansas (4:30 PM) &amp; SMU/UNLV (1:30 PM) at Mortgage Matchup Center + 4 theater shows + PCC counter-protest (counter-protesting revokes badge!).</li>
+          <li><strong>🚨 Fuentes Rally III:</strong> <b>8:00–11:59 PM MST</b> (photo ID matching ticket; <b>venue drops 24–72 hrs prior</b> — keep Apple Wallet Auto-Updates ON!). If venue is outside Downtown, exit AmFest at <b>6:15–6:30 PM</b> to beat basketball gridlock!</li>
+          <li><strong>Late-Night Clutch (Till 2 AM):</strong> <b>Cornish Pasty Co</b> (7 W Monroe, 3 min from Central Station!), Melinda's Alley, Cobra Arcade Bar.</li>
+        </ul>
+      </div>
+      <div class="day-card">
+        <h4><span style="color:var(--purple)">SUN DEC 20 • Closing + Prep</span><span class="badge-mini purple">8a–12p MST</span></h4>
+        <ul>
+          <li><strong>Closing General Session:</strong> <b>8:00 AM–12:00 PM MST</b> (Registration CLOSED Sunday!).</li>
+          <li><strong>Exit Promptly at 12:00 PM:</strong> Beats the 1:00 PM Symphony Hall <i>Nutcracker</i> crowd.</li>
+          <li><strong>26-Gal Tank Only:</strong> Quick 7–12 gal top-up at Costco #465 Thomas Rd ($3.259, open till 7:30 PM). <i>(36-gal tank @ 13–14 MPG needs ZERO Phoenix stops!)</i></li>
+          <li><strong>Chill Evening:</strong> Old Town Scottsdale / Valley Bar / early sleep for Mon 8:30 AM departure.</li>
+        </ul>
+      </div>
+      <div class="day-card">
+        <h4><span style="color:#38bdf8">MON DEC 21 • Fast I-210 Return</span><span class="badge-mini">390.7 mi</span></h4>
+        <ul>
+          <li><strong>Depart Phoenix:</strong> <b>8:30 AM MST (7:30 AM PT)</b> → ETA Studio City <b>2:30–3:30 PM PT</b> (beats 4:48 PM sunset, LA rush &amp; <b>LA Chance Light Rain</b>!).</li>
+          <li><strong>Last Gas Stop:</strong> <b>Love's #286 Quartzsite ($3.099 FULL!)</b> → <b>261 mi NON-STOP home</b> (ZERO CA gas; arrives home w/ 14–17g on 36g tank!). Watch 5–20 mph SSW headwinds.</li>
+          <li><strong>⚠️ MANDATORY BYPASS:</strong> Exit WB I-10 onto <b>I-210 West at Redlands</b> to completely dodge the 24/7 1-lane emergency closure at Tippecanoe Ave!</li>
+        </ul>
+      </div>
+    </div>
+    <div class="rule-banner">
+      <div class="rule-box">
+        <b>🚨 STRICT 2026 AMFEST BAG &amp; BADGE RULES (Packet p.8 &amp; p.15):</b><br>
+        • <b>CLEAR BAGS ONLY ≤12"×6"×12"</b> — NO backpacks, luggage, garment bags, or metal/Hydroflask/glass water bottles (NO bag check!).<br>
+        • <b>Photo ID mandatory</b> at both AmFest &amp; Rally III. <b>Lost AmFest badge = $200 reprint!</b> Pack a warm jacket (Phoenix nights dip to <b>42–46°F</b>).
+      </div>
+      <div class="rule-box ok">
+        <b>🏨 #1 HOTEL PICK — SONESTA SELECT PHOENIX CAMELBACK (2101 E Camelback Rd):</b><br>
+        • <b>$552.50</b> Priceline Refundable (from $509 Google) • <b>9.0 Cleanliness / 9.2 Location</b> • <b>FREE open-air F-150 surface lot</b> • 12 min straight down SR-51 S to PCC.<br>
+        • <b>Runner-Up Upgrade:</b> Holiday Inn Express Airport North (`800 N 44th`, $669, 4.5★, FREE hot breakfast + FREE F-150 lot + IHG One Rewards).
+      </div>
+    </div>
+  </section>
+
+  <!-- INTERACTIVE PRE-TRIP CHECKLIST -->
+  <section class="section" id="check-sec">
+    <div class="sec-head">
+      <div>
+        <h3>Interactive Pre-Trip Truck, Admin &amp; Packing Checklist</h3>
+        <p>Progress saves automatically in your browser (<code>localStorage</code>) — knock out the critical 2009 F-150 checks tonight (Tue Dec 15)!</p>
+      </div>
+      <button class="chip" onclick="resetChecklist()">Reset All</button>
+    </div>
+    <div class="card">
+      <div class="check-header">
+        <strong style="font-size:14px;" id="chk-progress-txt">0 / 22 Completed (0%)</strong>
+        <div class="prog-wrap"><div class="prog-bar" id="chk-progress-bar"></div></div>
+      </div>
+      <div class="check-grid" id="checklist-grid"></div>
+    </div>
+  </section>
+
+  <!-- EMBEDDED GRAPHICS GALLERY -->
+  <section class="section" id="gallery-sec">
+    <div class="sec-head">
+      <div>
+        <h3>High-Resolution Trip Graphics Gallery</h3>
+        <p>Click any graphic to expand full-screen — also staged cleanly in <code>visuals/</code> for mobile &amp; Google Drive offline access.</p>
+      </div>
+    </div>
+    <div class="gallery-grid">
+      <div class="gal-card poster" onclick="openLightbox('visuals/00-trip-poster.png', 'Vintage Southwest Road-Trip Cover Poster (Red 2009 F-150 SuperCab 4x4 on US-60)')">
+        <img src="visuals/00-trip-poster.png" alt="Trip Cover Poster" />
+        <div class="gal-meta">
+          <div><h4>00 • Vintage Southwest Cover Poster</h4><p>Red 2009 Ford F-150 SuperCab 4x4 cruising US-60 toward Phoenix at golden hour</p></div>
+          <span class="badge-mini amber">Expand</span>
+        </div>
+      </div>
+      <div class="gal-card" onclick="openLightbox('visuals/01-scenic-route-map.png', 'LA → Phoenix Scenic Desert Hybrid Route Map & Corridor Playbook')">
+        <img src="visuals/01-scenic-route-map.png" alt="Scenic Route Map" />
+        <div class="gal-meta">
+          <div><h4>01 • Scenic Route Map &amp; Corridor Playbook</h4><p>Outbound Scenic US-60 (406.2 mi), Mon I-210 W Bypass, closures &amp; backup pins</p></div>
+          <span class="badge-mini">Expand</span>
+        </div>
+      </div>
+      <div class="gal-card" onclick="openLightbox('visuals/02-fuel-arbitrage-dashboard.png', '2009 F-150 Fuel Arbitrage & Tank-Level Dashboard')">
+        <img src="visuals/02-fuel-arbitrage-dashboard.png" alt="Fuel Arbitrage Dashboard" />
+        <div class="gal-meta">
+          <div><h4>02 • Fuel Arbitrage &amp; Tank-Level Dashboard</h4><p>CA→AZ tax cliff, 36g vs 26g sawtooth curve, E15 exclusion &amp; $82.74 savings</p></div>
+          <span class="badge-mini">Expand</span>
+        </div>
+      </div>
+      <div class="gal-card" onclick="openLightbox('visuals/03-phoenix-weekend-battlemap.png', 'Phoenix Basecamp, F-150 Parking Clearance & Weekend Tactical Map')">
+        <img src="visuals/03-phoenix-weekend-battlemap.png" alt="Phoenix Weekend Battlemap" />
+        <div class="gal-meta">
+          <div><h4>03 • Phoenix Basecamp &amp; Weekend Battlemap</h4><p>Biltmore/Airport basecamps, F-150 clearances, Arena surges &amp; Wed–Mon schedule</p></div>
+          <span class="badge-mini purple">Expand</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div>Verified Tue Dec 15, 2026 • 2009 Ford F-150 SuperCab 4x4 (5.4L V8) • Zero QR/barcodes or sensitive PII embedded.</div>
+    <div>Sources: <code>scripts/optimize_fuel.py</code>, Caltrans D8, ADOT/AZ511, ParkWhiz/ParkPHX, NWS, TPUSA 2026 Attendee Packet.</div>
+  </footer>
+</main>
+
+<!-- Fullscreen Image Lightbox -->
+<div class="lightbox" id="lightbox" onclick="closeLightbox(event)">
+  <img id="lb-img" src="" alt="Expanded Trip Graphic" />
+  <div class="lightbox-bar">
+    <span id="lb-cap"></span>
+    <button class="btn-close" onclick="closeLightbox()">Close (Esc)</button>
+  </div>
+</div>
+
+<script>
+// =============================================================================
+// EMBEDDED VERIFIED DATA (Directly from optimize_fuel.py & OSRM)
+// =============================================================================
+const ROUTES = {"outbound_scenic_us60": [[34.1486, -118.4053], [34.1504, -118.3998], [34.1521, -118.3965], [34.1543, -118.3797], [34.1532, -118.3631], [34.1533, -118.3506], [34.1531, -118.3434], [34.1552, -118.3372], [34.1574, -118.3335], [34.1611, -118.3295], [34.1665, -118.3239], [34.1695, -118.3207], [34.1734, -118.3166], [34.1793, -118.3193], [34.1838, -118.3214], [34.1836, -118.3235], [34.1838, -118.3167], [34.1741, -118.3068], [34.1659, -118.2985], [34.1527, -118.2856], [34.1555, -118.268], [34.1554, -118.2413], [34.1458, -118.2236], [34.1465, -118.2036], [34.1413, -118.1815], [34.1456, -118.1653], [34.1517, -118.1483], [34.1523, -118.1159], [34.151, -118.0902], [34.1477, -118.0776], [34.1487, -118.042], [34.1422, -118.0196], [34.1354, -118.0064], [34.1352, -117.9774], [34.133, -117.9528], [34.1307, -117.9294], [34.1272, -117.9173], [34.1207, -117.9048], [34.1205, -117.8714], [34.1174, -117.8559], [34.12, -117.8374], [34.1181, -117.8247], [34.1001, -117.8195], [34.0772, -117.8136], [34.066, -117.8072], [34.0688, -117.7984], [34.0728, -117.7791], [34.0764, -117.7458], [34.0817, -117.7044], [34.0836, -117.6939], [34.0872, -117.6761], [34.0873, -117.6514], [34.0855, -117.6373], [34.0712, -117.6123], [34.0676, -117.5982], [34.0675, -117.5674], [34.0673, -117.5368], [34.0654, -117.5044], [34.0664, -117.461], [34.0671, -117.4294], [34.0687, -117.3671], [34.0664, -117.3313], [34.0649, -117.3114], [34.0644, -117.299], [34.0635, -117.2877], [34.0637, -117.2702], [34.0665, -117.2344], [34.0625, -117.1953], [34.0606, -117.1753], [34.0475, -117.1582], [34.0281, -117.1268], [34.0157, -117.094], [34.0057, -117.0661], [33.9777, -117.0494], [33.9638, -117.0287], [33.9422, -117.0009], [33.9318, -116.9875], [33.9277, -116.9819], [33.9265, -116.9407], [33.9241, -116.8854], [33.9279, -116.8457], [33.9306, -116.8209], [33.9187, -116.7983], [33.9242, -116.7391], [33.9214, -116.7067], [33.9224, -116.6803], [33.9235, -116.6436], [33.9155, -116.6101], [33.9044, -116.5444], [33.8929, -116.5196], [33.8466, -116.454], [33.8198, -116.4088], [33.8048, -116.3883], [33.8024, -116.3881], [33.8021, -116.3821], [33.7602, -116.3011], [33.7491, -116.2683], [33.7382, -116.2193], [33.7189, -116.1946], [33.715, -116.1859], [33.7144, -116.1659], [33.7022, -116.1255], [33.6999, -116.0855], [33.6992, -116.0663], [33.6894, -116.0402], [33.6792, -115.9965], [33.6792, -115.9698], [33.666, -115.8932], [33.66, -115.8098], [33.6598, -115.7278], [33.6736, -115.5807], [33.6934, -115.4924], [33.7011, -115.4556], [33.7097, -115.3735], [33.6707, -115.2047], [33.6243, -115.0499], [33.6074, -114.9075], [33.6087, -114.7708], [33.6065, -114.6531], [33.6073, -114.5705], [33.6024, -114.5149], [33.6161, -114.462], [33.6326, -114.3998], [33.6414, -114.3841], [33.6482, -114.364], [33.6529, -114.2878], [33.6617, -114.2415], [33.6594, -114.2408], [33.6655, -114.1985], [33.6768, -114.1197], [33.679, -114.0812], [33.6772, -114.0591], [33.6641, -114.0302], [33.6618, -114.0173], [33.66, -114.0139], [33.6612, -114.0109], [33.6685, -113.9902], [33.6803, -113.9573], [33.697, -113.9573], [33.6969, -113.9522], [33.6952, -113.952], [33.6882, -113.9573], [33.6777, -113.9526], [33.6827, -113.934], [33.6907, -113.8995], [33.6947, -113.8817], [33.7036, -113.8409], [33.7087, -113.8176], [33.7139, -113.7933], [33.7179, -113.7741], [33.7183, -113.7674], [33.7191, -113.7587], [33.7229, -113.71], [33.7251, -113.6875], [33.7374, -113.6766], [33.7531, -113.6692], [33.7599, -113.6541], [33.7701, -113.6358], [33.7775, -113.6218], [33.7811, -113.6146], [33.79, -113.5998], [33.8015, -113.5791], [33.813, -113.5582], [33.8229, -113.5407], [33.8245, -113.5343], [33.8241, -113.5261], [33.8309, -113.5066], [33.8376, -113.4873], [33.8477, -113.4581], [33.8596, -113.424], [33.8707, -113.3919], [33.8872, -113.3441], [33.9028, -113.299], [33.9211, -113.2459], [33.9384, -113.1957], [33.943, -113.1695], [33.9429, -113.1416], [33.9429, -113.0126], [33.943, -112.9658], [33.943, -112.9403], [33.9427, -112.9158], [33.9435, -112.8993], [33.9476, -112.8809], [33.9518, -112.8597], [33.9602, -112.834], [33.9652, -112.8093], [33.9623, -112.784], [33.9622, -112.7719], [33.9639, -112.7552], [33.9654, -112.7485], [33.9665, -112.7409], [33.9659, -112.7369], [33.9671, -112.7319], [33.97, -112.7317], [33.9703, -112.7293], [33.9709, -112.7276], [33.9718, -112.7231], [33.9707, -112.7215], [33.9672, -112.7209], [33.9647, -112.7193], [33.9618, -112.7144], [33.9595, -112.7122], [33.9537, -112.7093], [33.9492, -112.7061], [33.9419, -112.6989], [33.9316, -112.6896], [33.9234, -112.6825], [33.9176, -112.6769], [33.9131, -112.6765], [33.9064, -112.6733], [33.8978, -112.6685], [33.8918, -112.667], [33.8826, -112.6573], [33.8738, -112.6457], [33.8624, -112.632], [33.8535, -112.6225], [33.8471, -112.6138], [33.8375, -112.6079], [33.8261, -112.5907], [33.8114, -112.5719], [33.7851, -112.5382], [33.7743, -112.5243], [33.7486, -112.4913], [33.7303, -112.4679], [33.7005, -112.4297], [33.6829, -112.4073], [33.6689, -112.3901], [33.6589, -112.3764], [33.653, -112.3689], [33.6427, -112.3557], [33.6339, -112.3443], [33.62, -112.3264], [33.6088, -112.3116], [33.6051, -112.2985], [33.6001, -112.2813], [33.5943, -112.2615], [33.5923, -112.2546], [33.5901, -112.248], [33.5828, -112.2394], [33.5777, -112.2333], [33.5662, -112.22], [33.5628, -112.2141], [33.5551, -112.2057], [33.5425, -112.1909], [33.5293, -112.175], [33.5142, -112.1572], [33.5088, -112.1502], [33.4984, -112.1385], [33.4898, -112.1284], [33.4838, -112.1211], [33.4802, -112.116], [33.474, -112.1096], [33.4657, -112.0997], [33.4627, -112.0961], [33.4582, -112.0907], [33.4533, -112.0848], [33.4514, -112.0802], [33.4514, -112.0771], [33.4514, -112.0737], [33.4493, -112.07]], "i10_escape_hatch": [[33.6615, -114.2422], [33.6617, -114.2413], [33.6621, -114.2236], [33.6653, -114.2006], [33.6683, -114.1734], [33.6761, -114.1243], [33.6791, -114.0904], [33.679, -114.0807], [33.6783, -114.0684], [33.6762, -114.0552], [33.6681, -114.0402], [33.6634, -114.027], [33.6625, -114.0194], [33.6608, -114.0053], [33.6581, -113.9832], [33.6549, -113.9565], [33.6492, -113.9091], [33.6431, -113.8585], [33.6391, -113.8253], [33.636, -113.8033], [33.6305, -113.7664], [33.6286, -113.7532], [33.626, -113.7361], [33.6238, -113.7214], [33.6134, -113.6506], [33.6079, -113.614], [33.5955, -113.5309], [33.5906, -113.4982], [33.5818, -113.4398], [33.5757, -113.3994], [33.572, -113.3748], [33.5696, -113.359], [33.5676, -113.346], [33.564, -113.3219], [33.5601, -113.2962], [33.556, -113.2694], [33.5519, -113.242], [33.5476, -113.2139], [33.543, -113.1841], [33.5387, -113.1615], [33.5355, -113.1556], [33.5375, -113.161], [33.5297, -113.1625], [33.5186, -113.1704], [33.5011, -113.1703], [33.5139, -113.1704], [33.5297, -113.1636], [33.5378, -113.1616], [33.5356, -113.1549], [33.5358, -113.1489], [33.5342, -113.1415], [33.5323, -113.1329], [33.5299, -113.1222], [33.5257, -113.1018], [33.5229, -113.0849], [33.5202, -113.0691], [33.5181, -113.0567], [33.5152, -113.0397], [33.5113, -113.0166], [33.5075, -112.9942], [33.5033, -112.9696], [33.5002, -112.951], [33.4966, -112.9343], [33.4929, -112.9176], [33.4835, -112.8754], [33.4737, -112.8313], [33.4585, -112.7637], [33.4403, -112.6829], [33.432, -112.6485], [33.4278, -112.6275], [33.427, -112.6147], [33.4297, -112.6026], [33.4472, -112.5483], [33.4603, -112.5058], [33.4574, -112.5042], [33.4604, -112.5042], [33.462, -112.4993], [33.4624, -112.4786], [33.4619, -112.4621], [33.4614, -112.4524], [33.4614, -112.4347], [33.4618, -112.4177], [33.4612, -112.4037], [33.4611, -112.3838], [33.4607, -112.3779], [33.4586, -112.3703], [33.4578, -112.365], [33.4577, -112.3414], [33.4576, -112.3166], [33.4585, -112.3104], [33.461, -112.2959], [33.4614, -112.2793], [33.4621, -112.2487], [33.4623, -112.224], [33.4627, -112.1937], [33.4619, -112.154], [33.4617, -112.1412], [33.4627, -112.1332], [33.4618, -112.1261], [33.4616, -112.1015], [33.4614, -112.0902], [33.461, -112.0811], [33.4619, -112.0681], [33.4613, -112.0654], [33.4588, -112.0653], [33.4558, -112.0652], [33.453, -112.0652], [33.4514, -112.0665], [33.4514, -112.07], [33.4493, -112.07]], "return_i210_bypass": [[33.4493, -112.07], [33.4483, -112.0729], [33.4504, -112.0738], [33.4534, -112.0739], [33.4571, -112.0739], [33.4586, -112.0751], [33.4597, -112.0778], [33.4616, -112.0785], [33.4612, -112.0861], [33.4619, -112.1011], [33.4628, -112.1305], [33.4621, -112.1412], [33.4629, -112.1659], [33.4629, -112.2102], [33.4624, -112.2409], [33.4616, -112.2837], [33.4612, -112.2964], [33.4583, -112.3131], [33.4579, -112.3175], [33.458, -112.3525], [33.4599, -112.3736], [33.4614, -112.3844], [33.4618, -112.4087], [33.4621, -112.4249], [33.4616, -112.4417], [33.4618, -112.4601], [33.4626, -112.486], [33.4586, -112.5139], [33.4336, -112.5913], [33.4272, -112.6162], [33.4322, -112.6408], [33.4382, -112.6719], [33.4588, -112.7637], [33.4822, -112.8684], [33.497, -112.9347], [33.5115, -113.0144], [33.5194, -113.0612], [33.5248, -113.0932], [33.5322, -113.1299], [33.5365, -113.1488], [33.5489, -113.2191], [33.5577, -113.2769], [33.5682, -113.3457], [33.5715, -113.3677], [33.5801, -113.4246], [33.5972, -113.5386], [33.6125, -113.6412], [33.6195, -113.6885], [33.6274, -113.7416], [33.6304, -113.7614], [33.6377, -113.8112], [33.6437, -113.8592], [33.6504, -113.9142], [33.6573, -113.9718], [33.6612, -114.004], [33.6633, -114.0213], [33.6651, -114.0325], [33.6754, -114.0521], [33.6783, -114.0649], [33.6793, -114.082], [33.6786, -114.1072], [33.6748, -114.1338], [33.6655, -114.2013], [33.6603, -114.2409], [33.661, -114.2417], [33.657, -114.2614], [33.647, -114.3316], [33.6485, -114.3655], [33.6441, -114.3815], [33.6373, -114.3908], [33.63, -114.4138], [33.6095, -114.4861], [33.6026, -114.5132], [33.6053, -114.5331], [33.6075, -114.5421], [33.6072, -114.5993], [33.6068, -114.632], [33.6093, -114.723], [33.6102, -114.7812], [33.6078, -114.9081], [33.6069, -114.9861], [33.6314, -115.0751], [33.6628, -115.1764], [33.7015, -115.3075], [33.7107, -115.3964], [33.7009, -115.4583], [33.6906, -115.5068], [33.674, -115.5807], [33.6651, -115.6915], [33.6611, -115.8203], [33.671, -115.9198], [33.6791, -115.9669], [33.6796, -115.9937], [33.6864, -116.0263], [33.6936, -116.0522], [33.6999, -116.0671], [33.7007, -116.0827], [33.6985, -116.0999], [33.7031, -116.127], [33.7142, -116.1644], [33.7152, -116.1818], [33.7183, -116.1925], [33.7307, -116.2074], [33.7384, -116.2439], [33.7468, -116.2645], [33.7516, -116.2768], [33.7632, -116.3121], [33.7885, -116.3586], [33.8054, -116.3856], [33.8072, -116.3882], [33.8019, -116.3889], [33.8046, -116.3881], [33.8071, -116.3885], [33.8099, -116.3948], [33.8222, -116.4122], [33.8375, -116.4381], [33.8657, -116.4858], [33.8857, -116.5107], [33.9037, -116.5409], [33.9052, -116.5582], [33.9197, -116.6281], [33.9234, -116.6463], [33.9229, -116.6712], [33.9242, -116.691], [33.9215, -116.7079], [33.925, -116.737], [33.9206, -116.7605], [33.919, -116.7989], [33.9246, -116.8118], [33.9316, -116.8298], [33.9262, -116.8533], [33.9244, -116.8968], [33.926, -116.9206], [33.9272, -116.9729], [33.9281, -116.9822], [33.932, -116.9868], [33.9345, -116.9921], [33.9451, -117.003], [33.9625, -117.0268], [33.973, -117.0416], [33.9859, -117.0535], [34.0041, -117.065], [34.0153, -117.0888], [34.0236, -117.1072], [34.0299, -117.1304], [34.0374, -117.1507], [34.0493, -117.159], [34.0593, -117.1721], [34.0628, -117.1804], [34.0634, -117.1825], [34.0649, -117.1851], [34.0632, -117.1825], [34.0621, -117.1929], [34.0658, -117.1988], [34.0769, -117.2005], [34.1027, -117.1994], [34.1174, -117.2005], [34.1212, -117.2015], [34.1212, -117.2021], [34.1261, -117.2014], [34.1309, -117.2066], [34.1323, -117.2259], [34.1411, -117.2485], [34.1445, -117.2654], [34.1456, -117.2896], [34.1444, -117.3199], [34.1355, -117.3309], [34.1349, -117.347], [34.1364, -117.3627], [34.1365, -117.4483], [34.1365, -117.4882], [34.1365, -117.5177], [34.1367, -117.5561], [34.1359, -117.5814], [34.1349, -117.6462], [34.1265, -117.6898], [34.1205, -117.6997], [34.1205, -117.7317], [34.1202, -117.748], [34.1198, -117.7687], [34.1202, -117.7873], [34.1202, -117.8055], [34.1175, -117.8072], [34.1134, -117.8093], [34.1156, -117.8071], [34.1201, -117.8088], [34.121, -117.8286], [34.1197, -117.839], [34.1177, -117.8549], [34.1189, -117.866], [34.121, -117.8778], [34.1211, -117.8954], [34.1218, -117.9112], [34.1289, -117.9222], [34.129, -117.938], [34.1332, -117.9527], [34.1355, -117.9756], [34.1356, -118.0007], [34.1372, -118.0121], [34.1418, -118.0182], [34.1482, -118.0327], [34.1489, -118.059], [34.148, -118.0834], [34.1514, -118.0902], [34.1527, -118.106], [34.152, -118.1283], [34.1525, -118.1461], [34.1505, -118.1445], [34.1512, -118.1459], [34.1525, -118.1505], [34.1508, -118.1537], [34.1456, -118.1664], [34.1414, -118.18], [34.1464, -118.1929], [34.1459, -118.2059], [34.1454, -118.2204], [34.1492, -118.2317], [34.1564, -118.2447], [34.1558, -118.2673], [34.153, -118.2818], [34.1553, -118.2876], [34.1555, -118.2944], [34.1565, -118.3017], [34.1565, -118.3044], [34.1547, -118.3123], [34.1547, -118.3149], [34.1551, -118.3191], [34.1526, -118.3321], [34.1526, -118.3348], [34.1538, -118.3407], [34.1542, -118.3445], [34.154, -118.3472], [34.1533, -118.3516], [34.1532, -118.3601], [34.153, -118.373], [34.1546, -118.3787], [34.1535, -118.3966], [34.1504, -118.397], [34.1504, -118.4019], [34.1486, -118.4053]], "box_canyon_closed": [[33.5722, -116.0782], [33.5719, -116.0781], [33.5717, -116.078], [33.5706, -116.0771], [33.5693, -116.0743], [33.5693, -116.0726], [33.5693, -116.0702], [33.5693, -116.066], [33.5693, -116.0529], [33.5695, -116.0274], [33.5696, -116.0175], [33.5709, -116.0068], [33.5743, -116.0012], [33.5731, -115.9986], [33.5731, -115.9965], [33.5771, -115.9956], [33.5794, -115.9913], [33.5843, -115.9813], [33.5874, -115.9785], [33.5893, -115.9803], [33.5913, -115.9804], [33.5923, -115.9786], [33.5906, -115.9718], [33.5923, -115.9668], [33.5909, -115.9633], [33.5881, -115.959], [33.5876, -115.9555], [33.5853, -115.9509], [33.5843, -115.9391], [33.5851, -115.9358], [33.5894, -115.9297], [33.5922, -115.9266], [33.5962, -115.9256], [33.6003, -115.9238], [33.6043, -115.9218], [33.6071, -115.9176], [33.6153, -115.9169], [33.6177, -115.9181], [33.6191, -115.9156], [33.62, -115.9121], [33.6238, -115.9087], [33.625, -115.9056], [33.6275, -115.9017], [33.6312, -115.8908], [33.6338, -115.8804], [33.6403, -115.8614], [33.6463, -115.844], [33.6512, -115.8249], [33.654, -115.8038], [33.6551, -115.8025], [33.6566, -115.8022], [33.6594, -115.802], [33.6598, -115.8006], [33.6599, -115.7996], [33.66, -115.7964], [33.6599, -115.7664], [33.6598, -115.7373], [33.6598, -115.7236], [33.6613, -115.7229], [33.6609, -115.7214]], "sonesta_to_pcc": [[33.5093, -112.0371], [33.5093, -112.0382], [33.5093, -112.0397], [33.5092, -112.0411], [33.5092, -112.0426], [33.5092, -112.0441], [33.5092, -112.0456], [33.5092, -112.0466], [33.5087, -112.0476], [33.5079, -112.0476], [33.5066, -112.0476], [33.5051, -112.0476], [33.5033, -112.0476], [33.5025, -112.0476], [33.5012, -112.0476], [33.4986, -112.0476], [33.4974, -112.0476], [33.4964, -112.0476], [33.4953, -112.0476], [33.4944, -112.0477], [33.4938, -112.0477], [33.4929, -112.0476], [33.492, -112.047], [33.492, -112.047], [33.4929, -112.0476], [33.4938, -112.0477], [33.4946, -112.0477], [33.4947, -112.0469], [33.4947, -112.0457], [33.4946, -112.0446], [33.4942, -112.0444], [33.4917, -112.0442], [33.4893, -112.0432], [33.4856, -112.0412], [33.4832, -112.0397], [33.4812, -112.0388], [33.48, -112.0385], [33.4779, -112.0384], [33.4747, -112.0387], [33.4702, -112.0388], [33.4673, -112.0383], [33.4646, -112.0384], [33.4629, -112.0396], [33.4624, -112.0418], [33.4623, -112.0509], [33.4621, -112.0551], [33.4621, -112.0623], [33.4624, -112.0679], [33.4624, -112.0694], [33.4614, -112.0694], [33.4607, -112.0694], [33.4595, -112.0695], [33.4586, -112.0698], [33.4577, -112.07], [33.4566, -112.07], [33.4554, -112.07], [33.4536, -112.07], [33.4514, -112.07], [33.4505, -112.07], [33.4493, -112.07]], "hie_to_pcc": [[33.4566, -111.9873], [33.4568, -111.9871], [33.4576, -111.987], [33.4586, -111.9872], [33.4588, -111.9874], [33.4589, -111.9876], [33.459, -111.988], [33.4591, -111.9888], [33.4593, -111.9898], [33.4594, -111.9922], [33.4597, -111.9953], [33.4598, -111.9974], [33.4597, -111.9986], [33.4595, -112.0001], [33.4593, -112.0015], [33.4591, -112.0029], [33.4591, -112.0043], [33.4592, -112.0057], [33.4595, -112.0079], [33.4602, -112.0107], [33.4612, -112.014], [33.462, -112.0184], [33.4622, -112.0216], [33.4622, -112.0256], [33.4621, -112.0296], [33.4621, -112.0349], [33.4621, -112.0374], [33.462, -112.0403], [33.4621, -112.0451], [33.4623, -112.0516], [33.4621, -112.0551], [33.4621, -112.061], [33.4622, -112.0649], [33.4625, -112.0684], [33.4624, -112.0694], [33.4616, -112.0694], [33.4612, -112.0694], [33.4607, -112.0694], [33.4597, -112.0694], [33.459, -112.0696], [33.4583, -112.0699], [33.4577, -112.07], [33.4567, -112.07], [33.4561, -112.07], [33.4545, -112.07], [33.4536, -112.07], [33.4525, -112.07], [33.4513, -112.07], [33.4503, -112.07], [33.4493, -112.07]]};
+const MARKERS = {"gas_primary": [{"name": "START / HOME: Studio City 91604", "lat": 34.1486, "lon": -118.4053, "tag": "Start ~2.5g", "detail": "Studio City (US-101 / SR-170 corridor).<br><b>Wed Dep:</b> 6:30 AM PT (7:30 AM MST)<br><b>Mon Arr:</b> 2:30\u20133:30 PM PT (w/ 17.3g AZ gas left on 36g tank!)"}, {"name": "STOP 1: Costco #677 Burbank", "lat": 34.18346, "lon": -118.32416, "tag": "$4.839 Reg 87", "detail": "1051 W Burbank Blvd (Mi 7.5, +4.0 mi detour)<br><b>Buy:</b> 11.0\u201312.6 gal splash ($53\u2013$61)<br><b>Hours:</b> M\u2013F 5:30 AM\u201310:00 PM \u2022 Visa or PIN Debit"}, {"name": "STOP 2: Costco #441 Palm Desert", "lat": 33.80194, "lon": -116.3893, "tag": "$4.159 (Cheapest CA!)", "detail": "72800 Dinah Shore Dr (Exit 134, Mi 128.8)<br><b>Buy:</b> 9.2\u201310.8 gal splash ($38\u2013$45)<br><b>Hours:</b> M\u2013F 6:00 AM\u201310:00 PM \u2022 Restroom/coffee stop (CA rest areas closed!)"}, {"name": "\u2605 STOP 3 (BOTH WAYS): Love's #286 Quartzsite", "lat": 33.6615, "lon": -114.2422, "tag": "$3.099 PURE REG 87!", "detail": "760 S Quartzsite Ave, I-10 Exit 17 (Mi 257.2) \u2022 24/7<br><b>Buy:</b> FILL 100% FULL! (32g / 22g) both ways!<br><b>PayPal Debit 5% Gas:</b> $2.944/gal net! Verified UNL-REGULAR 87 (SKIP Pilot #328 [E15] across exit!)"}, {"name": "SCENIC HIGHLIGHT: Historic Wickenburg (US-60)", "lat": 33.97, "lon": -112.73147, "tag": "Coffee/Lunch Stop", "detail": "Scenic_B1_US60 Saguaro desert corridor (~2:25 PM MST Wed).<br><b>Tip:</b> Do NOT refuel here (~$3.75\u2013$4.15 rural markup) \u2014 full tank from Quartzsite!"}], "gas_backup": [{"name": "BACKUP 24/7 CA: Love's #207 Coachella", "lat": 33.71876, "lon": -116.16844, "tag": "$4.299 Reg 87 (24/7)", "detail": "45761 Dillon Rd, I-10 Exit 146 (Mi 142.9)<br>Cheapest 24/7 non-member CA stop ($4.084 w/ 5% PP). Restrooms & coffee!"}, {"name": "BACKUP AZ RESERVE: Flying J #608 Ehrenberg", "lat": 33.6061, "lon": -114.5131, "tag": "$3.269 Pure Reg 87", "detail": "1 Frontage Rd N, I-10 Exit 1 (17 mi W of Quartzsite) \u2022 24/7<br>Verified pure Unleaded 87 (NO E15 badge). First exit across Colorado River!"}, {"name": "26-gal / 12-MPG Top-Up: Costco #1653 Buckeye", "lat": 33.45796, "lon": -112.50421, "tag": "$3.249 Reg 87", "detail": "1111 N Verrado Way, WB I-10 Exit 120 (+0.7 mi detour)<br>Optimal Mon morning departure splash (7.3g on 26g @ 14 MPG; 2.1g on 36g @ 12 MPG). Opens 6 AM M\u2013F."}, {"name": "Mid-Stay PHX Top-Up: Costco #465 Thomas Rd", "lat": 33.47299, "lon": -111.98474, "tag": "$3.259 Reg 87", "detail": "4502 E Oak St (1.1 mi from HIE 44th \u2022 4.1 mi from Sonesta Camelback)<br>Optimal mid-stay top-up for 26-gal @ 12\u201313 MPG. Opens 6 AM M\u2013F."}, {"name": "24/7 PHX Non-Member: Love's #659 Tolleson", "lat": 33.45902, "lon": -112.23867, "tag": "$3.379 Reg 87 (24/7)", "detail": "8313 W Roosevelt St, I-10 Exit 135 \u2022 24/7<br>Verified UNL-REGULAR 87 ($3.210 w/ 5% PayPal Debit)."}], "hotels": [{"name": "\u2605 OPTION 1 WINNER: Sonesta Select Phoenix Camelback", "lat": 33.50922, "lon": -112.03715, "tag": "$552.50 (5nt Ref.)", "detail": "2101 E Camelback Rd (Biltmore / Arcadia) \u2022 9.0 Clean / 9.2 Location<br><b>Parking:</b> FREE well-lit open-air surface lot (zero F-150 height risk!)<br><b>Commute:</b> 6.3 mi / 12 min straight down SR-51 S to PCC. Google lead $509; Priceline $552.50 Fully Refundable."}, {"name": "OPTION 2 UPGRADE: Holiday Inn Express Airport North", "lat": 33.45662, "lon": -111.98721, "tag": "$669 (Free Bfast!)", "detail": "800 N 44th St \u2022 4.5\u2605 Google (671 reviews) \u2022 Active IHG One Rewards eligible!<br><b>Perks:</b> FREE hot breakfast (~$55 val) + FREE open-air F-150 lot + 0.7 mi to Valley Metro A Line (1:56 AM last train!)."}, {"name": "BUDGET FLOOR: GreenTree Inn Sky Harbor", "lat": 33.40894, "lon": -111.97836, "tag": "$478 (Free Bfast)", "detail": "4234 S 48th St \u2022 7.2/10 (aging decor) \u2022 FREE wide open-air F-150 lot & free breakfast. 7.6 mi (13 min) to PCC."}, {"name": "BENCHMARK (SKIP): Hampton Inn & Suites Downtown", "lat": 33.45234, "lon": -112.07287, "tag": "$1,274+ w/ Park", "detail": "77 E Polk St (0.2 mi walk to PCC) \u2022 $1,094 room + $180 self / $240 valet.<br><b>Warning:</b> Height-restricted covered garage \u2014 must call (602) 710-1240 to verify F-150 fit!"}], "parking": [{"name": "\u2605 PCC NORTH BLDG (AmericaFest 2026 Venue)", "lat": 33.44932, "lon": -112.07002, "safe": "venue", "tag": "100 N 3rd St", "detail": "Lower Level of North Building \u2014 ALL AmFest sessions & performances.<br><b>Wed Early Check-In:</b> 2:00\u20137:00 PM MST (Packet p.14 says 1p; firm 7p close)<br><b>Rule:</b> CLEAR BAGS ONLY \u226412\"\u00d76\"\u00d712\" \u2022 Gov Photo ID \u2022 $200 lost badge fee!"}, {"name": "\u2713 SAFE 24-HR GARAGE: Central Station (8'2\")", "lat": 33.45146, "lon": -112.07388, "safe": "green", "tag": "8'2\" \u2022 $28.86/d", "detail": "300 N Central Ave (0.31 mi / 6 min walk to PCC North)<br><b>Best F-150 Garage:</b> 8'2\" clearance, 24-hr pass (valid through 7:30 AM next day!), <b>ZERO Saturday arena surge!</b> 1 entry/exit only."}, {"name": "\u2713 CHEAPEST OPEN-AIR: 348 N 2nd Ave Lot", "lat": 33.45224, "lon": -112.07649, "safe": "green", "tag": "Open-Air \u2022 $14\u2013$23", "detail": "348 N 2nd Ave (0.44 mi / 9 min walk) \u2014 Open-air surface lot (\u221e clearance)<br><b>Rates:</b> Wed $14.37 \u2022 Thu $23.29 \u2022 Fri $23.29 \u2022 Sun $14.37 (Sat $27.75\u2013$34.44; NO overnight past 11:59 PM!)."}, {"name": "\u2713 BEST SAT LOT: 221 E McKinley St Lot (P4832)", "lat": 33.45654, "lon": -112.07096, "safe": "green", "tag": "Open-Air \u2022 $26.75 Sat", "detail": "221 E McKinley St (0.48 mi / 9 min walk) \u2014 Open-air surface lot (\u221e clearance)<br><b>Sat 24-Hr Pass:</b> $26.75 through 7:30 AM Sun (<b>ONLY 5 SPOTS LEFT!</b> Book today!)."}, {"name": "\u2713 CLOSEST GARAGE: PCC East Garage (7'10\")", "lat": 33.4482, "lon": -112.06628, "safe": "green", "tag": "7'10\" \u2022 $31.50", "detail": "601 E Washington St (0.19 mi / 4 min walk) \u2014 7'10\" clearance.<br><b>Caution:</b> Closes 11:00 PM / pass ends 10:45 PM \u2014 <b>DO NOT use on Sat Fuentes Rally night!</b>"}, {"name": "\u2715 TOO LOW \u2014 AVOID: PCC Regency Garage (6'5\")", "lat": 33.4487, "lon": -112.07135, "safe": "red", "tag": "6'5\" \u2014 DO NOT ENTER", "detail": "40 N 2nd St \u2014 Only 6'5\" clearance! Stock 2009 F-150 4x4 is 6'3.9\"\u20136'4.7\" + antenna \u2014 ROOF/ANTENNA HIT RISK!"}, {"name": "\u2715 TOO LOW \u2014 AVOID: Chase Tower Garage (6'4\")", "lat": 33.45042, "lon": -112.07246, "safe": "red", "tag": "6'4\" \u2014 DO NOT ENTER", "detail": "201 N 1st St \u2014 6'4\" clearance is TOO LOW for a stock 2009 F-150 4x4!"}, {"name": "\u2715 TOO LOW \u2014 AVOID: 2nd Ave Garage (6'4\")", "lat": 33.45056, "lon": -112.07635, "safe": "red", "tag": "6'4\" \u2014 DO NOT ENTER", "detail": "215 N 2nd Ave \u2014 6'4\" clearance is TOO LOW for a stock 2009 F-150 4x4!"}, {"name": "\u26a0 ARENA SURGE ZONE: Mortgage Matchup Center", "lat": 33.44653, "lon": -112.07062, "safe": "surge", "tag": "Wed & Sat Surge!", "detail": "201 E Jefferson St (2 blks S of PCC).<br><b>Wed Dec 16:</b> WBB UCLA/Duke 5p & USC/Miami 7:30p ($50 arena garage!)<br><b>Sat Dec 19 PEAK:</b> SMU/UNLV 1:30p & <b>Arizona Wildcats vs Arkansas 4:30p</b>!"}], "events": [{"name": "\u2605 THU 8 PM: Delphica & Passage Press AMFest Happy Hour", "lat": 33.4498, "lon": -112.0743, "tag": "Thu 8\u201311:30p \u2022 $26.88", "detail": "Downtown Phoenix (~4 blks W of PCC; exact venue revealed after RSVP on Luma).<br>Best verified AmFest / New Right crossover mixer \u2014 starts right as Thu Opening Session closes!"}, {"name": "\u2605 FRI 8 PM: Last Exit Live \u2014 Llama (Phish Tribute)", "lat": 33.44076, "lon": -112.07371, "tag": "Fri 8 PM \u2022 $10\u2013$26", "detail": "717 S Central Ave (0.6 mi / 12-min walk S of PCC).<br>Verified jam-band / Deadhead-adjacent live show right after AmFest Fri closes!"}, {"name": "\u2605 WED 6\u20139 PM: SanTan Gardens \u2014 Grateful Dead Wed", "lat": 33.33511, "lon": -111.83415, "tag": "Wed 6\u20139p \u2022 $10.48", "detail": "495 E Warner Rd, Suite 101, Chandler (~25 min SE; easy F-150 surface lot).<br>Literal Grateful Dead Wednesday ft. Cosmic Coyote + craft beer & food truck!"}, {"name": "LATE-NIGHT CLUTCH: Cornish Pasty Co (Till 2 AM!)", "lat": 33.4503, "lon": -112.07395, "tag": "Open Till 2:00 AM", "detail": "7 W Monroe St (3 blks W of PCC) \u2014 Open 11 AM\u20132 AM EVERY NIGHT.<br>Hearty hot food & pub drinks right after Sat Fuentes Rally III (11:59 PM finish)!"}, {"name": "HANGOUT: Valley Bar (Free DJs Thu\u2013Sat)", "lat": 33.44966, "lon": -112.07388, "tag": "Free DJs \u2022 Games", "detail": "130 N Central Ave (alley entrance) \u2014 Subterranean speakeasy, Rose Room, pool/skee-ball, Sun 8 PM Willi Carlisle."}, {"name": "HINGE #1: The Churchill (Roosevelt Row)", "lat": 33.4577, "lon": -112.07247, "tag": "Courtyard + DJs", "detail": "901 N 1st St \u2014 Open-air shipping-container courtyard, craft cocktails, Fri\u2013Sat open till 1:30 AM."}, {"name": "SOCIAL: Crescent Ballroom (Fri Vinyl Swap)", "lat": 33.4516, "lon": -112.07649, "tag": "Fri FREE Vinyl Swap", "detail": "308 N 2nd Ave \u2014 Thu 8 PM The Moth StorySLAM; Fri 6:30 PM FREE White Elephant Record Exchange!"}], "hazards": [{"name": "\u00d7 BOX CANYON RD \u2014 CLOSED!", "lat": 33.611, "lon": -115.925, "tag": "CLOSED \u2014 Flood", "detail": "Mecca Hills (Pinto Rd to Painted Canyon Rd): Closed since Oct 21, 2026 due to Post-Tropical Cyclone Rachel flood damage. <b>DO NOT ATTEMPT!</b>"}, {"name": "\u00d7 TIPPECANOE WB I-10 \u2014 24/7 1-LANE CLOSURE", "lat": 34.0638, "lon": -117.261, "tag": "BYPASS VIA I-210 W", "detail": "Emergency 24/7 1-lane restriction on WB I-10 in San Bernardino.<br><b>MANDATORY MON RETURN BYPASS:</b> Take I-210 West at Redlands (+4.4 mi, saves huge delay!)."}, {"name": "\u25b2 DOME ROCK WORK ZONE (I-10 MP 0\u201312)", "lat": 33.6435, "lon": -114.375, "tag": "1-Lane (+20\u201330 min)", "detail": "ADOT 24/7 Mon\u2013Fri 1-lane restriction both ways (Ehrenberg \u2192 Quartzsite, 55 mph). Baked into Wed & Mon schedules!"}, {"name": "\u00d7 WHITEWATER REST AREA \u2014 CLOSED 24/7", "lat": 33.9242, "lon": -116.6525, "tag": "CLOSED Both Ways", "detail": "Closed Nov 30, 2026 \u2013 Feb 28, 2027. Use Costco Palm Desert or Love's #207 Coachella instead!"}, {"name": "\u00d7 CACTUS CITY REST AREA \u2014 CLOSED 24/7", "lat": 33.6815, "lon": -115.941, "tag": "CLOSED Both Ways", "detail": "Closed Nov 17, 2026 \u2013 May 1, 2027. Use Palm Desert / Coachella / Ehrenberg / Quartzsite!"}, {"name": "\u26a0 PILOT #328 QUARTZSITE \u2014 [E15] EXCLUDED!", "lat": 33.6634, "lon": -114.2414, "tag": "$3.09 [E15] SKIP!", "detail": "1201 W Main St (Exit 17) \u2014 Official Pilot feed displays yellow [E15] badge on $3.09 Unleaded. Use <b>Love's #286 ($3.099 pure UNL-REGULAR 87)</b> across the exit instead!"}]};
+const FUEL_MATRIX = {"Scenic_B1_US60_36_14": {"total_miles": 932.8, "out_mi": 406.2, "ret_mi": 390.7, "gal_bought": 81.5, "gal_burned": 66.6, "end_gal": 17.3, "min_gal": 4.0, "home_credit": 71.76, "cash_sticker": 281.4, "cash_pp_cons": 271.91, "cash_pp_full": 267.33, "net_sticker": 209.64, "net_pp_cons": 200.16, "net_pp_full": 199.16, "naive_net": 292.38, "stops": [{"leg": "OUT-Z1", "mile": 7.5, "name": "Costco #677 Burbank (1051 W Burbank)", "price": 4.839, "arr": 1.8, "buy": 11.0, "dep": 12.8, "cost": 53.35, "member": true, "hours": "5:30a-10p M-F"}, {"leg": "OUT-Z2", "mile": 128.8, "name": "Costco #441 Palm Desert (72800 Dinah Shore)", "price": 4.159, "arr": 4.0, "buy": 9.2, "dep": 13.2, "cost": 38.37, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "OUT-Z3", "mile": 257.2, "name": "Love's #286 Quartzsite AZ (I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 32.0, "dep": 36.0, "cost": 99.17, "member": false, "hours": "24/7"}, {"leg": "RET-Z3", "mile": 665.7, "name": "Love's #286 Quartzsite AZ (WB I-10 Exit 17)", "price": 3.099, "arr": 6.8, "buy": 29.2, "dep": 36.0, "cost": 90.51, "member": false, "hours": "24/7"}]}, "Scenic_B1_US60_36_13": {"total_miles": 932.8, "out_mi": 406.2, "ret_mi": 390.7, "gal_bought": 85.1, "gal_burned": 71.8, "end_gal": 15.9, "min_gal": 4.0, "home_credit": 64.81, "cash_sticker": 294.86, "cash_pp_cons": 285.02, "cash_pp_full": 280.11, "net_sticker": 230.05, "net_pp_cons": 220.22, "net_pp_full": 218.55, "naive_net": 310.5, "stops": [{"leg": "OUT-Z1", "mile": 7.5, "name": "Costco #677 Burbank (1051 W Burbank)", "price": 4.839, "arr": 1.8, "buy": 11.8, "dep": 13.5, "cost": 56.9, "member": true, "hours": "5:30a-10p M-F"}, {"leg": "OUT-Z2", "mile": 128.8, "name": "Costco #441 Palm Desert (72800 Dinah Shore)", "price": 4.159, "arr": 4.0, "buy": 9.9, "dep": 13.9, "cost": 41.32, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "OUT-Z3", "mile": 257.2, "name": "Love's #286 Quartzsite AZ (I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 32.0, "dep": 36.0, "cost": 99.17, "member": false, "hours": "24/7"}, {"leg": "RET-Z3", "mile": 665.7, "name": "Love's #286 Quartzsite AZ (WB I-10 Exit 17)", "price": 3.099, "arr": 4.5, "buy": 31.5, "dep": 36.0, "cost": 97.48, "member": false, "hours": "24/7"}]}, "Scenic_B1_US60_36_12": {"total_miles": 933.5, "out_mi": 406.2, "ret_mi": 390.7, "gal_bought": 89.5, "gal_burned": 77.8, "end_gal": 14.2, "min_gal": 4.0, "home_credit": 56.7, "cash_sticker": 311.06, "cash_pp_cons": 301.14, "cash_pp_full": 295.51, "net_sticker": 254.36, "net_pp_cons": 244.45, "net_pp_full": 241.65, "naive_net": 331.63, "stops": [{"leg": "OUT-Z1", "mile": 7.5, "name": "Costco #677 Burbank (1051 W Burbank)", "price": 4.839, "arr": 1.7, "buy": 12.6, "dep": 14.3, "cost": 61.03, "member": true, "hours": "5:30a-10p M-F"}, {"leg": "OUT-Z2", "mile": 128.8, "name": "Costco #441 Palm Desert (72800 Dinah Shore)", "price": 4.159, "arr": 4.0, "buy": 10.8, "dep": 14.8, "cost": 44.76, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "OUT-Z3", "mile": 257.2, "name": "Love's #286 Quartzsite AZ (I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 32.0, "dep": 36.0, "cost": 99.17, "member": false, "hours": "24/7"}, {"leg": "PHX-DEP", "mile": 563.3, "name": "Costco #1653 Buckeye (1111 N Verrado, WB Ex120)", "price": 3.249, "arr": 10.4, "buy": 2.1, "dep": 12.6, "cost": 6.93, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "RET-Z3", "mile": 665.7, "name": "Love's #286 Quartzsite AZ (WB I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 32.0, "dep": 36.0, "cost": 99.17, "member": false, "hours": "24/7"}]}, "Scenic_B1_US60_26_14": {"total_miles": 933.5, "out_mi": 406.2, "ret_mi": 390.7, "gal_bought": 71.5, "gal_burned": 66.7, "end_gal": 7.3, "min_gal": 4.0, "home_credit": 23.37, "cash_sticker": 251.65, "cash_pp_cons": 244.83, "cash_pp_full": 239.07, "net_sticker": 228.29, "net_pp_cons": 221.47, "net_pp_full": 216.87, "naive_net": 275.4, "stops": [{"leg": "OUT-Z1", "mile": 7.5, "name": "Costco #677 Burbank (1051 W Burbank)", "price": 4.839, "arr": 1.8, "buy": 11.0, "dep": 12.8, "cost": 53.35, "member": true, "hours": "5:30a-10p M-F"}, {"leg": "OUT-Z2", "mile": 128.8, "name": "Costco #441 Palm Desert (72800 Dinah Shore)", "price": 4.159, "arr": 4.0, "buy": 9.2, "dep": 13.2, "cost": 38.37, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "OUT-Z3", "mile": 257.2, "name": "Love's #286 Quartzsite AZ (I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 22.0, "dep": 26.0, "cost": 68.18, "member": false, "hours": "24/7"}, {"leg": "PHX-DEP", "mile": 563.3, "name": "Costco #1653 Buckeye (1111 N Verrado, WB Ex120)", "price": 3.249, "arr": 4.1, "buy": 7.3, "dep": 11.4, "cost": 23.58, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "RET-Z3", "mile": 665.7, "name": "Love's #286 Quartzsite AZ (WB I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 22.0, "dep": 26.0, "cost": 68.18, "member": false, "hours": "24/7"}]}, "Scenic_B1_US60_26_13": {"total_miles": 934.8, "out_mi": 406.2, "ret_mi": 390.7, "gal_bought": 75.3, "gal_burned": 71.9, "end_gal": 5.9, "min_gal": 4.0, "home_credit": 16.42, "cash_sticker": 265.88, "cash_pp_cons": 259.06, "cash_pp_full": 252.59, "net_sticker": 249.47, "net_pp_cons": 242.65, "net_pp_full": 236.99, "naive_net": 293.52, "stops": [{"leg": "OUT-Z1", "mile": 7.5, "name": "Costco #677 Burbank (1051 W Burbank)", "price": 4.839, "arr": 1.8, "buy": 11.8, "dep": 13.5, "cost": 56.9, "member": true, "hours": "5:30a-10p M-F"}, {"leg": "OUT-Z2", "mile": 128.8, "name": "Costco #441 Palm Desert (72800 Dinah Shore)", "price": 4.159, "arr": 4.0, "buy": 9.9, "dep": 13.9, "cost": 41.32, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "OUT-Z3", "mile": 257.2, "name": "Love's #286 Quartzsite AZ (I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 22.0, "dep": 26.0, "cost": 68.18, "member": false, "hours": "24/7"}, {"leg": "PHX-MID", "mile": 477.7, "name": "Costco #465 Phoenix Thomas Rd (4502 E Oak)", "price": 3.259, "arr": 8.9, "buy": 9.6, "dep": 18.6, "cost": 31.31, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "RET-Z3", "mile": 665.7, "name": "Love's #286 Quartzsite AZ (WB I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 22.0, "dep": 26.0, "cost": 68.18, "member": false, "hours": "24/7"}]}, "Scenic_B1_US60_26_12": {"total_miles": 934.8, "out_mi": 406.2, "ret_mi": 390.7, "gal_bought": 79.6, "gal_burned": 77.9, "end_gal": 4.2, "min_gal": 4.0, "home_credit": 8.31, "cash_sticker": 282.04, "cash_pp_cons": 275.23, "cash_pp_full": 267.94, "net_sticker": 273.74, "net_pp_cons": 266.92, "net_pp_full": 260.05, "naive_net": 314.65, "stops": [{"leg": "OUT-Z1", "mile": 7.5, "name": "Costco #677 Burbank (1051 W Burbank)", "price": 4.839, "arr": 1.7, "buy": 12.6, "dep": 14.3, "cost": 61.03, "member": true, "hours": "5:30a-10p M-F"}, {"leg": "OUT-Z2", "mile": 128.8, "name": "Costco #441 Palm Desert (72800 Dinah Shore)", "price": 4.159, "arr": 4.0, "buy": 10.8, "dep": 14.8, "cost": 44.76, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "OUT-Z3", "mile": 257.2, "name": "Love's #286 Quartzsite AZ (I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 22.0, "dep": 26.0, "cost": 68.18, "member": false, "hours": "24/7"}, {"leg": "PHX-MID", "mile": 477.7, "name": "Costco #465 Phoenix Thomas Rd (4502 E Oak)", "price": 3.259, "arr": 7.5, "buy": 12.2, "dep": 19.8, "cost": 39.9, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "RET-Z3", "mile": 665.7, "name": "Love's #286 Quartzsite AZ (WB I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 22.0, "dep": 26.0, "cost": 68.18, "member": false, "hours": "24/7"}]}, "Direct_I10_36_14": {"total_miles": 913.0, "out_mi": 386.4, "ret_mi": 390.7, "gal_bought": 80.0, "gal_burned": 65.2, "end_gal": 17.3, "min_gal": 4.0, "home_credit": 71.76, "cash_sticker": 277.01, "cash_pp_cons": 267.75, "cash_pp_full": 263.16, "net_sticker": 205.26, "net_pp_cons": 195.99, "net_pp_full": 195.0, "naive_net": 287.35, "stops": [{"leg": "OUT-Z1", "mile": 7.5, "name": "Costco #677 Burbank (1051 W Burbank)", "price": 4.839, "arr": 1.8, "buy": 11.0, "dep": 12.8, "cost": 53.35, "member": true, "hours": "5:30a-10p M-F"}, {"leg": "OUT-Z2", "mile": 128.8, "name": "Costco #441 Palm Desert (72800 Dinah Shore)", "price": 4.159, "arr": 4.0, "buy": 9.2, "dep": 13.2, "cost": 38.37, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "OUT-Z3", "mile": 257.2, "name": "Love's #286 Quartzsite AZ (I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 32.0, "dep": 36.0, "cost": 99.17, "member": false, "hours": "24/7"}, {"leg": "RET-Z3", "mile": 645.9, "name": "Love's #286 Quartzsite AZ (WB I-10 Exit 17)", "price": 3.099, "arr": 8.2, "buy": 27.8, "dep": 36.0, "cost": 86.13, "member": false, "hours": "24/7"}]}, "Direct_I10_36_13": {"total_miles": 913.0, "out_mi": 386.4, "ret_mi": 390.7, "gal_bought": 83.6, "gal_burned": 70.2, "end_gal": 15.9, "min_gal": 4.0, "home_credit": 64.81, "cash_sticker": 290.14, "cash_pp_cons": 280.54, "cash_pp_full": 275.63, "net_sticker": 225.33, "net_pp_cons": 215.74, "net_pp_full": 214.07, "naive_net": 305.08, "stops": [{"leg": "OUT-Z1", "mile": 7.5, "name": "Costco #677 Burbank (1051 W Burbank)", "price": 4.839, "arr": 1.8, "buy": 11.8, "dep": 13.5, "cost": 56.9, "member": true, "hours": "5:30a-10p M-F"}, {"leg": "OUT-Z2", "mile": 128.8, "name": "Costco #441 Palm Desert (72800 Dinah Shore)", "price": 4.159, "arr": 4.0, "buy": 9.9, "dep": 13.9, "cost": 41.32, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "OUT-Z3", "mile": 257.2, "name": "Love's #286 Quartzsite AZ (I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 32.0, "dep": 36.0, "cost": 99.17, "member": false, "hours": "24/7"}, {"leg": "RET-Z3", "mile": 645.9, "name": "Love's #286 Quartzsite AZ (WB I-10 Exit 17)", "price": 3.099, "arr": 6.1, "buy": 29.9, "dep": 36.0, "cost": 92.76, "member": false, "hours": "24/7"}]}, "Direct_I10_36_12": {"total_miles": 913.7, "out_mi": 386.4, "ret_mi": 390.7, "gal_bought": 87.9, "gal_burned": 76.1, "end_gal": 14.2, "min_gal": 4.0, "home_credit": 56.7, "cash_sticker": 305.7, "cash_pp_cons": 295.78, "cash_pp_full": 290.41, "net_sticker": 249.0, "net_pp_cons": 239.09, "net_pp_full": 236.55, "naive_net": 325.76, "stops": [{"leg": "OUT-Z1", "mile": 7.5, "name": "Costco #677 Burbank (1051 W Burbank)", "price": 4.839, "arr": 1.7, "buy": 12.6, "dep": 14.3, "cost": 61.03, "member": true, "hours": "5:30a-10p M-F"}, {"leg": "OUT-Z2", "mile": 128.8, "name": "Costco #441 Palm Desert (72800 Dinah Shore)", "price": 4.159, "arr": 4.0, "buy": 10.8, "dep": 14.8, "cost": 44.76, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "OUT-Z3", "mile": 257.2, "name": "Love's #286 Quartzsite AZ (I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 32.0, "dep": 36.0, "cost": 99.17, "member": false, "hours": "24/7"}, {"leg": "PHX-DEP", "mile": 543.5, "name": "Costco #1653 Buckeye (1111 N Verrado, WB Ex120)", "price": 3.249, "arr": 12.1, "buy": 0.5, "dep": 12.6, "cost": 1.57, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "RET-Z3", "mile": 645.9, "name": "Love's #286 Quartzsite AZ (WB I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 32.0, "dep": 36.0, "cost": 99.17, "member": false, "hours": "24/7"}]}, "Direct_I10_26_14": {"total_miles": 913.7, "out_mi": 386.4, "ret_mi": 390.7, "gal_bought": 70.1, "gal_burned": 65.3, "end_gal": 7.3, "min_gal": 4.0, "home_credit": 23.37, "cash_sticker": 247.06, "cash_pp_cons": 240.24, "cash_pp_full": 234.7, "net_sticker": 223.69, "net_pp_cons": 216.87, "net_pp_full": 212.51, "naive_net": 270.37, "stops": [{"leg": "OUT-Z1", "mile": 7.5, "name": "Costco #677 Burbank (1051 W Burbank)", "price": 4.839, "arr": 1.8, "buy": 11.0, "dep": 12.8, "cost": 53.35, "member": true, "hours": "5:30a-10p M-F"}, {"leg": "OUT-Z2", "mile": 128.8, "name": "Costco #441 Palm Desert (72800 Dinah Shore)", "price": 4.159, "arr": 4.0, "buy": 9.2, "dep": 13.2, "cost": 38.37, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "OUT-Z3", "mile": 257.2, "name": "Love's #286 Quartzsite AZ (I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 22.0, "dep": 26.0, "cost": 68.18, "member": false, "hours": "24/7"}, {"leg": "PHX-DEP", "mile": 543.5, "name": "Costco #1653 Buckeye (1111 N Verrado, WB Ex120)", "price": 3.249, "arr": 5.5, "buy": 5.8, "dep": 11.4, "cost": 18.98, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "RET-Z3", "mile": 645.9, "name": "Love's #286 Quartzsite AZ (WB I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 22.0, "dep": 26.0, "cost": 68.18, "member": false, "hours": "24/7"}]}, "Direct_I10_26_13": {"total_miles": 915.0, "out_mi": 386.4, "ret_mi": 390.7, "gal_bought": 73.8, "gal_burned": 70.4, "end_gal": 5.9, "min_gal": 4.0, "home_credit": 16.42, "cash_sticker": 260.92, "cash_pp_cons": 254.1, "cash_pp_full": 247.87, "net_sticker": 244.5, "net_pp_cons": 237.68, "net_pp_full": 232.28, "naive_net": 288.1, "stops": [{"leg": "OUT-Z1", "mile": 7.5, "name": "Costco #677 Burbank (1051 W Burbank)", "price": 4.839, "arr": 1.8, "buy": 11.8, "dep": 13.5, "cost": 56.9, "member": true, "hours": "5:30a-10p M-F"}, {"leg": "OUT-Z2", "mile": 128.8, "name": "Costco #441 Palm Desert (72800 Dinah Shore)", "price": 4.159, "arr": 4.0, "buy": 9.9, "dep": 13.9, "cost": 41.32, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "OUT-Z3", "mile": 257.2, "name": "Love's #286 Quartzsite AZ (I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 22.0, "dep": 26.0, "cost": 68.18, "member": false, "hours": "24/7"}, {"leg": "PHX-MID", "mile": 457.9, "name": "Costco #465 Phoenix Thomas Rd (4502 E Oak)", "price": 3.259, "arr": 10.5, "buy": 8.1, "dep": 18.6, "cost": 26.35, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "RET-Z3", "mile": 645.9, "name": "Love's #286 Quartzsite AZ (WB I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 22.0, "dep": 26.0, "cost": 68.18, "member": false, "hours": "24/7"}]}, "Direct_I10_26_12": {"total_miles": 915.0, "out_mi": 386.4, "ret_mi": 390.7, "gal_bought": 78.0, "gal_burned": 76.2, "end_gal": 4.2, "min_gal": 4.0, "home_credit": 8.31, "cash_sticker": 276.67, "cash_pp_cons": 269.85, "cash_pp_full": 262.83, "net_sticker": 268.36, "net_pp_cons": 261.54, "net_pp_full": 254.94, "naive_net": 308.78, "stops": [{"leg": "OUT-Z1", "mile": 7.5, "name": "Costco #677 Burbank (1051 W Burbank)", "price": 4.839, "arr": 1.7, "buy": 12.6, "dep": 14.3, "cost": 61.03, "member": true, "hours": "5:30a-10p M-F"}, {"leg": "OUT-Z2", "mile": 128.8, "name": "Costco #441 Palm Desert (72800 Dinah Shore)", "price": 4.159, "arr": 4.0, "buy": 10.8, "dep": 14.8, "cost": 44.76, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "OUT-Z3", "mile": 257.2, "name": "Love's #286 Quartzsite AZ (I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 22.0, "dep": 26.0, "cost": 68.18, "member": false, "hours": "24/7"}, {"leg": "PHX-MID", "mile": 457.9, "name": "Costco #465 Phoenix Thomas Rd (4502 E Oak)", "price": 3.259, "arr": 9.2, "buy": 10.6, "dep": 19.8, "cost": 34.52, "member": true, "hours": "6:00a-10p M-F"}, {"leg": "RET-Z3", "mile": 645.9, "name": "Love's #286 Quartzsite AZ (WB I-10 Exit 17)", "price": 3.099, "arr": 4.0, "buy": 22.0, "dep": 26.0, "cost": 68.18, "member": false, "hours": "24/7"}]}};
+
+const HOTELS = {
+  sonesta_ref: { name: "Sonesta Select Camelback (Priceline Ref.)", cost: 552.50, park: 0, bfast: false, note: "FREE surface lot • 9.0 Clean • 6.3 mi SR-51", risk: "ZERO Height Risk" },
+  sonesta_g:   { name: "Sonesta Select Camelback (Google Lead)",    cost: 509.00, park: 0, bfast: false, note: "Check refundability! • FREE surface lot",   risk: "ZERO Height Risk" },
+  hie:         { name: "HIE Airport North (800 N 44th)",            cost: 669.00, park: 0, bfast: true,  note: "FREE hot bfast (~$55 val) + FREE lot",     risk: "ZERO Height Risk" },
+  greentree:   { name: "GreenTree Sky Harbor (Budget Floor)",       cost: 478.00, park: 0, bfast: true,  note: "FREE bfast & lot • Older 7.2/10 rooms",     risk: "ZERO Height Risk" },
+  hampton:     { name: "Hampton Downtown (Room $1,094 + $180 Park)",cost: 1274.00,park: 0, bfast: true,  note: "0.2 mi walk • Garage height restriction!", risk: "HIGH — Call (602) 710-1240!" },
+};
+
+const LOCAL_MODES = {
+  surface: { name: "Open-Air Surface Stack (348 N 2nd + 221 E McKinley Sat)", cost: 87.70, note: "∞ clearance • $87.70 Thu–Sun (5 Sat spots left!)" },
+  central: { name: "Central Station Garage 8'2″ (All 4 Days)",           cost: 115.44, note: "8'2″ 24-Hr Pass • ZERO Sat arena surge!" },
+  uber:    { name: "UberX / Waymo 4 Round-Trips (Est. w/ Mild Sat Surge)",    cost: 130.00, note: "~$96–$168 range • Zero downtown parking stress" },
+  rail:    { name: "Valley Metro A Line ($4/day cap × 4)",                    cost: 16.00,  note: "Great from HIE 44th; AVOID 38th St P&R 1–4 AM!" },
+  walk:    { name: "Walk from Downtown Hotel ($0 PCC Parking)",               cost: 0.00,   note: "Only valid with Hampton Downtown (+Sat Rally Uber)" },
+};
+
+// =============================================================================
+// INTERACTIVE LEAFLET MAP
+// =============================================================================
+let map;
+const layers = {};
+
+function initMap() {
+  if (typeof L === 'undefined') {
+    document.getElementById('trip-map').innerHTML =
+      '<div style="padding:40px;text-align:center;color:#94a3b8;">Offline mode detected — interactive map tiles require internet, but your high-res offline maps are ready in the Gallery below!</div>';
+    return;
+  }
+  map = L.map('trip-map', { zoomControl: true, scrollWheelZoom: true }).setView([33.78, -115.20], 7);
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+    attribution: '&copy; OpenStreetMap &copy; CARTO',
+    maxZoom: 19
+  }).addTo(map);
+
+  const popupHtml = (title, tag, detail) =>
+    `<div style="min-width:210px;max-width:290px;font-family:inherit;">
+      <div style="font-weight:800;font-size:13.5px;line-height:1.25;">${title}</div>
+      <div class="popup-tag">${tag}</div>
+      <div style="font-size:12px;color:#cbd5e1;line-height:1.4;">${detail}</div>
+    </div>`;
+
+  const dotIcon = (color, size=13, border='#f8fafc', label='') => L.divIcon({
+    className: '',
+    html: `<div style="width:${size}px;height:${size}px;border-radius:50%;background:${color};border:2px solid ${border};box-shadow:0 0 10px ${color}88;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:900;color:#090e18;">${label}</div>`,
+    iconSize: [size, size], iconAnchor: [size/2, size/2]
+  });
+
+  // Layer 1: Outbound Scenic US-60 (+ Direct I-10 Escape Hatch)
+  layers.outbound = L.layerGroup([
+    L.polyline(ROUTES.outbound_scenic_us60, { color: '#f59e0b', weight: 4.5, opacity: 0.92 })
+      .bindPopup(popupHtml("Outbound Wed Dec 16: Scenic_B1_US60", "406.2 mi • +$4.38 vs I-10", "Studio City → Burbank Costco → Palm Desert Costco → Love's Quartzsite → Exit 31 → US-60 (Salome/Aguila/Wickenburg) → Phoenix. 100% open & paved, $0 fees!")),
+    L.polyline(ROUTES.i10_escape_hatch, { color: '#64748b', weight: 2.8, dashArray: '6 7', opacity: 0.85 })
+      .bindPopup(popupHtml("Direct I-10 Escape Hatch", "-19.8 mi / -40 min saved", "Stay straight on I-10 E past Exit 31 if running late Wednesday morning. Zero changes to your gas stops!")),
+  ]).addTo(map);
+
+  // Layer 2: Return Fast Bypass (WB I-10 + I-210 W)
+  layers.ret = L.layerGroup([
+    L.polyline(ROUTES.return_i210_bypass, { color: '#2dd4bf', weight: 3.6, opacity: 0.88 })
+      .bindPopup(popupHtml("Return Mon Dec 21: Fast WB I-10 + I-210 W Bypass", "390.7 mi • ZERO CA Gas Stops", "Phoenix 8:30 AM MST → Love's Quartzsite FULL ($3.099) → WB I-10 → Mandatory I-210 W at Redlands (bypasses Tippecanoe 1-lane!) → Studio City 2:30–3:30 PM PT.")),
+  ]).addTo(map);
+
+  // Layer 3: Primary Reg-87 Stops
+  layers.gas_primary = L.layerGroup(
+    MARKERS.gas_primary.map(m => L.marker([m.lat, m.lon], { icon: dotIcon(m.name.includes('Love') ? '#10b981' : '#f59e0b', m.name.includes('Love') ? 18 : 14) }).bindPopup(popupHtml(m.name, m.tag, m.detail)))
+  ).addTo(map);
+
+  // Layer 4: Backup 24/7 Gas
+  layers.gas_backup = L.layerGroup(
+    MARKERS.gas_backup.map(m => L.marker([m.lat, m.lon], { icon: dotIcon('#38bdf8', 12) }).bindPopup(popupHtml(m.name, m.tag, m.detail)))
+  ).addTo(map);
+
+  // Layer 5: Hotels + Commutes
+  layers.hotels = L.layerGroup([
+    L.polyline(ROUTES.sonesta_to_pcc, { color: '#10b981', weight: 2.8, dashArray: '5 5', opacity: 0.8 }),
+    L.polyline(ROUTES.hie_to_pcc, { color: '#38bdf8', weight: 2.4, dashArray: '5 5', opacity: 0.75 }),
+    ...MARKERS.hotels.map(m => L.marker([m.lat, m.lon], { icon: dotIcon(m.name.includes('WINNER') ? '#10b981' : (m.name.includes('SKIP') ? '#ef4444' : '#38bdf8'), m.name.includes('WINNER') ? 17 : 13) }).bindPopup(popupHtml(m.name, m.tag, m.detail)))
+  ]).addTo(map);
+
+  // Layer 6: F-150 Parking & Arena Surge
+  const parkItems = [];
+  MARKERS.parking.forEach(m => {
+    const col = m.safe === 'green' ? '#10b981' : (m.safe === 'venue' ? '#fbbf24' : '#ef4444');
+    if (m.safe === 'surge') {
+      parkItems.push(L.circle([m.lat, m.lon], { radius: 260, color: '#ef4444', fillColor: '#ef4444', fillOpacity: 0.16, dashArray: '5 5', weight: 2 }));
+    }
+    parkItems.push(L.marker([m.lat, m.lon], { icon: dotIcon(col, m.safe === 'venue' ? 17 : 13) }).bindPopup(popupHtml(m.name, m.tag, m.detail)));
+  });
+  layers.parking = L.layerGroup(parkItems).addTo(map);
+
+  // Layer 7: Side Events & Nightlife
+  layers.events = L.layerGroup(
+    MARKERS.events.map(m => L.marker([m.lat, m.lon], { icon: dotIcon('#a78bfa', 13) }).bindPopup(popupHtml(m.name, m.tag, m.detail)))
+  ).addTo(map);
+
+  // Layer 8: Hazards & Closed Roads
+  layers.hazards = L.layerGroup([
+    L.polyline(ROUTES.box_canyon_closed, { color: '#ef4444', weight: 4.5, dashArray: '4 6', opacity: 0.95 })
+      .bindPopup(popupHtml('× BOX CANYON RD — CLOSED!', 'Cyclone Rachel Flood Damage', 'Closed since Oct 21, 2026 until further notice. Stay on I-10 across CA!')),
+    ...MARKERS.hazards.map(m => L.marker([m.lat, m.lon], { icon: dotIcon('#ef4444', 15, '#fee2e2', '×') }).bindPopup(popupHtml(m.name, m.tag, m.detail)))
+  ]).addTo(map);
+
+  // Layer toggle handlers
+  document.querySelectorAll('#layer-toggles .chip').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const k = btn.dataset.layer;
+      if (btn.classList.toggle('active')) { map.addLayer(layers[k]); }
+      else { map.removeLayer(layers[k]); }
+    });
+  });
+}
+
+function jumpMap(view) {
+  if (!map) return;
+  if (view === 'corridor')  map.flyTo([33.78, -115.20], 7, { duration: 0.8 });
+  if (view === 'border')    map.flyTo([33.65, -114.32], 10, { duration: 0.8 });
+  if (view === 'phx_metro') map.flyTo([33.465, -112.03], 12, { duration: 0.8 });
+  if (view === 'phx_dt')    map.flyTo([33.450, -112.0725], 15, { duration: 0.8 });
+}
+
+// =============================================================================
+// INTERACTIVE COST & FUEL CALCULATOR
+// =============================================================================
+const state = { tank: '36', mpg: '14', route: 'Scenic_B1_US60', hotel: 'sonesta_ref', local: 'surface', paypal: 'sticker' };
+
+document.querySelectorAll('.pill-row').forEach(row => {
+  const grp = row.dataset.group;
+  row.querySelectorAll('.pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      row.querySelectorAll('.pill').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      state[grp] = btn.dataset.val;
+      // Smart convenience: auto-switch local mode to walk when picking Hampton Downtown, and back to surface otherwise
+      if (grp === 'hotel') {
+        const targetLocal = state.hotel === 'hampton' ? 'walk' : (state.local === 'walk' ? 'surface' : state.local);
+        state.local = targetLocal;
+        document.querySelectorAll('.pill-row[data-group="local"] .pill').forEach(b => {
+          b.classList.toggle('active', b.dataset.val === targetLocal);
+        });
+      }
+      renderCalc();
+    });
+  });
+});
+
+function renderCalc() {
+  const fkey = `${state.route}_${state.tank}_${state.mpg}`;
+  const f = FUEL_MATRIX[fkey];
+  const h = HOTELS[state.hotel];
+  const l = LOCAL_MODES[state.local];
+
+  const fuelNet = state.paypal === 'sticker' ? f.net_sticker : (state.paypal === 'cons' ? f.net_pp_cons : f.net_pp_full);
+  const fuelCash = state.paypal === 'sticker' ? f.cash_sticker : (state.paypal === 'cons' ? f.cash_pp_cons : f.cash_pp_full);
+  const totalNet = h.cost + l.cost + fuelNet;
+  const totalCash = h.cost + l.cost + fuelCash;
+  const savingsVsNaive = f.naive_net - fuelNet;
+
+  document.getElementById('out-total-net').textContent = `$${totalNet.toFixed(2)}`;
+  document.getElementById('hero-allin').textContent = `$${totalNet.toFixed(2)}`;
+  document.getElementById('out-total-cash').textContent = `$${totalCash.toFixed(2)}`;
+  document.getElementById('out-total-sub').textContent = `${h.name.split('(')[0].trim()} + ${l.name.split('(')[0].trim()} + Net Fuel • Excl. $200 paid tickets`;
+  document.getElementById('out-credit-sub').textContent = `Arrives LA w/ ${f.end_gal.toFixed(1)} gal AZ gas (+$${f.home_credit.toFixed(2)} replacement value!)`;
+
+  document.getElementById('out-fuel-net').textContent = `$${fuelNet.toFixed(2)}`;
+  document.getElementById('out-fuel-save').textContent = `Saves $${savingsVsNaive.toFixed(2)} vs Naive LA ($${f.naive_net.toFixed(2)})`;
+  document.getElementById('out-hotel-cost').textContent = `$${h.cost.toFixed(2)}`;
+  document.getElementById('out-hotel-note').textContent = h.note;
+  document.getElementById('out-local-cost').textContent = `$${l.cost.toFixed(2)}`;
+  document.getElementById('out-local-note').textContent = l.note;
+
+  document.getElementById('out-stop-count').textContent = f.stops.length;
+  document.getElementById('out-min-tank').textContent = `Min Tank: ${f.min_gal.toFixed(2)} gal (≥4.00 SAFE)`;
+
+  const tbody = document.getElementById('out-stops-body');
+  tbody.innerHTML = f.stops.map(sp => {
+    const ppDisc = (state.paypal === 'full' || (state.paypal === 'cons' && !sp.member)) ? 0.95 : 1.0;
+    const effCost = sp.cost * ppDisc;
+    const tag = ppDisc < 1 ? ' <span style="color:var(--emerald);font-size:10.5px;">(-5%)</span>' : '';
+    return `<tr>
+      <td><span class="badge-mini ${sp.leg.includes('Z3') ? '' : 'amber'}">${sp.leg}</span></td>
+      <td>${sp.name}</td>
+      <td class="num">$${sp.price.toFixed(3)}</td>
+      <td class="num">${sp.buy.toFixed(1)}g</td>
+      <td class="num">${sp.dep.toFixed(1)}g</td>
+      <td class="num">$${effCost.toFixed(2)}${tag}</td>
+    </tr>`;
+  }).join('');
+
+  let extra = `Total trip distance incl. detours: <b>${f.total_miles.toFixed(1)} mi</b> (${f.out_mi} out + 130 local PHX + ${f.ret_mi} return). `;
+  if (state.tank === '26' && state.mpg === '12') {
+    extra += `<span style="color:#fca5a5;font-weight:700;">Headwind Watch:</span> Arrives home at 4.2 gal — if Mon SSW winds hit ≤12 MPG, splash 4 gal at Costco Palm Desert ($4.159) or Love's Coachella ($4.299).`;
+  } else if (state.tank === '36' && state.mpg !== '12') {
+    extra += `<span style="color:var(--emerald);font-weight:700;">Zero Phoenix gas stops needed!</span> Zero CA return gas stops!`;
+  }
+  if (state.paypal !== 'sticker') {
+    extra += ` Keep $250–$300 extra PayPal balance for $100–$175 debit pump pre-auth holds + carry Chase Visa backup.`;
+  }
+  document.getElementById('out-extra-note').innerHTML = extra;
+}
+
+// =============================================================================
+// INTERACTIVE LOCALSTORAGE CHECKLIST
+// =============================================================================
+const CHECKLIST_DATA = [
+  {
+    title: "2009 F-150 5.4L Mechanical & Safety (TONIGHT!)",
+    color: "var(--red)",
+    items: [
+      ["oil", "Check engine oil dipstick level & color (last Gmail oil receipt was Jan 9, 2026 — 11+ months! Top off 5W-20 or quick oil change + pack 2 spare qts & funnel!)"],
+      ["fuse27", "Inspect underhood BJB Fuse #27 (20A fuel-pump fuse, Ford TSB 15-0137) for browning/melting + pack 2–3 spare 20A fuses"],
+      ["tank", "30-sec under-frame visual tank check (~74″ = 36-gal vs ~55″ = 26-gal) & 2-sec bed length check (6.5' vs 8.0')"],
+      ["rear", "Test both rear brake lights under mild pedal pressure (Recall 09V150000 + prior rear-damage history), tailgate latch, & under-bed spare tire PSI/hoist"],
+      ["rain", "Check wiper blades, washer fluid, coolant overflow & tire tread (Mon Dec 21 LA forecast: Chance Light Rain!)"],
+      ["ins", "Verify active CA auto insurance card & current registration in glovebox + confirm desert roadside towing (no AAA found in Gmail!)"],
+    ]
+  },
+  {
+    title: "Bookings, Deadlines & Confirmations (TODAY DEC 15!)",
+    color: "var(--amber)",
+    items: [
+      ["hotel_book", "Book Phoenix hotel BEFORE today's 24-hr cancellation cutoff (~3–6 PM MST) — Sonesta Select Camelback ($552.50 Ref.) or HIE Airport N ($669)"],
+      ["park_book", "Pre-reserve Thu–Sun F-150 downtown parking (Central Station 8'2″ $28.86/d OR Surface Stack $87.70 — 221 E McKinley Sat has only 5 spots left!)"],
+      ["sun_shift", "Confirm Sun Dec 20 (6:45 AM PT) LA morning shift release directly"],
+      ["keep_regs", "Keep AmericaFest GA ticket (fulfilled via PreBorn!) active — DO NOT CANCEL!"],
+      ["replies", "Check Gmail inbox for replies from support@aff.events (Rally III venue!), TPUSAEvents@TPUSA.com, and events@preborn.com"],
+      ["offline_tix", "Save AmFest GA PDF offline to iPhone Files + confirm Fuentes Rally III Apple Wallet pass has Automatic Updates ON"],
+    ]
+  },
+  {
+    title: "Fuel Cards, Payment & Offline Navigation Apps",
+    color: "var(--emerald)",
+    items: [
+      ["pp_cat", "Select GAS as December 5% category in PayPal Debit Mastercard app (rock-solid 5% at Love's Quartzsite = $2.944/gal!)"],
+      ["pp_buf", "Load $250–$300 extra PayPal balance for $100–$175 debit pump pre-auth holds + pack Chase Visa credit card for hotel hold & Costco backup"],
+      ["costco_card", "Pack physical Costco Gold Star card (or verify Costco App Digital Card — Dec renewal month!)"],
+      ["off_maps", "Download offline Google Maps for Southern CA Desert + Western/Central AZ tonight on Wi-Fi (US-60 Hope→Wickenburg has dead zones!)"],
+      ["apps", "Install/verify GasBuddy, ParkMobile (Wed $1.50/hr meter), AZ511, and Waymo One apps"],
+    ]
+  },
+  {
+    title: "AmFest 2026 & Fuentes Rally III Strict Packing Rules",
+    color: "var(--purple)",
+    items: [
+      ["photo_id", "Pack valid Government Photo ID (REAL ID / Driver's License) — mandatory at BOTH AmFest & Fuentes Rally III (no entry / no refund without it!)"],
+      ["clear_bag", "Pack CLEAR BAG ONLY ≤12″×6″×12″ (or go pockets-only) — NO backpacks, luggage, garment bags, or non-clear bags allowed inside PCC!"],
+      ["no_metal", "Leave metal/thermal/glass water bottles (Hydroflask/Yeti/Stanley) & pocketknives/EDC in hotel/truck before PCC security (NO bag check!)"],
+      ["power", "Pack compact phone power bank + short cable (allowed through PCC screening) & warm jacket for 42–46°F Phoenix nights (Sat midnight Rally III!)"],
+      ["suit", "Keep suit garment bag in hotel room (never bring into PCC or leave visible inside truck cab!)"],
+    ]
+  }
+];
+
+const STORAGE_KEY = 'phx_amfest_2026_checklist_v1';
+let savedChecks = {};
+try { savedChecks = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'); } catch (e) {}
+
+function renderChecklist() {
+  const grid = document.getElementById('checklist-grid');
+  grid.innerHTML = '';
+  let total = 0, done = 0;
+
+  CHECKLIST_DATA.forEach(cat => {
+    const card = document.createElement('div');
+    card.className = 'check-card';
+    card.innerHTML = `<h4 style="color:${cat.color}">${cat.title}</h4>`;
+    cat.items.forEach(([id, text]) => {
+      total++;
+      const isDone = !!savedChecks[id];
+      if (isDone) done++;
+      const label = document.createElement('label');
+      label.className = 'chk-item' + (isDone ? ' done' : '');
+      label.innerHTML = `<input type="checkbox" ${isDone ? 'checked' : ''} data-id="${id}" /><span>${text}</span>`;
+      label.querySelector('input').addEventListener('change', (e) => {
+        savedChecks[id] = e.target.checked;
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(savedChecks)); } catch (err) {}
+        renderChecklist();
+      });
+      card.appendChild(label);
+    });
+    grid.appendChild(card);
+  });
+
+  const pct = Math.round((done / total) * 100);
+  document.getElementById('chk-progress-txt').textContent = `${done} / ${total} Completed (${pct}%)`;
+  document.getElementById('chk-progress-bar').style.width = pct + '%';
+}
+
+function resetChecklist() {
+  savedChecks = {};
+  try { localStorage.removeItem(STORAGE_KEY); } catch (e) {}
+  renderChecklist();
+}
+
+// =============================================================================
+// LIGHTBOX
+// =============================================================================
+function openLightbox(src, caption) {
+  document.getElementById('lb-img').src = src;
+  document.getElementById('lb-cap').textContent = caption;
+  document.getElementById('lightbox').classList.add('open');
+}
+function closeLightbox(e) {
+  if (e && e.target.id === 'lb-img') return;
+  document.getElementById('lightbox').classList.remove('open');
+}
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeLightbox(); });
+
+// Init everything
+window.addEventListener('DOMContentLoaded', () => {
+  initMap();
+  renderCalc();
+  renderChecklist();
+});
+</script>
+</body>
+</html>
